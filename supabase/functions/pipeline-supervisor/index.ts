@@ -95,6 +95,10 @@ const AI_FALLBACK_CHAINS = new Set(['expression_ai_fallback', 'authoritative_ai_
 // fewer steps.
 const FAST_DICTIONARY_CHAINS = new Set(['ordbokene', 'naob_synonyms', 'expression_translation', 'lexeme_translation']);
 const FAST_DICTIONARY_BATCH_LIMIT = 8;
+// D10 12.11.2026 (agreed, tempo 3b): a naob page is ONE call of
+// naob-expression-batch-worker (pages shared inside the call, 3 expressions at a
+// time). Start with 6 per page, measure the step time, then decide on more.
+const NAOB_BATCH_LIMIT = 6;
 
 // ФИКС (20.08.2026, найдено при разборе стоимости): добавлена
 // 'translation_reorder' — раньше эта цепочка была полностью реализована
@@ -1233,7 +1237,8 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
     // ДОБАВЛЕНО (05.08.2026): точечно больший limit для двух AI-цепочек —
     // см. комментарий у AI_FALLBACK_BATCH_LIMIT/AI_FALLBACK_CHAINS выше.
     const effectiveLimit = AI_FALLBACK_CHAINS.has(chain) ? AI_FALLBACK_BATCH_LIMIT
-      : FAST_DICTIONARY_CHAINS.has(chain) ? FAST_DICTIONARY_BATCH_LIMIT : BATCH_LIMIT;
+      : FAST_DICTIONARY_CHAINS.has(chain) ? FAST_DICTIONARY_BATCH_LIMIT
+      : chain === 'naob' ? NAOB_BATCH_LIMIT : BATCH_LIMIT;
     const pageRetryKey = networkRetryKey(chain, offset);
 
     // A page that cannot be processed at all (worker crash, page load error,
@@ -1277,9 +1282,14 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       delete state.enrichment_offsets[pageRetryKey];
       state.last_error = null;
       await saveState(state);
+      // D10 12.11.2026 (finding 2): keep the first error text of this call in
+      // the step log, so a wait shows its cause (ceb88be2: the cause was lost).
+      const firstError = Array.isArray(result.data?.errors) ? result.data.errors[0] : null;
+      const errorSample = firstError == null ? null : safeStringify(
+        firstError?.data?.error ?? firstError?.error ?? firstError?.data ?? firstError).slice(0, 300);
       return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`,
         classification: 'retryable_error', residue_waiting: verdict.waiting,
-        retry_after_cooldown: true };
+        retry_after_cooldown: true, error_sample: errorSample };
     }
     if (verdict.kind === 'page_done' && verdict.failed > 0) {
       state.enrichment_offsets[`${FAILED_PAGE_PREFIX}${chain}__${offset}`] = verdict.failed;

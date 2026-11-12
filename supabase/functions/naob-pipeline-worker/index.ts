@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { rateLimitResponse, rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -130,6 +131,16 @@ serve(async (req) => {
       update_catalog: updateCatalog,
     });
 
+    // D10 12.11.2026 (tempo 1): pass the platform rate limit up as 429.
+    if (batchResult.status === 429) {
+      const supplied = Number(batchResult.data?.retry_after_seconds);
+      return rateLimitResponse(
+        Number.isFinite(supplied) && supplied > 0 ? Math.ceil(supplied) : 60,
+        { pipeline: 'naob_pipeline_v1', expression_lemma: expressionLemma },
+        corsHeaders,
+      );
+    }
+
     return jsonResponse({
       ok: batchResult.ok,
       pipeline: 'naob_pipeline_v1',
@@ -157,6 +168,11 @@ serve(async (req) => {
         'NAOB Pipeline V1 orchestrates NAOB expression enrichment only. It does not run Ordbokene, Wiktionary, Lexin, semantic audit, or full verification yet.',
     });
   } catch (err) {
+    // D10 12.11.2026 (tempo 1): platform limit on function -> function calls.
+    const rateLimitSeconds = rateLimitRetrySeconds(err);
+    if (rateLimitSeconds) {
+      return rateLimitResponse(rateLimitSeconds, { pipeline: 'naob_pipeline_v1' }, corsHeaders);
+    }
     return jsonResponse(
       {
         ok: false,

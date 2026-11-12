@@ -1,10 +1,29 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { rateLimitResponse, rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
+import {
+  type NaobArticleMemo,
+  runNaobStructureExtraction,
+} from '../_shared/naob-structure-core.ts';
+
+// D10 12.11.2026 (agreed, tempo items 3a + 3b):
+//  3a: the structure extraction runs in-process (_shared/naob-structure-core.ts)
+//      instead of one HTTP call to naob-structure-extractor per candidate page
+//      variant (Supabase limits function -> function calls; job ceb88be2: 462
+//      extractor calls, ~11 min NAOB idle). Steps, order and answers are the same.
+//  3b: `expressions: [...]` processes several expressions in one call; a page
+//      variant is loaded and kept once per call (memo) for all of them. The old
+//      single input (expression_lemma) answers exactly as before.
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type',
 };
+
+// 3b: expressions of one call processed at the same time (pages shared via memo).
+const BATCH_CONCURRENCY = 3;
+const MAX_BATCH_EXPRESSIONS = 10;
 
 function jsonResponse(body: unknown, status = 200) {
   return Response.json(body, { status, headers: corsHeaders });
@@ -14,40 +33,51 @@ function normalizeKey(value: string): string {
   return value.toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
-async function invokeStructureExtractor(payload: Record<string, unknown>) {
+let cachedClient: ReturnType<typeof createClient> | null = null;
+function serviceClient(): ReturnType<typeof createClient> {
+  if (cachedClient) return cachedClient;
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
   }
+  cachedClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false },
+  });
+  return cachedClient;
+}
 
-  const response = await fetch(
-    `${supabaseUrl}/functions/v1/naob-structure-extractor`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${serviceRoleKey}`,
-        apikey: serviceRoleKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    },
-  );
-
-  const text = await response.text();
-
-  let data: any;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    data = { raw: text };
-  }
-
+// 3a: same inputs the HTTP handler of naob-structure-extractor read from its body
+// (normalized lemma / slug / source, booleans, a parseable fresh_since or null),
+// same {ok, status, data} shape the HTTP call returned.
+async function invokeStructureExtractor(
+  payload: {
+    expression_lemma: string;
+    source_lemma: string | null;
+    naob_slug: string;
+    force_refresh: boolean;
+    fresh_since: string | null;
+    update_catalog: boolean;
+  },
+  memo: NaobArticleMemo,
+) {
+  const freshSince = typeof payload.fresh_since === 'string' &&
+      !Number.isNaN(Date.parse(payload.fresh_since))
+    ? payload.fresh_since : null;
+  const result = await runNaobStructureExtraction({
+    supabase: serviceClient(),
+    expressionLemma: normalizeKey(payload.expression_lemma),
+    naobSlug: normalizeKey(payload.naob_slug),
+    sourceLemma: payload.source_lemma == null ? null : normalizeKey(payload.source_lemma),
+    forceRefresh: Boolean(payload.force_refresh),
+    updateCatalog: Boolean(payload.update_catalog),
+    freshSince,
+    articleMemo: memo,
+  });
   return {
-    ok: response.ok,
-    status: response.status,
-    data,
+    ok: result.status >= 200 && result.status < 300,
+    status: result.status,
+    data: result.body as any,
   };
 }
 
@@ -64,6 +94,101 @@ function buildCandidateSlugs(expressionLemma: string): string[] {
   return Array.from(candidates);
 }
 
+type ExpressionRequest = {
+  expressionLemma: string;
+  sourceLemma: string | null;
+  inputCandidateSlugs: string[];
+  forceRefresh: boolean;
+  updateCatalog: boolean;
+  freshSince: string | null;
+};
+
+// The per-expression logic of the old handler, unchanged: candidates in order,
+// intermediate attempts without catalog update, the first matched variant is
+// repeated with update_catalog, the answer body is the same.
+async function processExpression(
+  req: ExpressionRequest,
+  memo: NaobArticleMemo,
+): Promise<Record<string, unknown>> {
+  const { expressionLemma, sourceLemma, inputCandidateSlugs, forceRefresh, updateCatalog, freshSince } = req;
+
+  const candidateSlugs =
+    inputCandidateSlugs.length > 0
+      ? inputCandidateSlugs
+      : buildCandidateSlugs(expressionLemma);
+
+  const attempts = [];
+
+  for (const naobSlug of candidateSlugs) {
+    // Important:
+    // intermediate attempts must NOT update expression_catalog.
+    // Otherwise a failed early slug can temporarily write not_listed/unverified.
+    const result = await invokeStructureExtractor({
+      expression_lemma: expressionLemma,
+      source_lemma: sourceLemma,
+      naob_slug: naobSlug,
+      force_refresh: forceRefresh,
+      fresh_since: freshSince,
+      update_catalog: false,
+    }, memo);
+
+    attempts.push({
+      naob_slug: naobSlug,
+      ok: result.ok,
+      status: result.status,
+      naob_status: result.data?.naob_status ?? null,
+      diagnostic_status: result.data?.diagnostic_status ?? null,
+      found_in: result.data?.found_in ?? null,
+      catalog_update: result.data?.catalog_update ?? null,
+      error: result.ok ? null : result.data?.error ?? result.data,
+    });
+
+    if (
+      result.ok &&
+      ['matched_uttrykk', 'matched_example'].includes(
+        result.data?.diagnostic_status,
+      )
+    ) {
+      let finalResult = result;
+
+      if (updateCatalog) {
+        finalResult = await invokeStructureExtractor({
+          expression_lemma: expressionLemma,
+          source_lemma: sourceLemma,
+          naob_slug: naobSlug,
+          force_refresh: false,
+          fresh_since: freshSince,
+          update_catalog: true,
+        }, memo);
+      }
+
+      return {
+        ok: true,
+        expression_lemma: expressionLemma,
+        matched: true,
+        best_slug: naobSlug,
+        best_result: finalResult.data,
+        attempts,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    expression_lemma: expressionLemma,
+    matched: false,
+    best_slug: null,
+    best_result: null,
+    attempts,
+    note:
+      'No candidate slug produced matched_uttrykk or matched_example. Review attempts and consider adding manual candidate_slugs.',
+  };
+}
+
+function readCandidateSlugs(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((v: unknown) => normalizeKey(String(v))) : [];
+}
+
 serve(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
@@ -76,6 +201,62 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
 
+    const forceRefresh = Boolean(body.force_refresh ?? false);
+    const updateCatalog = Boolean(body.update_catalog ?? true);
+    // D10 12.11.2026 (D15): passed through to the structure extraction
+    const freshSince = typeof body.fresh_since === 'string' ? body.fresh_since : null;
+    const memo: NaobArticleMemo = new Map();
+
+    // 3b: batch input. One result per input expression, in the input order; an
+    // error of one expression is its own result and does not stop the others.
+    if (Array.isArray(body.expressions)) {
+      const inputs = body.expressions as Array<Record<string, unknown>>;
+      if (inputs.length === 0 || inputs.length > MAX_BATCH_EXPRESSIONS) {
+        return jsonResponse({ ok: false, error: `expressions must hold 1..${MAX_BATCH_EXPRESSIONS} items` }, 400);
+      }
+      const results: Array<Record<string, unknown>> = new Array(inputs.length);
+      let next = 0;
+      let rateLimitSeconds: number | null = null;
+      const runOne = async (index: number) => {
+        const input = inputs[index] ?? {};
+        const expressionLemma = input.expression_lemma == null
+          ? null : normalizeKey(String(input.expression_lemma));
+        if (!expressionLemma) {
+          results[index] = { ok: false, status: 400, error: 'expression_lemma is required' };
+          return;
+        }
+        try {
+          results[index] = { status: 200, ...(await processExpression({
+            expressionLemma,
+            sourceLemma: input.source_lemma == null ? null : normalizeKey(String(input.source_lemma)),
+            inputCandidateSlugs: readCandidateSlugs(input.candidate_slugs),
+            forceRefresh, updateCatalog, freshSince,
+          }, memo)) };
+        } catch (err) {
+          const seconds = rateLimitRetrySeconds(err);
+          if (seconds) rateLimitSeconds = Math.max(rateLimitSeconds ?? 0, seconds);
+          results[index] = seconds
+            ? { ok: false, status: 429, expression_lemma: expressionLemma, stage: 'rate_limited',
+                error: 'EDGE_FUNCTION_RATE_LIMITED', retry_after_seconds: seconds }
+            : { ok: false, status: 500, expression_lemma: expressionLemma, stage: 'unhandled_exception',
+                error: err instanceof Error ? err.message : String(err),
+                stack: err instanceof Error ? err.stack : null };
+        }
+      };
+      const lanes = Array.from({ length: Math.min(BATCH_CONCURRENCY, inputs.length) }, async () => {
+        while (next < inputs.length) await runOne(next++);
+      });
+      await Promise.all(lanes);
+      return jsonResponse({
+        ok: true,
+        mode: 'batch',
+        count: inputs.length,
+        pages_loaded: memo.size,
+        rate_limited_seconds: rateLimitSeconds,
+        results,
+      });
+    }
+
     const expressionLemma =
       body.expression_lemma == null
         ? null
@@ -84,14 +265,7 @@ serve(async (req) => {
     const sourceLemma =
       body.source_lemma == null ? null : normalizeKey(String(body.source_lemma));
 
-    const forceRefresh = Boolean(body.force_refresh ?? false);
-    const updateCatalog = Boolean(body.update_catalog ?? true);
-    // D10 12.11.2026 (D15): passed through to naob-structure-extractor
-    const freshSince = typeof body.fresh_since === 'string' ? body.fresh_since : null;
-
-    const inputCandidateSlugs = Array.isArray(body.candidate_slugs)
-      ? body.candidate_slugs.map((v: unknown) => normalizeKey(String(v)))
-      : [];
+    const inputCandidateSlugs = readCandidateSlugs(body.candidate_slugs);
 
     if (!expressionLemma) {
       return jsonResponse(
@@ -108,78 +282,15 @@ serve(async (req) => {
       );
     }
 
-    const candidateSlugs =
-      inputCandidateSlugs.length > 0
-        ? inputCandidateSlugs
-        : buildCandidateSlugs(expressionLemma);
-
-    const attempts = [];
-
-    for (const naobSlug of candidateSlugs) {
-      // Important:
-      // intermediate attempts must NOT update expression_catalog.
-      // Otherwise a failed early slug can temporarily write not_listed/unverified.
-      const result = await invokeStructureExtractor({
-        expression_lemma: expressionLemma,
-        source_lemma: sourceLemma,
-        naob_slug: naobSlug,
-        force_refresh: forceRefresh,
-        fresh_since: freshSince,
-        update_catalog: false,
-      });
-
-      attempts.push({
-        naob_slug: naobSlug,
-        ok: result.ok,
-        status: result.status,
-        naob_status: result.data?.naob_status ?? null,
-        diagnostic_status: result.data?.diagnostic_status ?? null,
-        found_in: result.data?.found_in ?? null,
-        catalog_update: result.data?.catalog_update ?? null,
-        error: result.ok ? null : result.data?.error ?? result.data,
-      });
-
-      if (
-        result.ok &&
-        ['matched_uttrykk', 'matched_example'].includes(
-          result.data?.diagnostic_status,
-        )
-      ) {
-        let finalResult = result;
-
-        if (updateCatalog) {
-          finalResult = await invokeStructureExtractor({
-            expression_lemma: expressionLemma,
-            source_lemma: sourceLemma,
-            naob_slug: naobSlug,
-            force_refresh: false,
-            fresh_since: freshSince,
-            update_catalog: true,
-          });
-        }
-
-        return jsonResponse({
-          ok: true,
-          expression_lemma: expressionLemma,
-          matched: true,
-          best_slug: naobSlug,
-          best_result: finalResult.data,
-          attempts,
-        });
-      }
-    }
-
-    return jsonResponse({
-      ok: true,
-      expression_lemma: expressionLemma,
-      matched: false,
-      best_slug: null,
-      best_result: null,
-      attempts,
-      note:
-        'No candidate slug produced matched_uttrykk or matched_example. Review attempts and consider adding manual candidate_slugs.',
-    });
+    return jsonResponse(await processExpression({
+      expressionLemma, sourceLemma, inputCandidateSlugs, forceRefresh, updateCatalog, freshSince,
+    }, memo));
   } catch (err) {
+    // D10 12.11.2026 (tempo 1): platform limit on function -> function calls.
+    const rateLimitSeconds = rateLimitRetrySeconds(err);
+    if (rateLimitSeconds) {
+      return rateLimitResponse(rateLimitSeconds, {}, corsHeaders);
+    }
     return jsonResponse(
       {
         ok: false,

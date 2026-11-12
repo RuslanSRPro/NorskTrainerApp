@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {isResidueRetryable,residueRetryDelaySeconds} from '../_shared/d10-enrichment-residue-policy.ts';
+import { rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
 import {aggregateItemOutcome,selectAggregateBatch} from '../_shared/d10-enrichment-page-contract.ts';
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 
@@ -169,6 +170,9 @@ const WORKER_TIMEOUT_MS = 20000;
 // This pipeline calls several internal workers sequentially. The observed
 // complete få/18820 run took 29.2 s; keep below supervisor's 45 s budget.
 const ORDBOKENE_PIPELINE_TIMEOUT_MS = 36000;
+// D10 12.11.2026 (tempo 3b): one call carries a whole naob page (up to 6
+// expressions, 3 at a time inside); stays under the supervisor's 45 s.
+const NAOB_BATCH_TIMEOUT_MS = 40000;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body, null, 2), {
@@ -224,6 +228,17 @@ async function callWorkerJson(
     }
     return { ok: response.ok && data?.ok !== false, status: response.status, data };
   } catch (err) {
+    // D10 12.11.2026 (tempo 1): the platform limit on function -> function
+    // calls is a wait with a known length, not a timeout.
+    const rateLimitSeconds = rateLimitRetrySeconds(err);
+    if (rateLimitSeconds) {
+      return {
+        ok: false,
+        status: 429,
+        data: { error: safeStringify(err), rate_limited: true,
+          retry_after_seconds: rateLimitSeconds, worker: workerName },
+      };
+    }
     return {
       ok: false,
       status: 0,
@@ -677,12 +692,54 @@ async function enqueueNaobEnrichment(jobId: string, offset: number, limit: numbe
   // start). Without a job start (read error) the old behaviour is kept.
   const freshSince = await jobStartedAt(jobId);
 
-  const stats = await runChunked(items, CONCURRENCY, (item) => {
-    const expressionLemma = item.normalized_lemma ?? item.surface_form;
-    return callWorkerJson('naob-pipeline-worker', freshSince
-      ? { expression_lemma: expressionLemma, update_catalog: true, fresh_since: freshSince }
-      : { expression_lemma: expressionLemma, update_catalog: true, force_refresh: true });
-  }, { jobId, chain: 'naob', itemId: (item) => item.id });
+  // D10 12.11.2026 (agreed, tempo 3b): the whole page goes to
+  // naob-expression-batch-worker in ONE call (was: one naob-pipeline-worker call
+  // per expression -> batch-worker -> one extractor call per page variant; the
+  // Supabase limit on function -> function calls stopped the chain every 4-5
+  // pages, job ceb88be2). Same ledger: claim, one outcome per item, residue.
+  const stats = {
+    successful: 0, failed: 0, retryable: 0, permanent: 0,
+    errors: [] as Record<string, unknown>[], residueWaiting: 0, residueFailed: 0,
+  };
+  const claimed = await claimBatchResidue(jobId, 'naob', items);
+  if (claimed.length) {
+    const call = await callWorkerJson('naob-expression-batch-worker', {
+      expressions: claimed.map((item) => ({ expression_lemma: item.normalized_lemma ?? item.surface_form })),
+      update_catalog: true,
+      ...(freshSince ? { fresh_since: freshSince } : { force_refresh: true }),
+    }, NAOB_BATCH_TIMEOUT_MS);
+    const results = call.ok && Array.isArray(call.data?.results) &&
+        call.data.results.length === claimed.length ? call.data.results : null;
+    for (let k = 0; k < claimed.length; k++) {
+      const item = claimed[k];
+      const answer = results ? results[k] : null;
+      if (answer && answer.ok !== false) {
+        stats.successful++;
+        const text = JSON.stringify(answer).toLowerCase();
+        const noData = (answer.skipped === true &&
+          (text.includes('no result') || text.includes('not found') || text.includes('nothing to'))) ||
+          text.includes('no_source_article');
+        await writeBatchOutcome(jobId, 'naob', item.id, noData ? 'no_data' : 'done',
+          noData ? 'source_no_data' : 'worker_completed', answer);
+        continue;
+      }
+      // Without per-item answers (call failed / malformed) every claimed item gets
+      // the call's own result, as a failed single call did before.
+      const result: WorkerResult = answer
+        ? { ok: false, status: Number(answer.status ?? 500), data: answer }
+        : { ok: false, status: call.status, data: call.data };
+      const retry = isRetryable(result.status, result.data);
+      stats.failed++;
+      if (retry) stats.retryable++; else stats.permanent++;
+      await writeBatchOutcome(jobId, 'naob', item.id, retry ? 'retry' : 'failed',
+        retry ? 'retryable_worker_error' : 'permanent_worker_error', result.data,
+        retry ? retryDelaySeconds(result) : undefined);
+      stats.errors.push({ item, retryable: retry, status: result.status, data: result.data });
+    }
+  }
+  const residue = await residueCounts(jobId, 'naob', items.map((item) => item.id));
+  stats.residueWaiting = residue.waiting;
+  stats.residueFailed = residue.failed;
 
   return buildResult(items.length, stats, count, offset, limit);
 }
