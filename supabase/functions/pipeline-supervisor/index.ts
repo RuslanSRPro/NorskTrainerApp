@@ -51,6 +51,11 @@ const BATCH_LIMIT = 3;
 // timeout; the lock is renewed before every step, the cron call waits 120 s.
 const STEP_START_BUDGET_MS = 40000;
 const MAX_STEPS_PER_TICK = 30;
+// D10 12.11.2026 (tempo): when a tick used up its time budget with work left,
+// the next tick starts right away (d10_kick_pipeline_supervisor_v1, pg_net from
+// the database - not a function -> function call). At most this many immediate
+// ticks in a row; then cron (every minute) takes over and starts a new row.
+const MAX_KICK_DEPTH = 20;
 // Pages of steps that work only in the database: the admission functions
 // accept at most 10 (5 before); the completion auditor at most 18 (3 before).
 const DB_ADMISSION_PAGE_LIMIT = 10;
@@ -1811,7 +1816,11 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   }
   // the last step as before (same shape for anyone reading the tick response),
   // plus how many steps this tick made
-  return { ...(steps[steps.length - 1] ?? { job_id: jobId }), steps_this_tick: steps.length,
+  // D10 12.11.2026 (tempo): the last step allowed another one, so the tick
+  // stopped only on its time / step budget - this job has work right now.
+  const lastStep = steps[steps.length - 1];
+  const moreWork = Boolean(lastStep) && continueAfterStep(lastStep);
+  return { ...(lastStep ?? { job_id: jobId }), steps_this_tick: steps.length, more_work: moreWork,
     steps: steps.length > 1 ? steps.map(compactResult) : undefined };
 }
 
@@ -1869,10 +1878,28 @@ serve(async (req) => {
       }
     }));
 
+    // D10 12.11.2026 (tempo): start the next tick now if a job still has work
+    // (its locks are already released above). Waits (residue, rate limit) are
+    // not "more work": they keep the one-minute cron rhythm.
+    const kickDepthIn = Number.isSafeInteger(body.kick_depth) && body.kick_depth > 0 ? body.kick_depth : 0;
+    let kick: Record<string, unknown> | null = null;
+    if (!explicitJobId && results.some((r) => r?.more_work === true)) {
+      if (kickDepthIn < MAX_KICK_DEPTH) {
+        const { error: kickError } = await supabase.rpc('d10_kick_pipeline_supervisor_v1',
+          { p_depth: kickDepthIn + 1 });
+        kick = kickError ? { requested: false, error: safeStringify(kickError) }
+          : { requested: true, depth: kickDepthIn + 1 };
+        if (kickError) console.warn('pipeline-supervisor: kick failed', safeStringify(kickError));
+      } else {
+        kick = { requested: false, reason: 'max kick depth, cron continues', depth: kickDepthIn };
+      }
+    }
+
     return jsonResponse({
       ok: true,
       jobs_processed: jobIds.length,
       debug: debugInfo,
+      kick,
       results,
     });
   } catch (err) {

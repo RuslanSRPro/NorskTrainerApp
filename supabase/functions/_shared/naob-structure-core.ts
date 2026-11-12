@@ -261,6 +261,25 @@ async function fetchOrLoadNaobArticle(args: {
         final_url: cached.url as string,
       };
     }
+
+    // D10 12.11.2026 (tempo, miss cache): this analysis already learned that NAOB
+    // has no page here (404 / search) - answer the same without asking NAOB.
+    // Only within one analysis (checked_at >= fresh_since, rule D15).
+    if (args.freshSince) {
+      const { data: miss, error: missError } = await args.supabase
+        .from('naob_page_misses')
+        .select('http_status, final_url, checked_at')
+        .eq('normalized_key', normalizedSlug)
+        .gte('checked_at', args.freshSince)
+        .maybeSingle();
+      if (missError) {
+        console.warn('naob-structure-core: miss cache read failed', normalizedSlug, safeStringify(missError));
+      } else if (miss) {
+        throw new Error(
+          `NAOB fetch failed. status=404, url=${articleUrl}, final_url=${miss.final_url ?? ''}, known_miss_since=${miss.checked_at}`,
+        );
+      }
+    }
   }
 
   const response = await fetch(articleUrl, {
@@ -276,6 +295,23 @@ async function fetchOrLoadNaobArticle(args: {
   });
 
   const html = await response.text();
+
+  // D10 12.11.2026 (tempo, miss cache): remember "no such page" (404 / search
+  // redirect) for this analysis. Best effort: a failed write changes nothing else.
+  // The double-encoded search address (s%C3%83%C2%B8k) answers 404 and lands here too.
+  if (isSearchPage(response.url) || response.status === 404) {
+    const { error: missWriteError } = await args.supabase
+      .from('naob_page_misses')
+      .upsert({
+        normalized_key: normalizedSlug,
+        http_status: response.status,
+        final_url: response.url,
+        checked_at: new Date().toISOString(),
+      }, { onConflict: 'normalized_key' });
+    if (missWriteError) {
+      console.warn('naob-structure-core: miss cache write failed', normalizedSlug, safeStringify(missWriteError));
+    }
+  }
 
   if (isSearchPage(response.url)) {
     throw new Error(
