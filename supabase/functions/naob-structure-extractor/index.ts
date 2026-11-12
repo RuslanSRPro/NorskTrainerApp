@@ -221,10 +221,16 @@ function findExpressionInHtml(
   };
 }
 
+// D10 12.11.2026 (agreed, rule D15): within one analysis every NAOB page is read
+// from the source once. fresh_since = start of the job: a cached page fetched
+// on or after it is this analysis' fresh copy and is used; an older one is
+// fetched again (the Audit gets a fresh fingerprint). force_refresh keeps its
+// old meaning (always fetch) for manual calls.
 async function fetchOrLoadNaobArticle(args: {
   supabase: ReturnType<typeof createClient>;
   naobSlug: string;
   forceRefresh: boolean;
+  freshSince?: string | null;
 }) {
   const normalizedSlug = normalizeKey(args.naobSlug);
   const articleUrl = buildNaobArticleUrl(normalizedSlug);
@@ -238,7 +244,9 @@ async function fetchOrLoadNaobArticle(args: {
 
     if (error) throw error;
 
-    if (cached?.html) {
+    const freshEnough = !args.freshSince || (cached?.fetched_at &&
+      Date.parse(String(cached.fetched_at)) >= Date.parse(args.freshSince));
+    if (cached?.html && freshEnough) {
       return {
         cache_hit: true,
         html: cached.html as string,
@@ -323,6 +331,9 @@ serve(async (req) => {
 
     const forceRefresh = Boolean(body.force_refresh ?? false);
     const updateCatalog = Boolean(body.update_catalog ?? true);
+    // D10 12.11.2026 (D15): ISO time of the job start; see fetchOrLoadNaobArticle
+    const freshSince = typeof body.fresh_since === 'string' && !Number.isNaN(Date.parse(body.fresh_since))
+      ? body.fresh_since : null;
 
     if (!expressionLemma || !naobSlug) {
       return jsonResponse(
@@ -362,6 +373,7 @@ serve(async (req) => {
       supabase,
       naobSlug,
       forceRefresh,
+      freshSince,
     });
 
     // ФИКС: gloss-экстрактор (парсинг uttrykksbetydning для всех выражений

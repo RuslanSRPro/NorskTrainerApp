@@ -92,6 +92,8 @@ serve(async (req) => {
 
     const forceRefresh = Boolean(body.force_refresh ?? false);
     const updateCatalog = Boolean(body.update_catalog ?? true);
+    // D10 12.11.2026 (D15): passed through to naob-expression-batch-worker
+    const freshSince = typeof body.fresh_since === 'string' ? body.fresh_since : null;
 
     const inputCandidateSlugs = Array.isArray(body.candidate_slugs)
       ? body.candidate_slugs.map((v: unknown) => normalizeKey(String(v)))
@@ -124,6 +126,7 @@ serve(async (req) => {
       source_lemma: sourceLemma,
       candidate_slugs: candidateSlugs,
       force_refresh: forceRefresh,
+      fresh_since: freshSince,
       update_catalog: updateCatalog,
     });
 

@@ -86,6 +86,8 @@ serve(async (req) => {
 
     const forceRefresh = Boolean(body.force_refresh ?? false);
     const updateCatalog = Boolean(body.update_catalog ?? true);
+    // D10 12.11.2026 (D15): passed through to naob-structure-extractor
+    const freshSince = typeof body.fresh_since === 'string' ? body.fresh_since : null;
 
     const inputCandidateSlugs = Array.isArray(body.candidate_slugs)
       ? body.candidate_slugs.map((v: unknown) => normalizeKey(String(v)))
@@ -122,6 +124,7 @@ serve(async (req) => {
         source_lemma: sourceLemma,
         naob_slug: naobSlug,
         force_refresh: forceRefresh,
+        fresh_since: freshSince,
         update_catalog: false,
       });
 
@@ -150,6 +153,7 @@ serve(async (req) => {
             source_lemma: sourceLemma,
             naob_slug: naobSlug,
             force_refresh: false,
+            fresh_since: freshSince,
             update_catalog: true,
           });
         }

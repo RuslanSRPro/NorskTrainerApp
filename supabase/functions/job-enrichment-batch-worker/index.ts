@@ -650,6 +650,15 @@ async function loadExpressionEnrichmentPage(jobId: string, offset: number, limit
     count: data.total as number };
 }
 
+// D10 12.11.2026 (agreed, rule D15): start of the job = "fresh since" for the
+// source caches: a page this analysis already fetched is read from the cache.
+async function jobStartedAt(jobId: string): Promise<string | null> {
+  const { data, error } = await supabase.from('lexeme_processing_jobs')
+    .select('created_at').eq('id', jobId).maybeSingle();
+  if (error || !data?.created_at) return null;
+  return String(data.created_at);
+}
+
 async function enqueueNaobEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   let promotedItems: Array<{ id: string; expression_id: string;
     normalized_lemma: string | null; surface_form: string | null; match_type: string; current_stage: string }>;
@@ -662,10 +671,17 @@ async function enqueueNaobEnrichment(jobId: string, offset: number, limit: numbe
   }
 
   const items = (promotedItems ?? []).filter((item) => item.normalized_lemma ?? item.surface_form);
+  // D10 12.11.2026 (D15): was force_refresh: true (every expression and every
+  // candidate slug fetched the page again and re-parsed all its glosses: 312k
+  // gloss rewrites, query 477). Now each page once per job (fresh_since = job
+  // start). Without a job start (read error) the old behaviour is kept.
+  const freshSince = await jobStartedAt(jobId);
 
   const stats = await runChunked(items, CONCURRENCY, (item) => {
     const expressionLemma = item.normalized_lemma ?? item.surface_form;
-    return callWorkerJson('naob-pipeline-worker', { expression_lemma: expressionLemma, update_catalog: true, force_refresh: true });
+    return callWorkerJson('naob-pipeline-worker', freshSince
+      ? { expression_lemma: expressionLemma, update_catalog: true, fresh_since: freshSince }
+      : { expression_lemma: expressionLemma, update_catalog: true, force_refresh: true });
   }, { jobId, chain: 'naob', itemId: (item) => item.id });
 
   return buildResult(items.length, stats, count, offset, limit);
@@ -737,6 +753,12 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
     rootLemmaByExpressionId.set(row.id, row.root_lemma ?? null);
   }
 
+  // D10 12.11.2026 (D15): a page fetched by this job was already parsed for its
+  // glosses at that fetch (naob-structure-extractor starts the extractor); it is
+  // not parsed again for every expression. Within one call a slug is parsed once.
+  const freshSince = await jobStartedAt(jobId);
+  const parsedThisCall = new Set<string>();
+
   const stats = await runChunked(items, CONCURRENCY, async (item) => {
     const expressionLemma = normalizeSlugKey(item.normalized_lemma ?? item.surface_form ?? '');
     const rootLemma = rootLemmaByExpressionId.get(item.expression_id as string) ?? null;
@@ -748,7 +770,7 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
 
     const { data: cached } = await supabase
       .from('naob_article_cache')
-      .select('normalized_key')
+      .select('normalized_key, fetched_at')
       .in('normalized_key', candidateSlugs)
       .order('fetched_at', { ascending: false })
       .limit(1);
@@ -760,6 +782,15 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
       // этого item'а совпадения. Не ошибка, просто нечего извлекать.
       return { ok: true, status: 200, data: { skipped: true, reason: 'not_in_naob_cache' } };
     }
+
+    const fetchedAt = cached?.[0]?.fetched_at ? Date.parse(String(cached[0].fetched_at)) : NaN;
+    if (freshSince && Number.isFinite(fetchedAt) && fetchedAt >= Date.parse(freshSince)) {
+      return { ok: true, status: 200, data: { skipped: true, reason: 'parsed_at_fetch_in_this_job', naob_slug: matchedSlug } };
+    }
+    if (parsedThisCall.has(matchedSlug)) {
+      return { ok: true, status: 200, data: { skipped: true, reason: 'parsed_in_this_call', naob_slug: matchedSlug } };
+    }
+    parsedThisCall.add(matchedSlug);
 
     return callWorkerJson('naob-synonym-extractor', { naob_slug: matchedSlug, dry_run: false });
   }, { jobId, chain: 'naob_synonyms', itemId: (item) => item.id });
