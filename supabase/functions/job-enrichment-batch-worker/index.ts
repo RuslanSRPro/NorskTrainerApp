@@ -173,9 +173,11 @@ const ORDBOKENE_PIPELINE_TIMEOUT_MS = 36000;
 // D10 12.11.2026 (tempo 3b): one call carries a whole naob page (up to 6
 // expressions, 3 at a time inside); stays under the supervisor's 45 s.
 const NAOB_BATCH_TIMEOUT_MS = 40000;
-// D10 12.11.2026 (agreed, tempo): expression AI page (up to 16, see
-// enrichmentWorkerPageLimit) = parallel calls of 8.
-const AI_EXPRESSION_CALL_SIZE = 8;
+// D10 12.11.2026 (agreed, tempo): expression AI page (up to 15, see
+// enrichmentWorkerPageLimit) = parallel calls of 5. Was 8: a call of 8 stood at
+// the 40 s limit (ta 37 s max; gå 391a22d6: timeouts "signal has been aborted"
+// -> batch split 8 -> 4). 5 per call = ~18-20 s.
+const AI_EXPRESSION_CALL_SIZE = 5;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body, null, 2), {
@@ -981,10 +983,9 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
     return { ...EMPTY_RESULT, has_more: hasMore, next_offset: hasMore ? offset + limit : null, total: count ?? null };
   }
 
-  // D10 12.11.2026 (agreed, tempo): the page (up to 16) goes to
-  // ai-enrichment-worker as parallel calls of up to 8 - the size one call
-  // handles within its 40 s (ta, 83c2fb85: 8 expressions = 27 s average,
-  // 37 s max). Each part keeps its own ledger, retry and batch shrinking
+  // D10 12.11.2026 (agreed, tempo): the page (up to 15) goes to
+  // ai-enrichment-worker as parallel calls of up to 5 (AI_EXPRESSION_CALL_SIZE)
+  // - well inside one call's 40 s (8 per call stood at the limit). Each part keeps its own ledger, retry and batch shrinking
   // (runAggregateResidue); the parts hold different items.
   const parts: typeof items[] = [];
   for (let i = 0; i < items.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(items.slice(i, i + AI_EXPRESSION_CALL_SIZE));
@@ -1517,8 +1518,8 @@ serve(async (req) => {
       return jsonResponse({ ok: false, error: `chain must be one of: ${VALID_CHAINS.join(', ')}` }, 400);
     }
 
-    // D10 12.11.2026 (tempo): expression_ai_fallback pages up to 16 (two parallel
-    // AI calls of 8); every other chain keeps 8. One shared definition with the
+    // D10 12.11.2026 (tempo): expression_ai_fallback pages up to 15 (three parallel
+    // AI calls of 5); every other chain keeps 8. One shared definition with the
     // supervisor (enrichmentWorkerPageLimit).
     const limit = enrichmentWorkerPageLimit(chain, Number(body.limit ?? DEFAULT_BATCH_LIMIT));
     const offset = Math.max(Number(body.offset ?? 0), 0);

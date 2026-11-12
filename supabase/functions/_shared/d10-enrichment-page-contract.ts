@@ -150,7 +150,8 @@ export function aggregateItemOutcome(input: {
 // by pipeline-supervisor to move the offset by the same amount (a skipped page
 // moved by the supervisor's 20 while the worker took 8 - 12 items unseen).
 export const ENRICHMENT_MAX_PAGE_LIMIT = 8;
-export const EXPRESSION_AI_PAGE_LIMIT = 16;
+// 12.11 evening: 16 (2 x 8) -> 15 (3 x 5), calls of 8 stood at the 40 s limit.
+export const EXPRESSION_AI_PAGE_LIMIT = 15;
 
 export function enrichmentWorkerPageLimit(chain: string, requested: number): number {
   const max = chain === 'expression_ai_fallback' ? EXPRESSION_AI_PAGE_LIMIT : ENRICHMENT_MAX_PAGE_LIMIT;
