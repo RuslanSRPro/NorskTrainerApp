@@ -47,7 +47,17 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&#x27;/g, "'")
     .replace(/&#39;/g, "'")
     .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+    .replace(/&gt;/g, '>')
+    // D10 12.11.2026 (agreed): NAOB writes the Norwegian letters as named
+    // entities (p&aring;, f&oslash;lge). Without these lines no expression with
+    // å/ø/æ was ever found (ta: 23 of 24 not found). Same six lines as in
+    // naob-synonym-extractor and naob-jf-relation-worker.
+    .replace(/&aring;/g, 'å')
+    .replace(/&Aring;/g, 'Å')
+    .replace(/&oslash;/g, 'ø')
+    .replace(/&Oslash;/g, 'Ø')
+    .replace(/&aelig;/g, 'æ')
+    .replace(/&AElig;/g, 'Æ');
 }
 
 export function stripHtml(value: string): string {

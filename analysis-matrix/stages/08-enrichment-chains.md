@@ -13,7 +13,8 @@
 - Цепочки идут **по очереди** (индекс цепочки), каждая — страницами по всей задаче, затем следующая.
 - Размер страницы: ИИ-цепочки 20 (`AI_FALLBACK_BATCH_LIMIT`; expression_ai_fallback, authoritative_ai_fallback,
   translation_reorder, translation_canonicalization); быстрые словарные 8 (ordbokene, naob_synonyms,
-  expression_translation, lexeme_translation); остальные 3 (naob, authoritative, forms).
+  expression_translation, lexeme_translation); **naob 6** (`NAOB_BATCH_LIMIT`, с 12.11 C-1112-20, было 3);
+  остальные 3 (authoritative, forms).
 - Внутри страницы воркер вызывает источник по 3 пункта одновременно (`CONCURRENCY` 3, `runChunked`) или одним
   пакетным вызовом (`runAggregateResidue` — ИИ, reorder, canonicalization, forms).
 
@@ -37,7 +38,7 @@ attempt_count, next_retry_at, outcome_code, last_error). Страница не �
 | # | Цепочка | Какие пункты | Воркер | Источник / данные | Кэш | Пишет |
 |---|---|---|---|---|---|---|
 | 1 | ordbokene | слова и выражения на `semantic_audit` + серые пункты семейства на `admission_gate` | `ordbokene-lexeme-pipeline-worker` (по 3) | Ordbøkene: статья по номеру из проверки (если один), часть речи карточки; подстатьи → выражения, связи | **`force_refresh: true`** | expression_catalog, связи, привязки 360 [детали — этап 05] |
-| 2 | naob | выражения: продвинутые + серые семейства (`d10_family_enrichment_items_page_v1`) | `naob-pipeline-worker` → `naob-expression-batch-worker` → `naob-structure-extractor` | NAOB: страница корня / слов выражения, поиск строки выражения | **`force_refresh: true`** (см. ниже) | naob_article_cache, naob_expression_evidence, `expression_catalog.naob_status` |
+| 2 | naob | выражения: продвинутые + серые семейства (`d10_family_enrichment_items_page_v1`) | с 12.11 (C-1112-20): **одна страница = один вызов** `naob-expression-batch-worker` (`expressions[]`, до 6, по 3 одновременно), разбор — в процессе (`_shared/naob-structure-core.ts`); до этого `naob-pipeline-worker` → batch → extractor на каждый вариант | NAOB: страница корня / слов выражения, поиск строки выражения | `fresh_since` = начало задачи (D15); внутри вызова страница один раз (память) | naob_article_cache, naob_expression_evidence, `expression_catalog.naob_status` |
 | 3 | naob_synonyms | те же выражения | `naob-synonym-extractor` | NAOB: толкования-синонимы со страницы **из кэша** (если цепочка 2 её сохранила) | только кэш | кандидаты синонимов [этап 11] |
 | 4 | lexeme_translation | слова на `semantic_audit` (один вызов на карточку) | `lexin-enrichment-worker` | Lexin: переводы uk / en | — | entity_translations (source lexin) |
 | 5 | expression_translation | выражения (продвинутые + серые семейства) | `lexin-enrichment-worker` | Lexin: перевод выражения | — | entity_translations |
@@ -74,7 +75,11 @@ attempt_count, next_retry_at, outcome_code, last_error). Страница не �
 - Отдельно: `job-orchestrator` с ошибкой 3 раза подряд → вся задача `needs_manual_review` сразу (63b77ce6).
 
 ## Известные проблемы
-- 12.11 Цепочка `naob` при большом семействе (ниже, 472).
+- 12.11 Цепочка `naob` при большом семействе (ниже, 472) — **закрыто** C-1112-14 (D15) + C-1112-20 (пакеты).
+- 12.11 **Лимит Supabase на вызовы функция → функция** (30 на цепочку вызовов за 60 с, `RateLimitError`) — причина
+  ~11 мин простоя NAOB в «ta» (ниже). Правка 1 (429 + `retry_after`) + 3a/3b; остаются jf-связи и разбор толкований
+  по HTTP (3c, если замер покажет).
+- 12.11 **NAOB не находил выражения с å/ø/æ** — исправлено C-1112-21 (ниже); старые данные — перепрогон.
 - 12.11 `failed` пункт меняет статус всей задачи (выше).
 - 12.11 ordbokene `has_expression_relations` — ошибка воркера у leve / bruke / finger (471) [проверить: этап 05].
 - 10.11 строки NAOB висели в `processing` после падения базы — закрыты C-1111-05.
@@ -115,3 +120,35 @@ attempt_count, next_retry_at, outcome_code, last_error). Страница не �
   скачивается один раз за анализ, разбор толкований — только при скачивании; `naob_synonyms` пропускает страницы,
   скачанные этой задачей. Проверено тестом (5,1 с → 1,3 с, `cache_hit` false → true).
 
+
+## Темп и NAOB — 12.11 вечер (C-1112-19 … -21) [проверено на данных и тестами]
+
+**Откуда был простой (задача ceb88be2, «ta»: 39,5 мин = 20,8 работы + 18,6 простоя).** 488 + журнал вызовов
+(Logs → Explorer, `function_edge_logs`): NAOB 8 эпизодов ожидания (~11,4 мин) — `naob-expression-batch-worker` отвечал
+500 за 16–50 мс; причина — лимит Supabase на вызовы функция → функция (с 06.03.2026; 30 на цепочку вызовов за 60 с,
+вызов бросает `RateLimitError { retryAfterMs }`). Цепочка NAOB давала ~6 таких вызовов на выражение (pipeline →
+batch → extractor на каждый вариант страницы до 9 → толкования, jf). ИИ первая страница ~4,5 мин (партия падала
+целиком, 8→4→2→1) — [разобрать по следующему журналу]. Обрывов по 45 с не было.
+
+**Сделано:**
+- C-1112-19 `_shared/d10-rate-limit.ts`: лимит → ответ 429 + `retry_after_seconds` (batch-worker, pipeline-worker),
+  в `job-enrichment-batch-worker` — ожидание известной длины, не «таймаут». Пункт ждёт ровно сколько сказал Supabase.
+- C-1112-20 3a: логика `naob-structure-extractor` → `_shared/naob-structure-core.ts` дословно (extractor — обёртка с тем
+  же HTTP); 3b: `naob-expression-batch-worker` принимает `expressions[]`, страница грузится один раз на вызов (память),
+  ошибка выражения — его результат; цепочка `naob` = один вызов на страницу из 6 (таймаут 40 с). Промах варианта
+  страницы (NAOB 404 / переадресация на поиск) = 200 `slug_not_found`, без записей (было 500, 227 из 462 ответов).
+- Находка 2: `result_evidence.attempt_history` пункта (последние 5 повторов: время, статус, код, 300 символов ошибки),
+  `error_sample` в журнале шагов супервизора при ожидании.
+- C-1112-21: разбор структуры не раскодировал `&aring; &oslash; &aelig;` → выражения с å/ø/æ не находились никогда.
+
+**Проверено:** Test-NaobBatch_v3 (97 выражений «ta», страницы из кэша): 73 из 73 тот же статус, 0 расхождений,
+0 ошибок, одиночный = пакетный 6/6, 2,6 с на вызов из 6. Живой анализ `få` (6c463b5b): 10 мин, простой 3,3 мин,
+шаг naob 6,7 с на 6 выражений, 0 ожиданий NAOB.
+
+**Остаток простоя** — ритм cron (такт ~40 с, следующий через минуту): ~20 с на такт. Следующий пункт темпа —
+запуск следующего такта сразу, если работа осталась (из базы, не из функции — не тратить лимит).
+
+**Как NAOB перебирает страницы (без изменений):** каждое слово выражения, затем `слово_2`, `слово_3`, до первого
+совпадения (`ta_1` не пробуется; глагол «ta» — `ta_2`, 1,87 МБ). Несуществующие страницы не кэшируются — каждый вызов
+спрашивает NAOB заново [решение: кэш промахов на задачу]. Не найдено и без å/ø/æ: `ta seg fram`; формы со скобками
+`ta vare (på)` — [этап «что не становится карточкой»].
