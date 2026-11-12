@@ -9,7 +9,7 @@ import {
   type CompletionEnforcementRollout,
   type CompletionEnforcementSummary,
 } from '../_shared/completion-contract/v1/enforcement.ts';
-import { enrichmentPageStep, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
+import { enrichmentPageStep, enrichmentWorkerPageLimit, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
 import { isFunctionWordItem, isGateReviewItem, isSurfaceProbeItem } from '../_shared/d10-review-decisions.ts';
 // D10 27.10.2026 (agreed, speed): several steps per tick
 import { continueAfterStep } from '../_shared/d10-supervisor-tick.ts';
@@ -1236,9 +1236,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
 
     // ДОБАВЛЕНО (05.08.2026): точечно больший limit для двух AI-цепочек —
     // см. комментарий у AI_FALLBACK_BATCH_LIMIT/AI_FALLBACK_CHAINS выше.
-    const effectiveLimit = AI_FALLBACK_CHAINS.has(chain) ? AI_FALLBACK_BATCH_LIMIT
+    // D10 12.11.2026 (agreed): clamped to the page size the worker really
+    // processes, so a skipped page moves the offset by that page, not by 20
+    // (AI chains: worker page 8 / 16 -> 12 / 4 items were skipped unseen).
+    const effectiveLimit = enrichmentWorkerPageLimit(chain, AI_FALLBACK_CHAINS.has(chain) ? AI_FALLBACK_BATCH_LIMIT
       : FAST_DICTIONARY_CHAINS.has(chain) ? FAST_DICTIONARY_BATCH_LIMIT
-      : chain === 'naob' ? NAOB_BATCH_LIMIT : BATCH_LIMIT;
+      : chain === 'naob' ? NAOB_BATCH_LIMIT : BATCH_LIMIT);
     const pageRetryKey = networkRetryKey(chain, offset);
 
     // A page that cannot be processed at all (worker crash, page load error,

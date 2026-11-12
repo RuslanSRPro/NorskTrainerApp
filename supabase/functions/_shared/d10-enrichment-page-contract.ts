@@ -144,3 +144,16 @@ export function aggregateItemOutcome(input: {
   }
   return { status: 'done', code: 'batch_completed' };
 }
+
+// D10 12.11.2026 (agreed): the page size job-enrichment-batch-worker really
+// processes for a requested limit. Used by the worker to clamp the request and
+// by pipeline-supervisor to move the offset by the same amount (a skipped page
+// moved by the supervisor's 20 while the worker took 8 - 12 items unseen).
+export const ENRICHMENT_MAX_PAGE_LIMIT = 8;
+export const EXPRESSION_AI_PAGE_LIMIT = 16;
+
+export function enrichmentWorkerPageLimit(chain: string, requested: number): number {
+  const max = chain === 'expression_ai_fallback' ? EXPRESSION_AI_PAGE_LIMIT : ENRICHMENT_MAX_PAGE_LIMIT;
+  const value = Number.isFinite(requested) ? Math.trunc(requested) : 1;
+  return Math.min(Math.max(value, 1), max);
+}

@@ -11,7 +11,8 @@
   (`STEP_START_BUDGET_MS`), не больше 30 шагов (`MAX_STEPS_PER_TICK`), и только после успешного шага без ожидания.
   Один вызов воркера — до 45 с (`WORKER_TIMEOUT_MS`). (Введено 27.10: раньше был 1 шаг в минуту, остальное — простой.)
 - Цепочки идут **по очереди** (индекс цепочки), каждая — страницами по всей задаче, затем следующая.
-- Размер страницы: ИИ-цепочки 20 (`AI_FALLBACK_BATCH_LIMIT`; expression_ai_fallback, authoritative_ai_fallback,
+- Размер страницы: ИИ-цепочки 20 по супервизору, **но фактически 8**: воркер обрезает `limit` до `MAX_BATCH_LIMIT` = 8
+  (498, 12.11; `AI_FALLBACK_BATCH_LIMIT`; expression_ai_fallback, authoritative_ai_fallback,
   translation_reorder, translation_canonicalization); быстрые словарные 8 (ordbokene, naob_synonyms,
   expression_translation, lexeme_translation); **naob 6** (`NAOB_BATCH_LIMIT`, с 12.11 C-1112-20, было 3);
   остальные 3 (authoritative, forms).

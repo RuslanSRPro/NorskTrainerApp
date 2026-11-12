@@ -2,7 +2,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {isResidueRetryable,residueRetryDelaySeconds} from '../_shared/d10-enrichment-residue-policy.ts';
 import { rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
-import {aggregateItemOutcome,selectAggregateBatch} from '../_shared/d10-enrichment-page-contract.ts';
+import {aggregateItemOutcome,enrichmentWorkerPageLimit,selectAggregateBatch} from '../_shared/d10-enrichment-page-contract.ts';
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 
 // ============================================================================
@@ -173,6 +173,9 @@ const ORDBOKENE_PIPELINE_TIMEOUT_MS = 36000;
 // D10 12.11.2026 (tempo 3b): one call carries a whole naob page (up to 6
 // expressions, 3 at a time inside); stays under the supervisor's 45 s.
 const NAOB_BATCH_TIMEOUT_MS = 40000;
+// D10 12.11.2026 (agreed, tempo): expression AI page (up to 16, see
+// enrichmentWorkerPageLimit) = parallel calls of 8.
+const AI_EXPRESSION_CALL_SIZE = 8;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body, null, 2), {
@@ -978,10 +981,24 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
     return { ...EMPTY_RESULT, has_more: hasMore, next_offset: hasMore ? offset + limit : null, total: count ?? null };
   }
 
-  const stats = await runAggregateResidue({jobId,chain:'expression_ai_fallback',items,
+  // D10 12.11.2026 (agreed, tempo): the page (up to 16) goes to
+  // ai-enrichment-worker as parallel calls of up to 8 - the size one call
+  // handles within its 40 s (ta, 83c2fb85: 8 expressions = 27 s average,
+  // 37 s max). Each part keeps its own ledger, retry and batch shrinking
+  // (runAggregateResidue); the parts hold different items.
+  const parts: typeof items[] = [];
+  for (let i = 0; i < items.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(items.slice(i, i + AI_EXPRESSION_CALL_SIZE));
+  const partStats = await Promise.all(parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
-      expression_ids:selected.map((item)=>item.expression_id),dry_run:false,audit_rewrite_ai:true}, 40000)});
+      expression_ids:selected.map((item)=>item.expression_id),dry_run:false,audit_rewrite_ai:true}, 40000)})));
+  const stats = partStats.reduce((sum, s) => ({
+    successful: sum.successful + s.successful, failed: sum.failed + s.failed,
+    retryable: sum.retryable + s.retryable, permanent: sum.permanent + s.permanent,
+    errors: [...sum.errors, ...s.errors],
+    residueWaiting: sum.residueWaiting + s.residueWaiting, residueFailed: sum.residueFailed + s.residueFailed,
+  }), { successful: 0, failed: 0, retryable: 0, permanent: 0, errors: [] as Record<string, unknown>[],
+    residueWaiting: 0, residueFailed: 0 });
 
   return buildResult(items.length, stats, count, offset, limit);
 }
@@ -1500,7 +1517,10 @@ serve(async (req) => {
       return jsonResponse({ ok: false, error: `chain must be one of: ${VALID_CHAINS.join(', ')}` }, 400);
     }
 
-    const limit = Math.min(Math.max(Number(body.limit ?? DEFAULT_BATCH_LIMIT), 1), MAX_BATCH_LIMIT);
+    // D10 12.11.2026 (tempo): expression_ai_fallback pages up to 16 (two parallel
+    // AI calls of 8); every other chain keeps 8. One shared definition with the
+    // supervisor (enrichmentWorkerPageLimit).
+    const limit = enrichmentWorkerPageLimit(chain, Number(body.limit ?? DEFAULT_BATCH_LIMIT));
     const offset = Math.max(Number(body.offset ?? 0), 0);
     const depth = Math.min(Math.max(Number(body.depth ?? 1), 1), 2);
 
