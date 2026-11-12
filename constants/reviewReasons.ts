@@ -1,0 +1,69 @@
+// D10 12.11.2026 (agreed, D10_job_continuity_v2): ONE dictionary of the reasons a
+// word or a step of a job is listed as a problem. Used by the job window
+// (app/(tabs)/reading.tsx) and the job history (components/AnalysisHistory.tsx),
+// so both show the same text for the same code. Unknown codes are shown as they are.
+//
+// Sources of the codes:
+//  - admission codes of the promotion (result_summary.admission_reason, D12 GATE);
+//  - TRANSLATION_REVIEW (translation marked for review);
+//  - reasons of public.get_job_problem_items_v1 (no_translation, step_skipped ...).
+
+export type ReasonLang = 'ua' | 'en' | 'no';
+type Text3 = { ua: string; en: string; no: string };
+
+export const REVIEW_REASONS: Record<string, Text3> = {
+  // admission codes (the word did not become a learning card)
+  AMBIGUOUS_POS_WITHOUT_ARTICLE: { ua: 'незрозуміла частина мови, немає статті', en: 'part of speech unclear, no article', no: 'uklar ordklasse, ingen artikkel' },
+  CONFIRMED_ORDBOKENE_POS_CONFLICT: { ua: 'словник вказує іншу частину мови', en: 'the dictionary gives another part of speech', no: 'ordboka oppgir en annen ordklasse' },
+  CONFIRMED_ARTICLE_POS_CONFLICT: { ua: 'словник вказує іншу частину мови', en: 'the dictionary gives another part of speech', no: 'ordboka oppgir en annen ordklasse' },
+  NO_CONFIRMED_WHOLE_UNIT_REGISTRATION: { ua: 'не знайдено як ціле слово чи вираз', en: 'not found as a whole word or expression', no: 'ikke funnet som helt ord eller uttrykk' },
+  unknown_pos_requires_review: { ua: 'невідома частина мови', en: 'unknown part of speech', no: 'ukjent ordklasse' },
+  FAMILY_EXPRESSION_NOT_VERIFIED: { ua: 'вираз сімейства не підтверджено словником (сіра картка)', en: 'family expression not confirmed by a dictionary (grey card)', no: 'familieuttrykk ikke bekreftet av ordbok (grått kort)' },
+  TRANSLATION_REVIEW: { ua: 'переклад потребує перевірки', en: 'translation needs review', no: 'oversettelsen må sjekkes' },
+  // reasons of get_job_problem_items_v1
+  no_translation: { ua: 'немає перекладу (укр.)', en: 'no translation (uk)', no: 'ingen oversettelse (uk)' },
+  no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
+  no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
+  example_no_translation: { ua: 'приклад без перекладу', en: 'example without translation', no: 'eksempel uten oversettelse' },
+  ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
+  ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
+  no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
+  not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },
+  pos_unconfirmed: { ua: 'частину мови не підтверджено', en: 'part of speech not confirmed', no: 'ordklasse ikke bekreftet' },
+  not_found: { ua: 'не знайдено в жодному джерелі', en: 'not found in any source', no: 'ikke funnet i noen kilde' },
+  enrichment_error: { ua: 'помилка кроку обробки', en: 'processing step failed', no: 'behandlingssteg feilet' },
+  not_processed: { ua: 'не оброблено: перевірку джерел не завершено', en: 'not processed: source checks not finished', no: 'ikke behandlet: kildesjekk ikke fullført' },
+  step_skipped: { ua: 'крок обробки пропущено', en: 'processing step skipped', no: 'behandlingssteg hoppet over' },
+};
+
+export function reviewReasonLabel(code: unknown, lang: ReasonLang): string {
+  const c = String(code ?? '');
+  return REVIEW_REASONS[c]?.[lang] ?? c;
+}
+
+// Detail of a problem row in the app language: which step was skipped, which
+// chain failed. Technical keys of pipeline-supervisor become short text.
+const STEP_TEXT: Array<[string, Text3]> = [
+  ['__d10_orchestrator_light_v2__', { ua: 'без сімейства 360 і омонімів', en: 'without 360 family and homographs', no: 'uten 360-familie og homografer' }],
+  ['__d10_orchestrator_skipped_v2__', { ua: 'перевірку і просування слів зупинено', en: 'checks and promotion stopped', no: 'kontroll og godkjenning stoppet' }],
+  ['__d10_family_injection_skipped_v1__', { ua: 'сімейство 360 не додано', en: '360 family not added', no: '360-familie ikke lagt til' }],
+  ['__d10_audit_skipped__', { ua: 'перевірку завершення пропущено', en: 'completion check skipped', no: 'fullføringskontroll hoppet over' }],
+  ['__d10_pre_admission_skipped_page__', { ua: 'сторінку допуску пропущено', en: 'admission page skipped', no: 'godkjenningsside hoppet over' }],
+  ['__d10_skipped_page__', { ua: 'сторінку збагачення пропущено', en: 'enrichment page skipped', no: 'berikelsesside hoppet over' }],
+];
+
+export function problemDetailText(reason: unknown, detail: unknown, lang: ReasonLang): string | null {
+  const d = String(detail ?? '').trim();
+  if (!d) return null;
+  if (String(reason) === 'step_skipped') {
+    for (const [prefix, text] of STEP_TEXT) {
+      if (d.startsWith(prefix)) {
+        const rest = d.slice(prefix.length).replace(/__/g, ' ').trim();
+        return rest ? `${text[lang]}: ${rest}` : text[lang];
+      }
+    }
+    return d;
+  }
+  if (String(reason) === 'enrichment_error') return d;
+  return null;
+}

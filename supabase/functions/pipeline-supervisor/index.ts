@@ -157,6 +157,16 @@ const FAMILY_INJECTION_SKIPPED_KEY = '__d10_family_injection_skipped_v1__';
 const MAX_FAMILY_INJECTION_FAILURES = 3;
 const PRE_ADMISSION_SKIPPED_PREFIX = '__d10_pre_admission_skipped_page__';
 const SKIPPED_PAGE_PREFIX = '__d10_skipped_page__';
+// D10 12.11.2026 (agreed, D10_job_continuity_v2): no step stops the job any more.
+// Orchestrator: after its attempts it is retried once in light mode (without
+// family and homograph steps); if that fails too, the orchestrator stage is
+// skipped and the job continues with what is promoted. Audit steps are skipped
+// after their attempts. A job that ran to the end is 'completed' with the list
+// of problems (execution_completed in the summary); the report lists every
+// skipped step.
+const ORCHESTRATOR_LIGHT_KEY = '__d10_orchestrator_light_v2__';
+const ORCHESTRATOR_SKIPPED_KEY = '__d10_orchestrator_skipped_v2__';
+const AUDIT_SKIPPED_PREFIX = '__d10_audit_skipped__';
 
 function keysWithPrefix(offsets: Record<string, number>, prefix: string): string[] {
   return Object.keys(offsets).filter((key) => key.startsWith(prefix))
@@ -176,18 +186,27 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
   const skippedPages = keysWithPrefix(offsets, SKIPPED_PAGE_PREFIX);
   const skippedAdmissionPages = keysWithPrefix(offsets, PRE_ADMISSION_SKIPPED_PREFIX);
   const familySkipped = offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1;
+  const orchestratorLight = offsets[ORCHESTRATOR_LIGHT_KEY] === 1;
+  const orchestratorSkipped = offsets[ORCHESTRATOR_SKIPPED_KEY] === 1;
+  const auditSkipped = keysWithPrefix(offsets, AUDIT_SKIPPED_PREFIX);
+  const formsMissing = missingOfficialForms(offsets);
   const summary: Record<string, unknown> = {
     enrichment_failed_items: enrichment.error ? failedPageKeys : enrichmentItems,
     promotion_failed_items: promotionItems,
     enrichment_skipped_pages: skippedPages,
     pre_admission_skipped_pages: skippedAdmissionPages,
     family_injection_skipped: familySkipped,
+    orchestrator_light_mode: orchestratorLight,
+    orchestrator_skipped: orchestratorSkipped,
+    audit_skipped_steps: auditSkipped,
+    forms_missing_official_article_ids: formsMissing,
   };
   if (enrichment.error) summary.enrichment_failures_read_error = safeStringify(enrichment.error);
   if (promotion.error) summary.promotion_failures_read_error = safeStringify(promotion.error);
   const hasFailures = failedPageKeys.length > 0 || enrichmentItems.length > 0 ||
     promotionItems.length > 0 || skippedPages.length > 0 ||
     skippedAdmissionPages.length > 0 || familySkipped ||
+    orchestratorLight || orchestratorSkipped || auditSkipped.length > 0 || formsMissing.length > 0 ||
     Boolean(enrichment.error) || Boolean(promotion.error);
   const counts = [
     enrichmentItems.length ? `${enrichmentItems.length} enrichment items failed` : '',
@@ -196,6 +215,10 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
     skippedPages.length ? `${skippedPages.length} enrichment pages skipped` : '',
     skippedAdmissionPages.length ? `${skippedAdmissionPages.length} admission pages skipped` : '',
     familySkipped ? 'family injection skipped' : '',
+    orchestratorLight ? 'orchestrator ran without family and homograph steps' : '',
+    orchestratorSkipped ? 'orchestrator stage skipped' : '',
+    auditSkipped.length ? `audit steps skipped: ${auditSkipped.join(', ')}` : '',
+    formsMissing.length ? `${formsMissing.length} lexemes without official forms` : '',
   ].filter(Boolean).join('; ');
   return { hasFailures, summary, message: counts || 'job failure lists could not be read' };
 }
@@ -269,6 +292,86 @@ function missingOfficialForms(offsets: Record<string, number>): string[] {
   return Object.keys(offsets)
     .filter((key) => key.startsWith(MISSING_OFFICIAL_FORMS_PREFIX))
     .map((key) => key.slice(MISSING_OFFICIAL_FORMS_PREFIX.length));
+}
+
+// D10 12.11.2026 (D10_job_continuity_v2, point 5): the problem-card cache of the
+// job's cards is refreshed at once (only these cards, never the whole list).
+// A failure is only logged; the 5-minute cron step catches up.
+async function refreshJobProblemCards(jobId: string): Promise<void> {
+  try {
+    const { error } = await supabase.rpc('d10_problem_cards_refresh_job_v1', { p_job_id: jobId });
+    if (error) console.warn('[problem-cards] job refresh failed', jobId, safeStringify(error));
+  } catch (e) {
+    console.warn('[problem-cards] job refresh threw', jobId, e instanceof Error ? e.message : String(e));
+  }
+}
+
+// D10 12.11.2026 (D10_job_continuity_v2): a job that ran to the end is
+// 'completed'; what could not be finished is listed (report + review items)
+// and shown in the job window, the job history and "Problem words".
+async function finishJobWithProblems(
+  jobId: string,
+  state: SupervisorState,
+  extra: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const report = await jobFailureReport(jobId, state.enrichment_offsets);
+  const gate = await gateReviewSplit(jobId, 0);
+  const reviewItems = [...gate.review, ...(await markedReviewEntries(jobId))];
+  const updated = await updateJobStatus(jobId, 'completed', {
+    ...report.summary,
+    ...extra,
+    execution_completed: true,
+    completed_with_problems: report.hasFailures || gate.blocking > 0 || reviewItems.length > 0,
+    problem_message: report.hasFailures ? report.message : null,
+    supervisor_completed_at: new Date().toISOString(),
+    supervisor_last_error: null,
+    supervisor_failed_step: null,
+    review_items: reviewItems,
+    review_count: reviewItems.length,
+  });
+  if (!updated) {
+    state.last_error = 'could not write the completed status';
+    await saveState(state);
+    return { job_id: jobId, stage: state.stage, step: 'job-finish', classification: 'retryable_error' };
+  }
+  state.stage = 'done';
+  state.last_error = null;
+  await saveState(state);
+  await refreshJobProblemCards(jobId);
+  return { job_id: jobId, stage: state.stage, step: 'job-finish', classification: 'success',
+    completed_with_problems: true, problem_message: report.message, ...extra };
+}
+
+// D10 12.11.2026 (D10_job_continuity_v2): the orchestrator failed its attempts.
+// First retry in light mode; if light mode fails too, skip the stage.
+async function escalateOrchestrator(
+  jobId: string,
+  state: SupervisorState,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  delete state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY];
+  if (state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] !== 1) {
+    state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] = 1;
+    state.last_error = `orchestrator failed, retrying without family and homograph steps: ${reason.slice(0, 1500)}`;
+    await saveState(state);
+    return { job_id: jobId, stage: state.stage, step: 'job-orchestrator/light-mode',
+      classification: 'retryable_error', detail: state.last_error };
+  }
+  return await skipOrchestratorStage(jobId, state, reason);
+}
+
+async function skipOrchestratorStage(
+  jobId: string,
+  state: SupervisorState,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] = 1;
+  delete state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY];
+  state.stage = 'enrichment';
+  state.last_error = `orchestrator stage skipped, job continues with promoted items: ${reason.slice(0, 1500)}`;
+  await saveState(state);
+  return { job_id: jobId, stage: state.stage, step: 'job-orchestrator/skipped',
+    classification: 'success', detail: state.last_error };
 }
 
 
@@ -773,13 +876,16 @@ async function finalizeWithCompletionEnforcement(
       error,
       rollout.mode,
     );
-    const statusUpdated = await updateJobStatus(jobId, 'needs_manual_review', {
+    // D10_job_continuity_v2: the job ran to the end; a contract evaluation
+    // error is recorded, the job is completed (problems are listed).
+    const statusUpdated = await updateJobStatus(jobId, 'completed', {
       [COMPLETION_ENFORCEMENT_SUMMARY_FIELD]: failureSummary,
-      supervisor_last_error: error,
+      execution_completed: true,
+      completion_contract_error: error,
     });
 
     if (statusUpdated) {
-      state.stage = 'needs_manual_review';
+      state.stage = 'done';
       state.last_error = error;
       await saveState(state);
     } else {
@@ -802,9 +908,9 @@ async function finalizeWithCompletionEnforcement(
 
   const allowCompleted = rawSummary.decision === 'allow_completed' &&
     rawSummary.learner_ready === true;
-  const enforcedStatus = allowCompleted
-    ? 'completed' as const
-    : 'needs_manual_review' as const;
+  // D10_job_continuity_v2: the contract decision is reported, never a stop:
+  // a job that reached this point ran to the end and is completed.
+  const enforcedStatus = 'completed' as const;
   const appliedSummary = applyCompletionEnforcementSummary(
     rawSummary,
     rollout,
@@ -812,6 +918,7 @@ async function finalizeWithCompletionEnforcement(
   );
   const statusUpdated = await updateJobStatus(jobId, enforcedStatus, {
     [COMPLETION_ENFORCEMENT_SUMMARY_FIELD]: appliedSummary,
+    execution_completed: true,
     ...(allowCompleted
       ? {
         supervisor_completed_at: new Date().toISOString(),
@@ -838,11 +945,12 @@ async function finalizeWithCompletionEnforcement(
     };
   }
 
-  state.stage = allowCompleted ? 'done' : 'needs_manual_review';
+  state.stage = 'done';
   state.last_error = allowCompleted
     ? null
-    : `completion contract blocked completion: ${rawSummary.decision_reason}`;
+    : `completion contract listed problems: ${rawSummary.decision_reason}`;
   const stateSaved = await saveState(state);
+  await refreshJobProblemCards(jobId);
 
   return {
     job_id: jobId,
@@ -879,26 +987,16 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
   if (state.stage === 'orchestrator') {
     const result = await callWorker('job-orchestrator', {
       job_id: jobId,
-      ...(state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1
+      ...(state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1 ||
+          state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] === 1
         ? { skip_family_injection: true } : {}),
+      ...(state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] === 1
+        ? { skip_homograph_cards: true } : {}),
     });
     const classification = classifyWorkerResult(result);
 
     if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
-      state.stage = 'needs_manual_review';
-      state.last_error = safeStringify(result.data ?? result.network_error);
-      await saveState(state);
-      await updateJobStatus(jobId, 'needs_manual_review', {
-        supervisor_last_error: state.last_error,
-      });
-
-      return {
-        job_id: jobId,
-        stage: state.stage,
-        step: 'job-orchestrator',
-        classification,
-        detail: result.data,
-      };
+      return await escalateOrchestrator(jobId, state, safeStringify(result.data ?? result.network_error));
     }
 
     if (classification === 'retryable_error') {
@@ -908,18 +1006,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       await saveState(state);
 
       if (attempts >= MAX_ORCHESTRATOR_ATTEMPTS) {
-        state.stage = 'needs_manual_review';
-        await saveState(state);
-        await updateJobStatus(jobId, 'needs_manual_review', {
-          supervisor_last_error: state.last_error,
-          supervisor_failed_step: 'job-orchestrator',
-        });
-        return {
-          job_id: jobId,
-          stage: state.stage,
-          step: 'job-orchestrator',
-          classification: 'blocked_manual_review',
-        };
+        return await escalateOrchestrator(jobId, state, state.last_error ?? 'orchestrator failed');
       }
 
       return {
@@ -1042,21 +1129,10 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
             promotion_failed_items: closed.items,
           };
         }
-        // The stalled page could not be closed: keep the previous behaviour.
-        state.stage = 'needs_manual_review';
-        state.last_error = `promotion page made no progress with ${Number(firstJobResult?.promotion_remaining ?? 0)} items remaining; closing it failed: ${safeStringify(closeError ?? closed)}`;
-        await saveState(state);
-        await updateJobStatus(jobId, 'needs_manual_review', {
-          supervisor_last_error: state.last_error,
-          supervisor_failed_step: 'orchestrator/promotion',
-        });
-        return {
-          job_id: jobId,
-          stage: state.stage,
-          step: 'job-orchestrator',
-          classification: 'blocked_manual_review',
-          promotion_remaining: firstJobResult?.promotion_remaining,
-        };
+        // The stalled page could not be closed: skip the orchestrator stage
+        // (D10_job_continuity_v2); the unpromoted items are listed as problems.
+        return await skipOrchestratorStage(jobId, state,
+          `promotion page made no progress with ${Number(firstJobResult?.promotion_remaining ?? 0)} items remaining; closing it failed: ${safeStringify(closeError ?? closed)}`);
       }
       state.last_error = null;
       await saveState(state);
@@ -1144,19 +1220,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         classification:'success',admitted:page.admitted,next_offset:page.next_offset};
     }
     if (state.enrichment_chain_index >= ENRICHMENT_CHAINS.length) {
-      const missing = missingOfficialForms(state.enrichment_offsets);
-      state.stage = missing.length ? 'needs_manual_review' : 'audit';
-      state.last_error = missing.length
-        ? `No official Bokmål article/forms for ${missing.length} lexemes: ${missing.slice(0, 12).join(', ')}`
-        : null;
+      // D10_job_continuity_v2: lexemes without official forms are listed in the
+      // final report; the job always continues to the audit.
+      state.stage = 'audit';
+      state.last_error = null;
       await saveState(state);
-      if (missing.length) await updateJobStatus(jobId, 'needs_manual_review', {
-        ...(await jobFailureReport(jobId, state.enrichment_offsets)).summary,
-        supervisor_last_error: state.last_error,
-        supervisor_failed_step: 'enrichment[forms]',
-        forms_missing_official_article_ids: missing,
-      });
-      return { job_id: jobId, stage: state.stage, classification: missing.length ? 'blocked_manual_review' : 'success' };
+      return { job_id: jobId, stage: state.stage, classification: 'success' };
     }
     const chain: Chain = ENRICHMENT_CHAINS[state.enrichment_chain_index];
     const offset = state.enrichment_offsets[chain] ?? 0;
@@ -1281,20 +1350,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       const nextIndex = state.enrichment_chain_index + 1;
       state.enrichment_chain_index = nextIndex;
       if (nextIndex >= ENRICHMENT_CHAINS.length) {
-        const missing = missingOfficialForms(state.enrichment_offsets);
-        state.stage = missing.length ? 'needs_manual_review' : 'audit';
-        if (missing.length) state.last_error =
-          `No official Bokmål article/forms for ${missing.length} lexemes: ${missing.slice(0, 12).join(', ')}`;
+        // D10_job_continuity_v2: always on to the audit (missing forms are reported)
+        state.stage = 'audit';
       }
     }
 
     await saveState(state);
-    if (state.stage === 'needs_manual_review') await updateJobStatus(jobId, 'needs_manual_review', {
-      ...(await jobFailureReport(jobId, state.enrichment_offsets)).summary,
-      supervisor_last_error: state.last_error,
-      supervisor_failed_step: 'enrichment[forms]',
-      forms_missing_official_article_ids: missingOfficialForms(state.enrichment_offsets),
-    });
 
     return {
       job_id: jobId,
@@ -1333,18 +1394,20 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
           const attempts = (state.enrichment_offsets[admissionKey] ?? 0) + 1;
           state.enrichment_offsets[admissionKey] = attempts;
           state.last_error = `expression identity projection ${pageOffset} failed: ${safeStringify(projectionError ?? projection)}`;
-          if (attempts >= MAX_AUDIT_ATTEMPTS) {
-            state.stage = 'needs_manual_review';
-            await updateJobStatus(jobId, 'needs_manual_review', {
-              supervisor_last_error: state.last_error,
-              supervisor_failed_step: 'expression-own-article-projection',
-            });
+          // D10_job_continuity_v2: after the attempts the admission step is skipped
+          const skipped = attempts >= MAX_AUDIT_ATTEMPTS;
+          if (skipped) {
+            state.enrichment_offsets[`${AUDIT_SKIPPED_PREFIX}expression-own-article-projection`] = 1;
+            state.enrichment_offsets[ADMISSION_COMPLETE_KEY] = 1;
+            delete state.enrichment_offsets[admissionKey];
+            delete state.enrichment_offsets[ADMISSION_PAGE_KEY];
+            delete state.enrichment_offsets[ADMISSION_ROOT_KEY];
           }
           await saveState(state);
           return { job_id: jobId, stage: state.stage,
             step: 'expression-own-article-projection',
-            classification: attempts >= MAX_AUDIT_ATTEMPTS
-              ? 'blocked_manual_review' : 'retryable_error' };
+            classification: skipped ? 'success' : 'retryable_error',
+            ...(skipped ? { skipped: true, detail: state.last_error } : {}) };
         }
         const { data: page, error: pageError } = await supabase.rpc(
           'd10_admit_own_article_job_expressions_page_v2', {
@@ -1360,14 +1423,14 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
           state.enrichment_offsets[admissionKey] = attempts;
           state.last_error = `expression admission page ${pageOffset} failed: ${safeStringify(pageError ?? page)}`;
           if (attempts >= MAX_AUDIT_ATTEMPTS) {
-            state.stage = 'needs_manual_review';
+            state.enrichment_offsets[`${AUDIT_SKIPPED_PREFIX}expression-admission-page`] = 1;
+            state.enrichment_offsets[ADMISSION_COMPLETE_KEY] = 1;
+            delete state.enrichment_offsets[admissionKey];
+            delete state.enrichment_offsets[ADMISSION_PAGE_KEY];
+            delete state.enrichment_offsets[ADMISSION_ROOT_KEY];
             await saveState(state);
-            await updateJobStatus(jobId, 'needs_manual_review', {
-              supervisor_last_error: state.last_error,
-              supervisor_failed_step: 'expression-admission-page',
-            });
             return { job_id: jobId, stage: state.stage, step: 'expression-admission-page',
-              classification: 'blocked_manual_review' };
+              classification: 'success', skipped: true, detail: state.last_error };
           }
           await saveState(state);
           return { job_id: jobId, stage: state.stage, step: 'expression-admission-page',
@@ -1398,14 +1461,14 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         state.enrichment_offsets[admissionKey] = attempts;
         state.last_error = `expression root refresh ${nextRoot} failed: ${safeStringify(rootError ?? root)}`;
         if (attempts >= MAX_AUDIT_ATTEMPTS) {
-          state.stage = 'needs_manual_review';
+          state.enrichment_offsets[`${AUDIT_SKIPPED_PREFIX}expression-root-refresh`] = 1;
+          state.enrichment_offsets[ADMISSION_COMPLETE_KEY] = 1;
+          delete state.enrichment_offsets[admissionKey];
+          delete state.enrichment_offsets[ADMISSION_PAGE_KEY];
+          delete state.enrichment_offsets[ADMISSION_ROOT_KEY];
           await saveState(state);
-          await updateJobStatus(jobId, 'needs_manual_review', {
-            supervisor_last_error: state.last_error,
-            supervisor_failed_step: 'expression-root-refresh',
-          });
           return { job_id: jobId, stage: state.stage, step: 'expression-root-refresh',
-            classification: 'blocked_manual_review' };
+            classification: 'success', skipped: true, detail: state.last_error };
         }
         await saveState(state);
         return { job_id: jobId, stage: state.stage, step: 'expression-root-refresh',
@@ -1436,21 +1499,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
     const classification = classifyWorkerResult(result);
 
     if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
-      state.stage = 'needs_manual_review';
-      state.last_error = safeStringify(result.data ?? result.network_error);
-      await saveState(state);
-      await updateJobStatus(jobId, 'needs_manual_review', {
-        supervisor_last_error: state.last_error,
-        supervisor_failed_step: 'job-completion-auditor',
+      // D10_job_continuity_v2: the completion audit is skipped, the job ends
+      // 'completed' with the problem list
+      state.enrichment_offsets[`${AUDIT_SKIPPED_PREFIX}job-completion-auditor`] = 1;
+      return await finishJobWithProblems(jobId, state, {
+        audit_skipped_detail: safeStringify(result.data ?? result.network_error).slice(0, 1500),
       });
-
-      return {
-        job_id: jobId,
-        stage: state.stage,
-        step: 'job-completion-auditor',
-        classification,
-        detail: result.data,
-      };
     }
 
     if (classification === 'retryable_error') {
@@ -1461,13 +1515,11 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       await saveState(state);
 
       if (attempts >= MAX_AUDIT_ATTEMPTS) {
-        state.stage = 'needs_manual_review';
-        await saveState(state);
-        await updateJobStatus(jobId, 'needs_manual_review', {
-          supervisor_last_error: state.last_error,
-          supervisor_failed_step: 'job-completion-auditor',
+        delete state.enrichment_offsets[key];
+        state.enrichment_offsets[`${AUDIT_SKIPPED_PREFIX}job-completion-auditor`] = 1;
+        return await finishJobWithProblems(jobId, state, {
+          audit_skipped_detail: String(state.last_error ?? '').slice(0, 1500),
         });
-        return { job_id: jobId, stage: state.stage, step: 'job-completion-auditor', classification: 'blocked_manual_review' };
       }
 
       return {
@@ -1498,7 +1550,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       // 'orchestrator', не 'audit' и не 'done'.
       const unpromotedRemaining = Number(result.data?.unpromoted_items_remaining ?? 0);
 
-      if (unpromotedRemaining > 0) {
+      if (unpromotedRemaining > 0 && state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] !== 1) {
         // recalculate_job_progress can mark the job done while source-check
         // items are still waiting for promotion. Keep it discoverable by cron.
         const resumed = await updateJobStatus(jobId, 'processing');
@@ -1534,25 +1586,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         ? await gateReviewSplit(jobId, admissionBlocked)
         : { blocking: 0, review: [] as ReviewEntry[] };
       if (admissionBlocked > 0 && gateSplit.blocking > 0) {
-        const report = await jobFailureReport(jobId, state.enrichment_offsets);
-        state.stage = 'needs_manual_review';
-        state.last_error = `${admissionBlocked} items ended at admission_gate without promotion`;
-        await saveState(state);
-        await updateJobStatus(jobId, 'needs_manual_review', {
-          ...report.summary,
-          supervisor_last_error: state.last_error,
+        // D10_job_continuity_v2: the job ran to the end; blocked items are problems
+        return await finishJobWithProblems(jobId, state, {
           admission_blocked_items: admissionBlocked,
           admission_blocking_items: gateSplit.blocking,
-          review_items: gateSplit.review,
           ...(gateSplit.readError ? { review_split_read_error: gateSplit.readError } : {}),
         });
-        return {
-          job_id: jobId,
-          stage: state.stage,
-          step: 'job-completion-auditor',
-          classification: 'blocked_manual_review',
-          admission_blocked_items: admissionBlocked,
-        };
       }
 
       const stillIncomplete = Number(result.data?.items_still_incomplete_after_heal ?? 0);
@@ -1560,22 +1599,10 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       if (stillIncomplete > 0) {
         const auditHealPass = Number(state.enrichment_offsets["__d10_audit_heal_pass"] ?? 0);
         if (auditHealPass >= 1) {
-          const report = await jobFailureReport(jobId, state.enrichment_offsets);
-          state.stage = 'needs_manual_review';
-          state.last_error = `still incomplete after 2 full heal passes: ${stillIncomplete} items`;
-          await saveState(state);
-          await updateJobStatus(jobId, 'needs_manual_review', {
-            ...report.summary,
-            supervisor_last_error: state.last_error,
-          });
-
-          return {
-            job_id: jobId,
-            stage: state.stage,
-            step: 'job-completion-auditor',
-            classification: 'blocked_manual_review',
+          // D10_job_continuity_v2: incomplete items are problems, the job is completed
+          return await finishJobWithProblems(jobId, state, {
             items_still_incomplete_after_heal: stillIncomplete,
-          };
+          });
         }
 
         state.enrichment_offsets["__d10_audit_heal_pass"] = auditHealPass + 1;
@@ -1587,15 +1614,8 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         // complete list (enrichment, promotion, skipped pages and steps).
         const report = await jobFailureReport(jobId, state.enrichment_offsets);
         if (report.hasFailures) {
-          state.stage = 'needs_manual_review';
-          state.last_error = report.message;
-          await saveState(state);
-          await updateJobStatus(jobId, 'needs_manual_review', {
-            ...report.summary,
-            supervisor_last_error: state.last_error,
-          });
-          return { job_id: jobId, stage: state.stage, step: 'job-completion-auditor',
-            classification: 'blocked_manual_review', ...report.summary };
+          // D10_job_continuity_v2: failed items / skipped parts are listed, the job is completed
+          return await finishJobWithProblems(jobId, state);
         }
         const enforcementRollout = resolveCompletionEnforcementRollout(
           jobId,
@@ -1623,9 +1643,11 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         ];
         await updateJobStatus(jobId, 'completed', {
           supervisor_completed_at: new Date().toISOString(),
+          execution_completed: true,
           review_items: reviewItems,
           review_count: reviewItems.length,
         });
+        await refreshJobProblemCards(jobId);
 
         // Package 3B shadow observation is deliberately post-terminal:
         // get_completion_evidence_snapshot_v1 rejects non-terminal jobs.

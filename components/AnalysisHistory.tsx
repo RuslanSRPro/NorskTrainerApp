@@ -12,6 +12,8 @@ import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getJobProblemItems, getJobStatus } from '@/services/api';
+// D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job window
+import { problemDetailText, reviewReasonLabel } from '@/constants/reviewReasons';
 import { loadAnalysisHistory } from '@/services/analysisHistory';
 import type { HistoryEntry } from '@/services/analysisHistoryCore';
 
@@ -61,20 +63,8 @@ const UI = {
 } as const;
 
 // D10 10.11.2026: reason codes of get_job_problem_items_v1 in the app language
-const PROBLEM_REASON: Record<string, { ua: string; en: string; no: string }> = {
-  no_translation: { ua: 'немає перекладу (укр.)', en: 'no translation (uk)', no: 'ingen oversettelse (uk)' },
-  no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
-  no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
-  example_no_translation: { ua: 'приклад без перекладу', en: 'example without translation', no: 'eksempel uten oversettelse' },
-  ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
-  ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
-  no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
-  not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },
-  pos_unconfirmed: { ua: 'частину мови не підтверджено', en: 'part of speech not confirmed', no: 'ordklasse ikke bekreftet' },
-  not_found: { ua: 'не знайдено в жодному джерелі', en: 'not found in any source', no: 'ikke funnet i noen kilde' },
-  enrichment_error: { ua: 'помилка кроку обробки', en: 'processing step failed', no: 'behandlingssteg feilet' },
-};
-const problemReasonText = (code: string, l: Lang) => PROBLEM_REASON[code]?.[l] ?? code;
+// D10 12.11.2026: the texts moved to constants/reviewReasons.ts (shared with the job window)
+const problemReasonText = (code: string, l: Lang) => reviewReasonLabel(code, l);
 
 // D10 28.10.2026 (agreed): known technical stop reasons of the supervisor in
 // the app language; anything else is shown as it is.
@@ -129,7 +119,8 @@ async function readJob(jobId: string): Promise<JobView> {
         const byReason = new Map<string, Set<string>>();
         for (const row of rows) {
           const set = byReason.get(row.reason) ?? new Set<string>();
-          set.add(row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})` : row.lemma);
+          set.add(row.reason === 'step_skipped' ? String(row.detail ?? row.lemma)
+            : row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})` : row.lemma);
           byReason.set(row.reason, set);
         }
         problems = [...byReason].map(([reason, words]) => ({ reason, words: [...words] }));
@@ -230,7 +221,8 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
                   <Text style={[st.label, { color: T.textMuted }]}>⚠️ {UI.problems[l]}: {view.problems.reduce((n, g) => n + g.words.length, 0)}</Text>
                   {view.problems.map((group) => (
                     <Text key={`${jobId}-p-${group.reason}`} style={[st.small, { color: T.textSecondary }]}>
-                      {problemReasonText(group.reason, l)} ({group.words.length}): {group.words.join(', ')}
+                      {problemReasonText(group.reason, l)} ({group.words.length}): {(group.reason === 'step_skipped'
+                        ? group.words.map((w) => problemDetailText('step_skipped', w, l) ?? w) : group.words).join(', ')}
                     </Text>
                   ))}
                 </View>

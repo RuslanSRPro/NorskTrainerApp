@@ -58,6 +58,12 @@ attempt_count, next_retry_at, outcome_code, last_error). Страница не �
   это часть полной перезаписи (D4), но и главный источник нагрузки при большом семействе.
 
 ## Конец цепочек и итог задачи
+
+> **С 12.11 (C-1112-12, D10_job_continuity_v2) правила ниже изменены:** ни один шаг не останавливает задачу
+> (оркестратор → лёгкий режим → пропуск стадии; шаги аудита пропускаются после попыток); задача, дошедшая до конца,
+> всегда `completed` + `execution_completed` + отчёт (`problem_message`, списки, `audit_skipped_steps`,
+> `orchestrator_light_mode` / `orchestrator_skipped`). `needs_manual_review` из супервизора больше не ставится.
+
 После 11-й цепочки → этап `audit` (`job-completion-auditor`, этап 10). Итог (`pipeline-supervisor`, стр. ~1530–1600):
 - есть пункты на `admission_gate` без причины «на проверку» (D12 GATE) → `needs_manual_review`;
 - после 2 проходов дообработки остались незавершённые → `needs_manual_review`;

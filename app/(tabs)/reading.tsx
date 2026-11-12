@@ -39,6 +39,8 @@ import {
   isIrregularMorphology,
 } from "@/services/formPresentation";
 import { t } from "@/services/i18n";
+// D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job history
+import { problemDetailText, reviewReasonLabel } from "@/constants/reviewReasons";
 import { resolveVerification } from "@/services/verification";
 import { useServerRating } from "@/services/serverStars";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -209,15 +211,8 @@ function errorText(err:any,lang:AppLanguage):string{
 const REVIEW_TITLE_UI:Record<AppLanguage,(n:number)=>string>={
   ua:(n)=>`Слова на перевірку: ${n}`,en:(n)=>`Words for review: ${n}`,no:(n)=>`Ord til gjennomgang: ${n}`,
 };
-const REVIEW_REASON_UI:Record<string,Record<AppLanguage,string>>={
-  AMBIGUOUS_POS_WITHOUT_ARTICLE:{ua:"незрозуміла частина мови, немає статті",en:"part of speech unclear, no article",no:"uklar ordklasse, ingen artikkel"},
-  CONFIRMED_ORDBOKENE_POS_CONFLICT:{ua:"словник вказує іншу частину мови",en:"the dictionary gives another part of speech",no:"ordboka oppgir en annen ordklasse"},
-  CONFIRMED_ARTICLE_POS_CONFLICT:{ua:"словник вказує іншу частину мови",en:"the dictionary gives another part of speech",no:"ordboka oppgir en annen ordklasse"},
-  NO_CONFIRMED_WHOLE_UNIT_REGISTRATION:{ua:"не знайдено як ціле слово чи вираз",en:"not found as a whole word or expression",no:"ikke funnet som helt ord eller uttrykk"},
-  unknown_pos_requires_review:{ua:"невідома частина мови",en:"unknown part of speech",no:"ukjent ordklasse"},
-  TRANSLATION_REVIEW:{ua:"переклад потребує перевірки",en:"translation needs review",no:"oversettelsen må sjekkes"},
-};
-function reviewReasonText(code:any,lang:AppLanguage){const c=String(code||"");return REVIEW_REASON_UI[c]?.[lang]||c;}
+// D10 12.11.2026: the reason texts moved to constants/reviewReasons.ts (shared with the job history)
+function reviewReasonText(code:any,lang:AppLanguage){return reviewReasonLabel(code,lang);}
 // D10 25.10.2026 (agreed, point 4): reading-mode list of problem cards.
 const PROBLEM_UI:Record<string,Record<AppLanguage,string>>={
   button:{ua:"Проблемні слова",en:"Problem words",no:"Problemord"},
@@ -1680,7 +1675,7 @@ export default function ReadingScreen() {
                   <Text style={[s.formLabel,{color:T.textMuted,marginBottom:6}]}>⚠️ {REVIEW_TITLE_UI[lang](jobReviewItems.length)}</Text>
                   {jobReviewItems.map((item:any,index:number)=>(
                     <Text key={`review-${index}`} style={[s.exText,{color:T.textSecondary}]}>
-                      {String(item?.word||"?")}{item?.pos?` (${posUi(item.pos,lang)})`:""} — {reviewReasonText(item?.code,lang)}
+                      {String(item?.word||"?")}{item?.pos?` (${posUi(item.pos,lang)})`:""} — {reviewReasonText(item?.code,lang)}{problemDetailText(item?.reason,item?.detail,lang)?` (${problemDetailText(item?.reason,item?.detail,lang)})`:""}
                     </Text>
                   ))}
                 </View>

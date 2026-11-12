@@ -463,6 +463,35 @@ Deno.serve(
           }
         }
 
+        // D10 12.11.2026 (agreed, D10_job_continuity_v2): a job that ran to the
+        // end is "completed" even when some items are not ready for learning;
+        // those items are the review list. One list for the job window and the
+        // job history: the problems of get_job_problem_items_v1 are added
+        // (gate items keep their admission code, the window knows those texts).
+        const jobSummary = (job.summary ?? {}) as Record<string, unknown>;
+        const executionCompleted = String(job.status ?? "").toLowerCase() === "completed" ||
+          jobSummary.execution_completed === true;
+        if (executionCompleted) {
+          const { data: problemRows, error: problemError } = await admin.rpc(
+            "get_job_problem_items_v1", { p_job_id: jobId });
+          if (problemError) {
+            console.warn("get-job-status problem items", { message: problemError.message });
+          } else {
+            const seen = new Set(reviewItems.map((item) =>
+              `${String(item.word ?? "").toLowerCase()}|${String(item.code ?? "")}`));
+            for (const row of (problemRows ?? []) as Array<Record<string, unknown>>) {
+              const gateReason = ["pos_unconfirmed", "not_found", "not_confirmed"].includes(String(row.reason));
+              const code = gateReason && row.detail ? String(row.detail) : String(row.reason ?? "");
+              const key = `${String(row.lemma ?? "").toLowerCase()}|${code}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              reviewItems.push({ kind: "problem", lexeme_id: row.lexeme_id ?? null,
+                word: row.lemma ?? null, pos: row.kind === "expression" ? "expression" : null,
+                code, reason: row.reason ?? null, detail: row.detail ?? null });
+            }
+          }
+        }
+
         const report = {
           ...completion.report,
           assessments: undefined,
@@ -470,11 +499,11 @@ Deno.serve(
         const response: Record<string, unknown> = {
           ...children,
           ok: true,
-          status: completion.learner_ready
+          status: completion.learner_ready || executionCompleted
             ? "completed"
             : "needs_manual_review",
           ready: completion.learner_ready,
-          execution_state: completion.execution_state,
+          execution_state: executionCompleted ? "completed" : completion.execution_state,
           quality_state: completion.quality_state,
           learner_ready: completion.learner_ready,
           job: publicJob(job),
