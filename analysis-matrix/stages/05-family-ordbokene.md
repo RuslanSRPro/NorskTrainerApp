@@ -27,3 +27,12 @@ registered, whole_unit, ровно один `article_id` (или `article_select
 
 ## История
 C-1111-05.
+
+## Цепочка `ordbokene` (этап 08) и ошибка `has_expression_relations` — 12.11
+`ordbokene-lexeme-pipeline-worker` (v4, `force_refresh: true` из цепочки): для слова-родителя вызывает по очереди
+`ordbokene-sub-article-relation-worker` (шаг `has_expression_relations`), `ordbokene-article-ref-relation-worker`,
+затем распознавание связей; любой `ok: false` шага останавливает воркер (`failed_step`). Для выражения из одного
+слова и для самостоятельной статьи-выражения эти шаги пропускаются. [проверено: index.ts стр. 646–760, 870–910]
+471: `failed_step: has_expression_relations` у leve (6 задач), bruke (2), finger (1). Воркер подстатей исправлен
+11.11 (C-1111-05: отсутствующий id каталога пропускается, не валит). [проверить: были ли эти сбои после C-1111-05]
+

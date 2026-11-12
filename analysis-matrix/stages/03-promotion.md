@@ -1,22 +1,102 @@
 # 03 — Продвижение в карточки
 
 ## Назначение
-По результатам проверок пункт становится карточкой (`lexemes`) или останавливается у входной проверки.
+По готовым проверкам источников пункт либо становится карточкой (`lexemes`) / подтверждённым выражением
+(`expression_catalog`) и идёт на обогащение, либо останавливается у входной проверки (`admission_gate`).
+[проверено: живой текст `public.promote_verification_results_for_job(uuid, integer)` = миграция
+`20260930105614_d10_pipeline_recovery_v2`, 12.11]
 
-## Код
-SQL `promote_verification_results_for_job(job, limit)` (`verification_promotion_v9_change_log`),
-`dictionary_admission_decision(...)` (решение о допуске). [живой текст; проверить по коду]
+## Где вызывается
+`job-orchestrator`, после `runLexicalWorker` и `expand_multi_pos_occurrences_for_job` (02), только когда у задачи
+не осталось ждущих проверок (`pending` / `processing` / `retry_scheduled`). Порция — `PROMOTION_BATCH_LIMIT`
+(функция ограничивает 1–50). Пока на `source_checks` остаются пункты, оркестратор выходит с
+`orchestrator_incomplete` и повторяет на следующем такте; дальше (серые карточки 04, семейство 05–06,
+омонимы 07, деление NAOB) не идёт.
 
-## Выход
-`result_summary.promotion_status`: promoted / not_promoted / promoted_gray; `admission_status` / `admission_reason`
-(pos_unverified, weak_evidence_only, review / unknown_pos_requires_review, AMBIGUOUS_POS_WITHOUT_ARTICLE …);
-стадия `semantic_audit` (продвинут) или `admission_gate` (остановлен).
+## Вход → выход
+Вход: пункты задачи с `current_stage='source_checks'` и проверками `done` / `partial`.
+
+**Ранг доказательства** пункта = лучший из его проверок:
+5 — зарегистрированная статья (`registered_entry` + качество `registered_entry`/`structured_entry_match`);
+4 — совпадение всей единицы в структурированной статье; 3 — учебный словарь / пример употребления / нормативный
+справочник; 2 — совпадение части; 1 — просто найдено; 0 — ничего. Выражению с ровно одной подстатьёй
+Ordbøkene (BM) в `ordbokene_expression_candidates` ранг поднимается до 4, и в evidence добавляется Ordbøkene.
+
+**Уровень**: `multi_source` (≥2 источника и ранг ≥3), `authoritative` (≥4), `usage_verified` (3), иначе `candidate`;
+`verification_tier`: dictionary_entry / dictionary_match / usage_evidence / component_match / ai_candidate.
+
+Ветки (`result_summary.promotion_status`, стадия):
+| Случай | Итог |
+|---|---|
+| выражение, ранг ≥3, есть в каталоге, не «непроверенный член семейства» | `expression_promoted` → `semantic_audit`; каталог получает новый уровень и evidence; очередь `expression_semantic_enrichment` |
+| выражение семейства без подтверждения (`d10_family_unverified_expression_items_v1`) | `not_promoted`, `FAMILY_EXPRESSION_NOT_VERIFIED` → `admission_gate` (обогащение серым — 04/08) |
+| выражение, ранг <3 | `not_promoted`, `NO_CONFIRMED_WHOLE_UNIT_REGISTRATION` → `admission_gate` |
+| слово, ранг ≥4, конфликт части речи | `not_promoted`, `pos_unverified`: CONFIRMED_ORDBOKENE_POS_CONFLICT / CONFIRMED_ARTICLE_POS_CONFLICT (NAOB) / AMBIGUOUS_POS_WITHOUT_ARTICLE (в задаче есть то же слово другой частью речи, а статьи этой части речи нет) |
+| слово, ранг ≥4, отказ допуска (`d10_admission_decision_v1` → `dictionary_admission_decision`: правила `dictionary_admission_rules`, служебные слова) | `not_promoted`, причина из решения → `admission_gate` |
+| слово, ранг ≥4, допущено | `promoted` → `semantic_audit`; карточка создаётся или находится; очередь `lexeme_semantic_enrichment` |
+| слово, ранг <4, `lexeme_id` пуст | `not_promoted`, `weak_evidence_only` / `not_found_anywhere` → `admission_gate` |
+
+Карточка слова: лемма = `d10_verified_ordbokene_promotion_lemma` (форма в тексте → лемма статьи Ordbøkene,
+`identity_source='ordbokene_inflected_form'`), часть речи = часть речи пункта, а если её нет — из evidence
+(`extract_pos_from_source_evidence`; пусто → `unknown`). Новая карточка — только если нет `lexemes` с той же
+леммой (без учёта регистра) и частью речи. Если таких карточек несколько (омонимы R9), пункт получает одну:
+сначала карточку, для которой пункт добавлен (`d10_injected_card_rank_v1`), потом владельца статьи из evidence
+(`d10_card_article_rank_v1`), потом главную (`d10_homograph_rank_v1`).
+
+## Таблицы
+Чтение: `lexeme_processing_items`, `lexeme_source_checks`, `ordbokene_expression_candidates`, `expression_catalog`,
+`lexemes`, `dictionary_admission_rules`.
+Запись: `lexeme_processing_items` (стадия, `result_summary`, `lexeme_id`, `normalized_lemma`), `lexemes`
+(вставка и обновление уровня), `expression_catalog` (уровень и evidence), `lexicon_change_log` (только выражения),
+`lexeme_semantic_enrichment`, `expression_semantic_enrichment` (`pending`).
+Триггеры, которые срабатывают от записи: на `lexemes` — `lexemes_sync_verification` (поле `verification`),
+звёзды `trg_d10_stars_lexeme_v1`, число омонимов, синонимы; на `expression_catalog` — звёзды, 360, синхронизация
+с карточкой (`trg_sync_expression_catalog_to_lexeme`). (`db-live/triggers.csv`)
+
+## Журналы, кэши, условия пропуска
+Своего журнала нет. Работает только по пунктам на `source_checks`; повторный вызов безопасен.
+
+## Повторный анализ (Аудит)
+**Да, перезаписывает**: у существующей карточки и выражения уровень, источники и evidence заменяются
+результатом новой задачи — в том числе **понижаются** (защиты нет: функция
+`should_protect_verification_downgrade` существует только в базе и нигде не вызывается). Это соответствует D4.
+Не меняются: лемма, часть речи и прочие поля существующей карточки; карточка другой части речи не удаляется.
 
 ## Нагрузка
-В 454 (11.11): ~600 мс в среднем, до 7,8 с. [проверено, статистика до сброса]
+454 (11.11): в среднем ~600 мс, максимум 7,8 с на вызов. Один большой оператор (CTE) на порцию до 50 пунктов;
+`extract_pos_from_source_evidence` вызывается для каждого пункта-слова ранга ≥4 дважды.
 
-## Повторный анализ
-[проверить по коду] обновляет ли продвижение уже существующую карточку (уровень, evidence).
+## Известные проблемы
+- 12.11 В коде нет ветки для четырёх видов пунктов (все проверки `failed`; слово ранга <4 с уже стоящим
+  `lexeme_id`; выражение ранга ≥3 не из каталога; слово без `normalized_lemma`) — такой пункт остался бы на
+  `source_checks` навсегда. **На данных не встречается** [проверено: запрос 467, 14 дней — 0 таких пунктов].
+  Риск теоретический, не исправлять без нужды.
+- 12.11 Задача `63b77ce6` (10.11, gå/ta/leve) закрыта `needs_manual_review`, хотя 7 выражений семейства, добавленных
+  через 31 мин после старта, так и остались на `source_checks` с готовыми проверками: задача закрылась раньше,
+  чем их продвинули. Кто закрыл и почему — [проверить: этапы 08 / 10, summary задачи].
+- `lexicon_change_log` пишется только для выражений; изменения уровня карточек слов не журналируются здесь.
+- Карточка подбирается по `lower(lemma) + pos`; индекс есть только на `lower(btrim(lemma))`
+  (`lexemes_homonym_lemma_idx`) — выражение не совпадает, индекс не используется (полный просмотр `lexemes`;
+  при нынешнем размере таблицы это дёшево). [проверено: `db-live/indexes.csv`]
 
-## Достоверность
-[проверить по коду] почти всё — этап в этом чате не читался.
+## Фильтр семейства (`FAMILY_EXPRESSION_NOT_VERIFIED`) — проверено 12.11
+`d10_family_unverified_expression_items_v1` (= миграция 20261110140000): выражение, добавленное шагом семейства,
+считается непроверенным, если `expression_catalog.expression_review_status <> 'verified'`. Статус считается
+триггером из **столбцов каталога** `ordbokene_status` / `naob_status` (`compute_expression_review_status`:
+`expr_entry` или `uttrykk` → verified; + своя подстатья Ordbøkene), а **не из проверок этой задачи**.
+- Поэтому свежая статья Ordbøkene в этой задаче (5 ★) не снимает фильтр — 470: 40 выражений с 5 ★.
+- Исключение «своё подтверждение NAOB в этой задаче» (C-1110-05) требует от проверки NAOB `registered_entry = true`,
+  а адаптер NAOB для выражения всегда ставит `false` (стр. 360 / 411 / 511) → **исключение никогда не срабатывает**
+  → 470: 129 выражений с 3 ★ (запись NAOB).
+- `naob_status` в каталог пишет цепочка `naob` (этап 08) — уже **после** продвижения. [гипотеза: при повторном
+  анализе тот же пункт мог бы пройти — не проверено]
+- Отсечённые так выражения **не теряют обогащение**: `d10_family_enrichment_items_page_v1` включает пункты семейства
+  на `admission_gate` в цепочки выражений (серые).
+
+## Правила
+D1, D4, D6 (выбор карточки-омонима), D12 (коды GATE).
+
+## История
+- 30.09 `20260930105614_d10_pipeline_recovery_v2` — последняя версия (живой текст совпадает).
+- 14.10 семейство только подтверждённое (`FAMILY_EXPRESSION_NOT_VERIFIED`), 15.10 выбор карточки R9.
+- 12.11 этап описан по коду (C-1112-03).

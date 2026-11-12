@@ -1,0 +1,29 @@
+"jobname","schedule","command"
+"call_expression_candidate_promoter","*/5 * * * * | active=true","
+  SELECT net.http_post(
+    url := 'https://kevpkawrbtovrgyjkkvu.supabase.co/functions/v1/expression-candidate-promoter',
+    headers := jsonb_build_object(
+      'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key'),
+      'Content-Type', 'application/json'
+    ),
+    body := jsonb_build_object('limit', 25, 'dry_run', false)
+  );
+  "
+"cleanup-cron-history","0 3 * * * | active=true","delete from cron.job_run_details where start_time < now() - interval '3 days'"
+"d10-expression-category-tick","*/5 * * * * | active=true","select public.d10_expr_category_tick_v1();"
+"d10-problem-cards-refresh","*/5 * * * * | active=true","SET statement_timeout = '25s'; SELECT private.d10_problem_cards_refresh_step_v1(150, 100);"
+"d10-synonym-bm-tick","*/5 * * * * | active=true","SET statement_timeout = '120s'; SELECT public.d10_synonym_bm_tick_v1()"
+"lexeme360-refresh-drain","30 seconds | active=true","SET statement_timeout = '55s'; SELECT public.lexeme360_refresh_drain_v1(300)"
+"pipeline-supervisor-tick","* * * * * | active=true"," select public.call_pipeline_supervisor(); "
+"semantic-audit-worker-periodic","*/5 * * * * | active=true","
+  SELECT net.http_post(
+    url := 'https://kevpkawrbtovrgyjkkvu.supabase.co/functions/v1/semantic-audit-worker',
+    headers := jsonb_build_object(
+      'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key'),
+      'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key'),
+      'Content-Type', 'application/json'
+    ),
+    body := jsonb_build_object('limit', 50)
+  );
+  "
+"synonym-refresh-drain","30 seconds | active=true","SET statement_timeout = '55s'; SELECT public.synonym_refresh_drain_v1(100)"
