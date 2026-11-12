@@ -32,8 +32,11 @@
 Если включён: а) слова, ждавшие статью; б) **обход всей базы**: новые слова verb / noun / adjective / adverb,
 частые первыми, дневной лимит `daily_word_limit`, `words_per_tick`; в) скачать недостающие статьи
 (`ordbokene-article-fetcher`); г) отправка и подготовка пар (до 200 за такт); д) разбудить `synonym-verifier`.
-Пользователь решил держать обход всей базы на паузе во время тестов (D13) — **[проверить запросом 474:
-включён ли `enabled`]**. 468: 561 запуск за 48 ч, 38 сбоев `job startup timeout`, один запуск без времени окончания.
+**Состояние [проверено 474, 12.11]:** `enabled = false` с 10.11 18:26 (Осло) → сейчас только обслуживание;
+`after_analysis_enabled = true` (кандидаты Bokmålsordboka после анализа собираются); `synonym_pipeline_config`:
+`pipeline_enabled = true`, `daily_job_limit` 150, `max_concurrent_jobs` 1, `dispatcher_batch_size` 15,
+`max_auto_origin_depth` 0, `publish_verified_only = false`. **Факт по времени:** в окно перегрузки 10.11 13–16 ч
+обход базы ещё был включён (выключен в 18:26); запуск без времени окончания (468) начался ≈16:00. Связь не доказана. 468: 561 запуск за 48 ч, 38 сбоев `job startup timeout`, один запуск без времени окончания.
 
 ## Таблицы
 `synonym_candidate_queue` (source_entity, target_text, target_kind, naob_slug, naob_gloss, bm_gloss_id, stage1_status,
