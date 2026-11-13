@@ -134,7 +134,11 @@ export async function evaluateJobCompletion(
   jobId: string,
   options: EvaluateJobOptions = {},
 ): Promise<CompletionEvaluation> {
-  const pageLimit = integerInRange(options.page_limit, 20, 1, 50);
+  // D10 13.11.2026 (agreed): default page 50 (the SQL maximum) instead of 20.
+  // Each snapshot page recomputes the job fingerprint and in production costs
+  // >= 1 s (506: min 1 046 ms, mean 3 194 ms) while a bigger page costs about
+  // the same (505: 20 -> 146 ms, 50 -> 169 ms warm): gå 8 pages -> 3.
+  const pageLimit = integerInRange(options.page_limit, 50, 1, 50);
   const maxPages = integerInRange(options.max_pages, 100, 1, 1000);
   const pages: AssessmentPage[] = [];
   let cursor: string | null = null;

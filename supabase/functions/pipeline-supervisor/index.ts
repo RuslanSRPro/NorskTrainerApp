@@ -1781,6 +1781,12 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   }
   const steps: Record<string, unknown>[] = [];
   const log: StepLogRow[] = [];
+  // D10 13.11.2026 (agreed): an orchestrator answer "incomplete" with the same
+  // number of remaining source checks as the previous step of this tick means
+  // nothing moves (a check waits for its retry) - stop the tick instead of
+  // calling the orchestrator twice a second (job c0452b5a: ~60 calls in 1 min).
+  let lastRemaining: number | null = null;
+  let stalled = false;
   try {
     for (let stepNo = 1; stepNo <= MAX_STEPS_PER_TICK; stepNo++) {
       if (stepNo > 1) {
@@ -1809,6 +1815,15 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         result: compactResult(result),
       });
       if (!continueAfterStep(result)) break;
+      if (result.orchestrator_incomplete === true) {
+        const remaining = Number(result.source_checks_remaining);
+        if (Number.isFinite(remaining)) {
+          if (lastRemaining !== null && remaining >= lastRemaining) { stalled = true; break; }
+          lastRemaining = remaining;
+        }
+      } else {
+        lastRemaining = null;
+      }
     }
   } finally {
     await releaseJob(jobId);
@@ -1819,8 +1834,9 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   // D10 12.11.2026 (tempo): the last step allowed another one, so the tick
   // stopped only on its time / step budget - this job has work right now.
   const lastStep = steps[steps.length - 1];
-  const moreWork = Boolean(lastStep) && continueAfterStep(lastStep);
+  const moreWork = !stalled && Boolean(lastStep) && continueAfterStep(lastStep);
   return { ...(lastStep ?? { job_id: jobId }), steps_this_tick: steps.length, more_work: moreWork,
+    orchestrator_stalled: stalled || undefined,
     steps: steps.length > 1 ? steps.map(compactResult) : undefined };
 }
 

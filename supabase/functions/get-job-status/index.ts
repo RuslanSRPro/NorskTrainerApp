@@ -260,6 +260,55 @@ async function loadChildJobs(admin: any, jobId: string, userId: string, parentCr
   }
 }
 
+// D10 13.11.2026 (agreed, D10_job_status_cache_v1): the window of a finished
+// job opens from the saved completion check while the job is unchanged.
+// Every opening used to re-run the full check (snapshot pages, >= 1 s each).
+const STATUS_CACHE_REFRESH_MS = 15 * 60 * 1000;
+
+type SavedCheck = { completion: any; content: any };
+
+async function jobStatusStamp(admin: any, jobId: string): Promise<string | null> {
+  try {
+    const { data, error } = await admin.rpc("d10_job_status_stamp_v1", { p_job_id: jobId });
+    if (error || typeof data !== "string" || !data) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function readSavedCheck(admin: any, jobId: string, stamp: string):
+  Promise<{ check: SavedCheck; ageMs: number } | null> {
+  try {
+    const { data, error } = await admin.from("d10_job_status_cache_v1")
+      .select("stamp, payload, computed_at").eq("job_id", jobId).maybeSingle();
+    if (error || !data || data.stamp !== stamp) return null;
+    const payload = data.payload as SavedCheck | null;
+    if (!payload?.completion || !Array.isArray(payload.completion.unresolved_items) ||
+        !payload.completion.report || !payload.content) return null;
+    return { check: payload, ageMs: Date.now() - Date.parse(String(data.computed_at)) };
+  } catch {
+    return null;
+  }
+}
+
+async function saveCheck(admin: any, jobId: string, stamp: string, check: SavedCheck): Promise<void> {
+  try {
+    const { error } = await admin.from("d10_job_status_cache_v1").upsert({
+      job_id: jobId, stamp, payload: check, computed_at: new Date().toISOString(),
+    }, { onConflict: "job_id" });
+    if (error) console.warn("get-job-status: status cache write failed", error.message);
+  } catch (error) {
+    console.warn("get-job-status: status cache write failed", String(error));
+  }
+}
+
+function inBackground(promise: Promise<unknown>): void {
+  const runtime = (globalThis as any).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(promise);
+  else promise.catch(() => {});
+}
+
 Deno.serve(
   withSupabase(
     { auth: "user" },
@@ -367,31 +416,50 @@ Deno.serve(
           });
         }
 
-        let evaluation;
-        try {
-          evaluation = await evaluateAuditCompletion(
-            async ({
-              job_id,
-              cursor,
-              limit,
-              expected_snapshot_token,
-            }) => {
-              const { data, error } = await admin.rpc(
-                "get_completion_evidence_snapshot_v2",
-                {
-                  p_job_id: job_id,
-                  p_cursor: cursor,
-                  p_limit: limit,
-                  p_expected_snapshot_token: expected_snapshot_token,
-                },
-              );
-              if (error) {
-                throw new Error(`SNAPSHOT_RPC_FAILED:${error.message}`);
-              }
-              return data as SnapshotRpcResult;
+        const fetchSnapshotPage = async ({
+          job_id,
+          cursor,
+          limit,
+          expected_snapshot_token,
+        }: {
+          job_id: string;
+          cursor: string | null;
+          limit: number;
+          expected_snapshot_token: string | null;
+        }) => {
+          const { data, error } = await admin.rpc(
+            "get_completion_evidence_snapshot_v2",
+            {
+              p_job_id: job_id,
+              p_cursor: cursor,
+              p_limit: limit,
+              p_expected_snapshot_token: expected_snapshot_token,
             },
-            jobId,
           );
+          if (error) {
+            throw new Error(`SNAPSHOT_RPC_FAILED:${error.message}`);
+          }
+          return data as SnapshotRpcResult;
+        };
+
+        // D10 13.11.2026 (D10_job_status_cache_v1): saved check while the job
+        // is unchanged; older than 15 min -> refreshed in the background.
+        const stamp = await jobStatusStamp(admin, jobId);
+        const saved = stamp ? await readSavedCheck(admin, jobId, stamp) : null;
+
+        let evaluation: SavedCheck;
+        try {
+          if (saved) {
+            evaluation = saved.check;
+            if (saved.ageMs > STATUS_CACHE_REFRESH_MS) {
+              inBackground(evaluateAuditCompletion(fetchSnapshotPage, jobId)
+                .then((fresh) => saveCheck(admin, jobId, stamp as string, fresh))
+                .catch((error) => console.warn("get-job-status: background refresh failed", String(error))));
+            }
+          } else {
+            evaluation = await evaluateAuditCompletion(fetchSnapshotPage, jobId);
+            if (stamp) inBackground(saveCheck(admin, jobId, stamp, evaluation));
+          }
         } catch (error) {
           const message = error instanceof Error
             ? error.message

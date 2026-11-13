@@ -372,6 +372,10 @@ async function runSemanticAuditWorker(jobId: string) {
 // D10 07.11.2026 (agreed, D10_naob_family_v1): the same step also takes the NAOB
 // expressions of the verb (naob-family-expressions-worker), once per verb, for old
 // verbs too; Ordbøkene is called only when the verb has no Ordbøkene bindings yet.
+// D10 13.11.2026 (C-1113-11, Audit = full rewrite, D16): roots_page_v3 — a root is done only if it was done
+// within THIS analysis (journal updated after the job started, rule D15); existing bindings no longer skip
+// Ordbøkene. Ordbøkene is called with force_refresh, NAOB gets fresh_since = start of the job, so the
+// family pages are fetched again once per analysis.
 const FAMILY_DICTIONARY_ROOTS_PER_CALL = 2;
 const FAMILY_DICTIONARY_TIMEOUT_MS = 40000;
 const FAMILY_NAOB_TIMEOUT_MS = 30000;
@@ -419,9 +423,10 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
       need_ordbokene: boolean; need_naob: boolean;
     }>;
     remaining?: number;
+    job_started_at?: string | null;
   } | null = null;
   try {
-    const { data, error } = await supabase.rpc('d10_family_dictionary_roots_page_v2', {
+    const { data, error } = await supabase.rpc('d10_family_dictionary_roots_page_v3', {
       p_job_id: jobId,
       p_limit: FAMILY_DICTIONARY_ROOTS_PER_CALL,
     });
@@ -441,7 +446,7 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
       const result = await callFamilyWorker('ordbokene-lexeme-pipeline-worker', {
         lemma: root.lemma, parent_lexeme_id: root.lexeme_id, entity_mode: 'lexeme',
         pos: root.pos, expression_id: null, article_id: root.article_id,
-        parent_article_id: null, dictionary_code: 'bm', dry_run: false, force_refresh: false,
+        parent_article_id: null, dictionary_code: 'bm', dry_run: false, force_refresh: true,
       }, FAMILY_DICTIONARY_TIMEOUT_MS);
       try {
         await rpcOrThrow('d10_family_dictionary_record_v1', {
@@ -459,7 +464,7 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
     }
     if (root.need_naob) {
       const result = await callFamilyWorker('naob-family-expressions-worker', {
-        lexeme_id: root.lexeme_id, lemma: root.lemma,
+        lexeme_id: root.lexeme_id, lemma: root.lemma, fresh_since: page?.job_started_at ?? null,
       }, FAMILY_NAOB_TIMEOUT_MS);
       const answer = result.json as { slugs?: unknown; bind?: unknown; status?: unknown } | null;
       try {
@@ -578,7 +583,7 @@ serve(async (req) => {
           // is not skipped: the call goes on to the dictionary step. Test f1eaa6b8: 2 of 21 verbs, then skipped.
           let dictionaryWaiting = false;
           if (job.input_type !== 'synonym_candidate' && !skipFamilyInjection) {
-            const { data: waitPage, error: waitError } = await supabase.rpc('d10_family_dictionary_roots_page_v2', {
+            const { data: waitPage, error: waitError } = await supabase.rpc('d10_family_dictionary_roots_page_v3', {
               p_job_id: jobId,
               p_limit: 1,
             });
@@ -587,7 +592,12 @@ serve(async (req) => {
             }
             dictionaryWaiting = !waitError && waitPage?.ok === true && Array.isArray(waitPage.roots) && waitPage.roots.length > 0;
           }
-          if (!dictionaryWaiting) {
+          // D10 13.11.2026 (C-1113-14): the dictionary step ended an earlier call (continue) after the last
+          // promotion, so the family injection and the homograph step (second cards, e.g. hete II) never ran:
+          // the next call saw a done job and skipped it (jobs b92ff5c3, 9460e628). The flag keeps the job open
+          // until a call has passed those steps.
+          const postFamilyPending = job.summary?.family_post_steps_pending === true;
+          if (!dictionaryWaiting && !postFamilyPending) {
             processedJobs.push({ job_id: jobId, action: 'skipped', reason: 'no unpromoted items' });
             continue;
           }
@@ -830,6 +840,11 @@ serve(async (req) => {
           // new verb roots first, so the injection below can add them to this job.
           const familyDictionary = await runFamilyDictionaryStep(jobId);
           if (familyDictionary.processed > 0) {
+            // C-1113-14: family injection + homograph step still have to run on a later call
+            await supabase.rpc('append_job_summary_field', {
+              p_job_id: jobId, p_field: 'family_post_steps_pending', p_value: true,
+            }).then(() => {}, (flagError: unknown) => console.error(
+              'job-orchestrator: family_post_steps_pending flag failed for job', jobId, safeStringify(flagError)));
             processedJobs.push({
               job_id: jobId,
               promoted_count: promotedCount,
@@ -958,6 +973,14 @@ serve(async (req) => {
             });
             continue;
           }
+        }
+
+        // C-1113-14: family injection and the homograph step have run in this call -> the job may be skipped again
+        if (job.summary?.family_post_steps_pending === true) {
+          await supabase.rpc('append_job_summary_field', {
+            p_job_id: jobId, p_field: 'family_post_steps_pending', p_value: false,
+          }).then(() => {}, (flagError: unknown) => console.error(
+            'job-orchestrator: family_post_steps_pending clear failed for job', jobId, safeStringify(flagError)));
         }
 
         const { count: pendingEnrichmentCount } = await supabase

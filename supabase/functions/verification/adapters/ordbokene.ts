@@ -240,7 +240,26 @@ expectedExpressionArticle?: ExpressionArticleIdentity | null,
     if (expectedExpressionArticle) {
       const { articleId, parentArticleId } = expectedExpressionArticle;
       const url = `https://ord.uib.no/bm/article/${encodeURIComponent(articleId)}.json`;
-      const payload = await fetchJson(url);
+      // D10 13.11.2026 (agreed): the bound own article that does not exist (HTTP
+      // 404 - stale candidate id) is an answer "no own article", not a source
+      // failure. Before, it was retried with pauses (siste reise, job c0452b5a:
+      // 3 attempts, 489 s, the whole job waited). Other errors still retry.
+      let payload: unknown;
+      try {
+        payload = await fetchJson(url);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'HTTP 404') {
+          return {
+            source: 'Ordbokene', checked: true, found: false,
+            quality: 'not_found', registered_entry: false, whole_unit_match: false,
+            component_match: false, usage_match: false, urls: [url],
+            evidence_label: 'Bound Bokmål expression article not found (HTTP 404)',
+            raw_preview: { dictionary_code: 'bm', candidate_article_id: articleId,
+              parent_article_id: parentArticleId, own_article_http_status: 404 },
+          };
+        }
+        throw error;
+      }
       const matches = isExactExpressionArticle(payload, articleId, query);
       return {
         source: 'Ordbokene', checked: true, found: matches,

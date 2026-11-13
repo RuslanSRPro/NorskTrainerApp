@@ -60,12 +60,16 @@ function decodeSlug(slug: string): string {
 
 // The article HTML from naob_article_cache, or fetched from NAOB and cached.
 // null = NAOB has no such article (404).
-async function articleHtml(supabase: ReturnType<typeof createClient>, slug: string): Promise<string | null> {
+// D10 13.11.2026 (C-1113-11, Audit rebuilds the family): with freshSince (start of the job, rule D15) a cached
+// page counts only if it was fetched within this analysis; an older page is fetched again once. Without
+// freshSince (old callers) any cached page is used, as before.
+async function articleHtml(supabase: ReturnType<typeof createClient>, slug: string,
+  freshSince: string | null = null): Promise<string | null> {
   const key = slug.toLowerCase();
   const { data: cached, error: cacheError } = await supabase
-    .from('naob_article_cache').select('html').eq('normalized_key', key).maybeSingle();
+    .from('naob_article_cache').select('html, fetched_at').eq('normalized_key', key).maybeSingle();
   if (cacheError) throw new Error(`CACHE_LOOKUP_FAILED:${cacheError.message}`);
-  if (cached?.html) return String(cached.html);
+  if (cached?.html && isFresh(cached.fetched_at, freshSince)) return String(cached.html);
   const url = `${NAOB}/ordbok/${encodeURIComponent(slug)}`;
   const response = await fetch(url, {
     headers: { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'nb,no;q=0.9' },
@@ -84,11 +88,18 @@ async function articleHtml(supabase: ReturnType<typeof createClient>, slug: stri
   return html;
 }
 
+function isFresh(fetchedAt: unknown, freshSince: string | null): boolean {
+  if (!freshSince) return true;
+  const at = Date.parse(String(fetchedAt ?? ''));
+  return Number.isFinite(at) && at >= Date.parse(freshSince);
+}
+
 // D10_naob_reference_v2: what was already extracted (or found missing) within the last `hours`.
+// C-1113-11: with freshSince only what was extracted within this analysis counts (passes of one job).
 async function extractionLog(supabase: ReturnType<typeof createClient>, kind: string, slugs: string[],
-  hours: number): Promise<Set<string>> {
+  hours: number, freshSince: string | null = null): Promise<Set<string>> {
   if (!slugs.length) return new Set();
-  const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+  const since = freshSince ?? new Date(Date.now() - hours * 3_600_000).toISOString();
   const { data, error } = await supabase.from('naob_extraction_log_v1').select('slug')
     .eq('kind', kind).in('slug', slugs).gte('checked_at', since);
   if (error) throw new Error(`EXTRACTION_LOG_READ_FAILED:${error.message}`);
@@ -104,7 +115,7 @@ async function logExtraction(supabase: ReturnType<typeof createClient>, kind: st
 
 // D10 11.11.2026: NAOB articles of a homograph card, chosen by the card's own forms. null = no homograph group.
 async function selectHomographSlugs(supabase: ReturnType<typeof createClient>, lexemeId: string, lemma: string,
-  slugs: string[]): Promise<{ slugs: string[]; detail: Record<string, unknown> } | null> {
+  slugs: string[], freshSince: string | null = null): Promise<{ slugs: string[]; detail: Record<string, unknown> } | null> {
   const { data: card, error: cardError } = await supabase.from('lexemes').select('pos').eq('id', lexemeId).single();
   if (cardError) throw new Error(`HOMOGRAPH_CARD_READ_FAILED:${cardError.message}`);
   const { data: siblings, error: sibError } = await supabase.from('lexemes').select('id')
@@ -125,7 +136,7 @@ async function selectHomographSlugs(supabase: ReturnType<typeof createClient>, l
   const kept: string[] = [];
   const checked: Record<string, unknown>[] = [];
   for (const slug of slugs) {
-    const html = await articleHtml(supabase, slug);
+    const html = await articleHtml(supabase, slug, freshSince);
     const articleForms = new Set((html ? parseNaobArticle(html).forms : [])
       .flatMap((f) => [...f.primary_values, ...f.alternative_values])
       .map((v) => String(v ?? '').trim().toLowerCase()).filter(Boolean));
@@ -148,6 +159,9 @@ Deno.serve(async (request: Request) => {
   }
   const body = await request.json().catch(() => ({}));
   const lexemeId = typeof body?.lexeme_id === 'string' ? body.lexeme_id : '';
+  // C-1113-11: start of the job (rule D15) — pages and extractions older than this are redone once.
+  const freshSinceRaw = typeof body?.fresh_since === 'string' ? body.fresh_since : '';
+  const freshSince = freshSinceRaw && Number.isFinite(Date.parse(freshSinceRaw)) ? freshSinceRaw : null;
   const lemma = normalizeWord(typeof body?.lemma === 'string' ? body.lemma : '');
   if (!/^[0-9a-f-]{36}$/i.test(lexemeId) || !lemma) {
     return json({ ok: false, error: 'LEXEME_ID_AND_LEMMA_REQUIRED' }, 400);
@@ -169,7 +183,7 @@ Deno.serve(async (request: Request) => {
       found = 'direct';
       slugs = [];
       for (const slug of [lemma, `${lemma}_1`, `${lemma}_2`, `${lemma}_3`, `${lemma}_4`]) {
-        const html = await articleHtml(supabase, slug);
+        const html = await articleHtml(supabase, slug, freshSince);
         if (!html) continue;
         const article = parseNaobArticle(html);
         if (article.headword === lemma && (article.pos ?? '').startsWith('verb')) slugs.push(slug);
@@ -185,24 +199,36 @@ Deno.serve(async (request: Request) => {
     // expressions of ALL NAOB verb articles of the headword, so "hete opp" landed on "be called". Now only the NAOB
     // articles whose forms match THIS card's own forms (forms the sibling cards do not have) are used; no match ->
     // no NAOB family for this card (its Ordbøkene sub-article family, exact by article, is unchanged).
-    const homograph = await selectHomographSlugs(supabase, lexemeId, lemma, slugs);
+    const homograph = await selectHomographSlugs(supabase, lexemeId, lemma, slugs, freshSince);
     if (homograph) {
       slugs = homograph.slugs;
       if (!slugs.length) {
-        return json({ ok: true, status: 'homograph_no_naob_match', slugs: [], homograph: homograph.detail });
+        // C-1113-13: within an Audit the fresh pages show no NAOB article of THIS card -> its old NAOB bindings go
+        let bind: unknown = null;
+        if (freshSince) {
+          const { data: pruneBind, error: pruneBindError } = await supabase.rpc('d10_naob_family_bind_v2', {
+            p_root_lexeme_id: lexemeId, p_slugs: [], p_prune: true,
+          });
+          if (pruneBindError) throw new Error(`BIND_FAILED:${pruneBindError.message}`);
+          bind = pruneBind;
+        }
+        return json({ ok: true, status: 'homograph_no_naob_match', slugs: [], homograph: homograph.detail, bind,
+          fresh_since: freshSince });
       }
     }
 
-    // 2 + 3. cache + expressions of every article (not again within 24 h: the passes of one job)
-    const rootLog = await extractionLog(supabase, 'root', slugs.map((s) => s.toLowerCase()), 24);
+    // 2 + 3. cache + expressions of every article (not again within 24 h: the passes of one job;
+    // with fresh_since: not again within this analysis)
+    const rootLog = await extractionLog(supabase, 'root', slugs.map((s) => s.toLowerCase()), 24, freshSince);
     for (const slug of slugs) {
       const key = slug.toLowerCase();
       if (rootLog.has(key)) continue;
-      if (!(await articleHtml(supabase, slug))) throw new Error(`NAOB_ARTICLE_MISSING:${slug}`);
+      if (!(await articleHtml(supabase, slug, freshSince))) throw new Error(`NAOB_ARTICLE_MISSING:${slug}`);
       const extractor = await fetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ naob_slug: key, dry_run: false }),
+        // C-1113-12: within an Audit (fresh_since) the extractor also removes glosses the page no longer has
+        body: JSON.stringify({ naob_slug: key, dry_run: false, prune_stale: Boolean(freshSince) }),
         signal: AbortSignal.timeout(EXTRACTOR_TIMEOUT_MS),
       });
       const extracted = await extractor.json().catch(() => null);
@@ -233,15 +259,16 @@ Deno.serve(async (request: Request) => {
     let extracted = 0;
     let skipped = 0;
     // one query for all targets: referenced articles processed (or missing) within 30 days are skipped
-    const refLog = await extractionLog(supabase, 'reference', [...targets], 24 * 30);
+    const refLog = await extractionLog(supabase, 'reference', [...targets], 24 * 30, freshSince);
     for (const target of targets) {
       if (refLog.has(target)) { skipped++; continue; }
       if (Date.now() - started > REF_BUDGET_MS) { remaining++; continue; }
       const candidates = [target, `${target}_1`, `${target}_2`, `${target}_3`];
       const { data: cachedRows, error: cachedError } = await supabase.from('naob_article_cache')
-        .select('normalized_key').in('normalized_key', candidates);
+        .select('normalized_key, fetched_at').in('normalized_key', candidates);
       if (cachedError) throw new Error(`CACHE_LOOKUP_FAILED:${cachedError.message}`);
-      const needsFetch = (cachedRows ?? []).length === 0;
+      const needsFetch = (cachedRows ?? []).filter((r: { fetched_at?: unknown }) =>
+        isFresh(r.fetched_at, freshSince)).length === 0;
       if (needsFetch && fetched >= REF_FETCHES_PER_CALL) {
         remaining++;
         continue;
@@ -249,7 +276,7 @@ Deno.serve(async (request: Request) => {
       let complete = true;
       let found = 0;
       for (const slug of candidates) {
-        const html = await articleHtml(supabase, slug);
+        const html = await articleHtml(supabase, slug, freshSince);
         if (!html) {
           if (slug !== target) break; // target_1 missing -> no more homographs
           continue;
@@ -258,7 +285,7 @@ Deno.serve(async (request: Request) => {
         const ex = await fetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ naob_slug: slug, dry_run: false }),
+          body: JSON.stringify({ naob_slug: slug, dry_run: false, prune_stale: Boolean(freshSince) }),
           signal: AbortSignal.timeout(EXTRACTOR_TIMEOUT_MS),
         });
         if (ex.ok) extracted++; else complete = false;
@@ -269,12 +296,15 @@ Deno.serve(async (request: Request) => {
     }
 
     // 4. catalog + bindings
-    const { data: bind, error: bindError } = await supabase.rpc('d10_naob_family_bind_v1', {
+    // C-1113-13 (M010): v2 = v1 + within an Audit (fresh_since) the card's NAOB bindings this call did not confirm
+    // are removed (Ordbøkene bindings untouched). Only on a complete pass: a partial pass (references left) does not prune.
+    const { data: bind, error: bindError } = await supabase.rpc('d10_naob_family_bind_v2', {
       p_root_lexeme_id: lexemeId,
       p_slugs: slugs.map((s) => s.toLowerCase()),
+      p_prune: Boolean(freshSince) && remaining === 0,
     });
     if (bindError) throw new Error(`BIND_FAILED:${bindError.message}`);
-    return json({ ok: true, status: remaining > 0 ? 'partial' : 'bound', found, slugs, bind,
+    return json({ ok: true, status: remaining > 0 ? 'partial' : 'bound', found, slugs, bind, fresh_since: freshSince,
       references: { targets: targets.size, fetched, extracted, skipped, remaining } });
   } catch (error) {
     return json({ ok: false, status: 'retry', error: error instanceof Error ? error.message : String(error) }, 200);

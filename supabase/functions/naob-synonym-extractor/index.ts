@@ -301,6 +301,10 @@ serve(async (req) => {
       : null;
 
     const dryRun = Boolean(body.dry_run ?? true);
+    // D10 13.11.2026 (C-1113-12, M011): prune_stale — after a fresh extraction of ONE slug, remove the glosses of that
+    // slug that the page no longer has (NAOB renumbering). Sent by naob-family-expressions-worker within an Audit
+    // (fresh_since); rows referenced by the synonym queue stay (d10_naob_glosses_prune_v1). Default: no pruning.
+    const pruneStale = body.prune_stale === true;
     const limit = Math.min(Number(body.limit ?? 5), 50);
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -343,6 +347,7 @@ serve(async (req) => {
       glosses_by_type: Record<string, number>;
       sample: GlossEntry[];
       upserted?: number;
+      pruned?: unknown;
       error?: string;
     }> = [];
 
@@ -399,12 +404,23 @@ serve(async (req) => {
         upserted += chunk.length;
       }
 
+      let pruned: unknown = undefined;
+      if (pruneStale && naobSlug && !saveError && rows.length > 0) {
+        const { data: pruneData, error: pruneError } = await supabase.rpc('d10_naob_glosses_prune_v1', {
+          p_slug: article.normalized_key,
+          p_keep: rows.map((r) => ({ normalized_key: r.normalized_key, anchor_id: r.anchor_id, gloss_index: r.gloss_index })),
+        });
+        if (pruneError) saveError = `PRUNE_FAILED:${pruneError.message}`;
+        else pruned = pruneData;
+      }
+
       results.push({
         naob_slug: article.normalized_key,
         glosses_found: glosses.length,
         glosses_by_type: byType,
         sample: glosses.slice(0, 3),
         upserted,
+        pruned,
         error: saveError,
       });
     }
