@@ -983,6 +983,16 @@ serve(async (req) => {
             'job-orchestrator: family_post_steps_pending clear failed for job', jobId, safeStringify(flagError)));
         }
 
+        // D10 13.11.2026 (C-1113-19, D17): "AI rejected, for review" marks of this job's words recorded before the
+        // job started go to the history; a mark comes back only if the AI rejects again in THIS analysis (the
+        // auditor no longer treats a word as complete because of an old mark). Idempotent; a failure changes nothing.
+        await supabase.rpc('d10_reset_ai_review_marks_for_job_v1', { p_job_id: jobId }).then(
+          ({ error: marksError }: { error: unknown }) => {
+            if (marksError) console.error('job-orchestrator: AI review marks reset failed for job', jobId, safeStringify(marksError));
+          },
+          (marksError: unknown) => console.error('job-orchestrator: AI review marks reset failed for job', jobId, safeStringify(marksError)),
+        );
+
         const { count: pendingEnrichmentCount } = await supabase
           .from('lexeme_processing_items')
           .select('id', { count: 'exact', head: true })

@@ -167,6 +167,10 @@ serve(async (req) => {
 
     const articleId = Number(body.article_id);
     const dictionaryCode = String(body.dictionary_code ?? 'bm');
+    // D10 13.11.2026 (C-1113-20, M010): prune_stale — after this extraction of a FRESH article (Audit, force_refresh),
+    // candidates of this parent article that the article no longer has are removed with their 360 bindings
+    // (d10_ordbokene_candidates_prune_v1). Default: no pruning.
+    const pruneStale = body.prune_stale === true;
 
     if (!Number.isFinite(articleId) || articleId <= 0) {
       return jsonResponse(
@@ -326,6 +330,20 @@ serve(async (req) => {
       });
     }
 
+    let pruned: unknown = undefined;
+    if (pruneStale && results.length > 0) {
+      const { data: pruneData, error: pruneError } = await supabase.rpc('d10_ordbokene_candidates_prune_v1', {
+        p_parent_article_id: articleId,
+        p_dictionary_code: dictionaryCode,
+        p_keep: results.map((r) => r.candidate_article_id),
+      });
+      if (pruneError) {
+        return jsonResponse({ ok: false, stage: 'prune_stale_candidates', error: pruneError.message,
+          details: pruneError }, 500);
+      }
+      pruned = pruneData;
+    }
+
     return jsonResponse({
       ok: true,
       parent_article_id: articleId,
@@ -334,6 +352,7 @@ serve(async (req) => {
       found: subArticles.length,
       saved: results.length,
       skipped: skipped.length,
+      pruned,
       results,
     });
   } catch (err) {

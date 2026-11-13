@@ -776,6 +776,8 @@ serve(async (req) => {
         article_id: articleId,
         dictionary_code: dictionaryCode,
         dry_run: false,
+        // C-1113-20: the article was fetched fresh (Audit) -> sub-articles it no longer has are removed
+        prune_stale: forceRefresh,
       },
     );
     markStage('expression_extraction');
