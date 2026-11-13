@@ -104,6 +104,8 @@ const FAST_DICTIONARY_BATCH_LIMIT = 8;
 // naob-expression-batch-worker (pages shared inside the call, 3 expressions at a
 // time). Start with 6 per page, measure the step time, then decide on more.
 const NAOB_BATCH_LIMIT = 6;
+// C-1113-23: 4 cards per page; the worker sends their examples to AI in packages of 10, in parallel
+const LEXIN_EXAMPLE_BATCH_LIMIT = 4;
 
 // ФИКС (20.08.2026, найдено при разборе стоимости): добавлена
 // 'translation_reorder' — раньше эта цепочка была полностью реализована
@@ -133,6 +135,9 @@ const ENRICHMENT_CHAINS = [
   'translation_reorder',
   'translation_canonicalization',
   'forms',
+  // D10 13.11.2026 (C-1113-23, agreed): AI translation of Norwegian Lexin examples without a Ukrainian pair.
+  // Appended at the END: the indexes of the chains above (and the state of running jobs) do not move.
+  'lexin_example_translation',
 ] as const;
 
 type Chain = (typeof ENRICHMENT_CHAINS)[number];
@@ -1246,7 +1251,8 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
     // (AI chains: worker page 8 / 16 -> 12 / 4 items were skipped unseen).
     const effectiveLimit = enrichmentWorkerPageLimit(chain, AI_FALLBACK_CHAINS.has(chain) ? AI_FALLBACK_BATCH_LIMIT
       : FAST_DICTIONARY_CHAINS.has(chain) ? FAST_DICTIONARY_BATCH_LIMIT
-      : chain === 'naob' ? NAOB_BATCH_LIMIT : BATCH_LIMIT);
+      : chain === 'naob' ? NAOB_BATCH_LIMIT
+      : chain === 'lexin_example_translation' ? LEXIN_EXAMPLE_BATCH_LIMIT : BATCH_LIMIT);
     const pageRetryKey = networkRetryKey(chain, offset);
 
     // A page that cannot be processed at all (worker crash, page load error,

@@ -1089,6 +1089,39 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
 }
 
 // ----------------------------------------------------------------------------
+// D10 13.11.2026 (C-1113-23, agreed): chain 12 — AI translation of Norwegian Lexin examples without a Ukrainian
+// pair (lexin-example-translation-worker: OpenAI translates, Gemini reviews, packages of 10). Words of the page
+// (one call per page, cards deduplicated); a card without such examples is done at once (no AI call).
+const LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS = 40000;
+async function enqueueLexinExampleTranslation(jobId: string, offset: number, limit: number): Promise<ChainResult> {
+  const { data: promotedItems, error, count } = await supabase
+    .from('lexeme_processing_items')
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .eq('job_id', jobId)
+    .eq('current_stage', 'semantic_audit')
+    .not('lexeme_id', 'is', null)
+    .eq('match_type', 'token')
+    .order('id', { ascending: true })
+    .range(offset, offset + limit - 1);
+
+  if (error) return { ...EMPTY_RESULT, failed: 1, retryable: 1, errors: [{ stage: 'load_items', error: safeStringify(error) }] };
+
+  const items = (promotedItems ?? []).filter((item) => item.lexeme_id);
+  if (items.length === 0) {
+    const hasMore = (count ?? 0) > offset + limit;
+    return { ...EMPTY_RESULT, has_more: hasMore, next_offset: hasMore ? offset + limit : null, total: count ?? null };
+  }
+
+  const stats = await runAggregateResidue<any>({jobId,chain:'lexin_example_translation',items,
+    identity:(item: any)=>item.lexeme_id as string,
+    invoke:(selected: any[])=>callWorkerJson('lexin-example-translation-worker',{
+      lexeme_ids:[...new Set(selected.map((item: any)=>item.lexeme_id as string))],job_id:jobId,dry_run:false},
+      LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS)});
+
+  return buildResult(items.length, stats, count, offset, limit);
+}
+
+// ----------------------------------------------------------------------------
 // Translation reorder (AI-упорядочивание видових пар внутри одного смысла)
 //
 // Job-scoped, по образцу forms: собирает lexeme_id текущей страницы
@@ -1499,7 +1532,7 @@ async function enqueueNeighborhoodEnrichment(jobId: string, depth: number, offse
 const VALID_CHAINS = [
   'ordbokene', 'naob', 'naob_synonyms', 'lexeme_translation', 'expression_translation', 'expression_ai_fallback',
   'authoritative', 'authoritative_ai_fallback', 'translation_reorder', 'translation_canonicalization',
-  'neighborhood', 'forms',
+  'neighborhood', 'forms', 'lexin_example_translation',
 ] as const;
 
 type Chain = (typeof VALID_CHAINS)[number];
@@ -1540,6 +1573,7 @@ serve(async (req) => {
       case 'translation_canonicalization': result = await enqueueTranslationCanonicalization(jobId, offset, limit); break;
       case 'forms': result = await enqueueFormsEnrichment(jobId, offset, limit); break;
       case 'neighborhood': result = await enqueueNeighborhoodEnrichment(jobId, depth, offset, limit); break;
+      case 'lexin_example_translation': result = await enqueueLexinExampleTranslation(jobId, offset, limit); break;
     }
 
     return jsonResponse({ ok: result.failed === 0, job_id: jobId, chain, offset, limit, ...result });
