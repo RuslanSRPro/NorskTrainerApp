@@ -238,7 +238,9 @@ async function loadChildJobs(admin: any, jobId: string, userId: string, parentCr
       .select("child_job_id, dispatch_status").eq("source_job_id", jobId);
     if (error) throw error;
     const rows = (queue ?? []) as Array<{ child_job_id: string | null; dispatch_status: string | null }>;
-    const ids = [...new Set(rows.map((r) => r.child_job_id).filter(Boolean))] as string[];
+    // C-1114-06: a synonym target processed in stage 2 of THIS job has child_job_id = this job (C-1114-05); the job
+    // is not its own child (the app showed the job inside itself without end and closed)
+    const ids = [...new Set(rows.map((r) => r.child_job_id).filter((id) => id && id !== jobId))] as string[];
     // D10 30.10.2026 (agreed): only candidates still waiting for a job; final ones
     // (not_dispatchable = NAOB explanation, skipped_ready, enrichment_done, deferred_depth) are not counted.
     const withoutJob = rows.filter((r) => !r.child_job_id &&
@@ -354,6 +356,20 @@ Deno.serve(
         }
         const progress = (progressData ?? {}) as ProgressRow;
         const inferredExecutionState = inferExecutionState(job, progress);
+        // C-1114-10: progress of the two-stage job (real numbers per stage, items by kind). Best effort: a read error
+        // keeps the old answer. progress_percent becomes the overall percent (stage 1 = 0-50, stage 2 = 50-100), so an
+        // app without the stage view no longer sees the percent fall back when stage 2 adds its items.
+        try {
+          const { data: stageData, error: stageError } = await admin.rpc("get_job_stage_progress_v1", { p_job_id: jobId });
+          if (stageError) console.warn("get-job-status: stage progress failed", stageError.message);
+          else if (stageData && typeof stageData === "object") {
+            (progress as Record<string, unknown>).stage_progress = stageData;
+            const overall = Number((stageData as Record<string, unknown>).overall_percent);
+            if (Number.isFinite(overall)) (progress as Record<string, unknown>).progress_percent = overall;
+          }
+        } catch (stageThrow) {
+          console.warn("get-job-status: stage progress threw", stageThrow instanceof Error ? stageThrow.message : String(stageThrow));
+        }
 
         let chainProgress: unknown[] | undefined;
         if (includeChainProgress) {

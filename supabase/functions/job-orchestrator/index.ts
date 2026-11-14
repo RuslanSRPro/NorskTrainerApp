@@ -446,7 +446,9 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
       const result = await callFamilyWorker('ordbokene-lexeme-pipeline-worker', {
         lemma: root.lemma, parent_lexeme_id: root.lexeme_id, entity_mode: 'lexeme',
         pos: root.pos, expression_id: null, article_id: root.article_id,
-        parent_article_id: null, dictionary_code: 'bm', dry_run: false, force_refresh: true,
+        // C-1114-02: fresh within this analysis (the article fetched by the Ordbøkene chain is reused)
+        parent_article_id: null, dictionary_code: 'bm', dry_run: false, force_refresh: false,
+        fresh_since: page?.job_started_at ?? null,
       }, FAMILY_DICTIONARY_TIMEOUT_MS);
       try {
         await rpcOrThrow('d10_family_dictionary_record_v1', {

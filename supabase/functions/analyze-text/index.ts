@@ -52,6 +52,8 @@ const INGESTION_VERSION =
   'ts_expression_aware_ingestion_v17_paginated_loads';
 
 const MAX_360_CANDIDATES_PER_ROOT = 70;
+// C-1114-01: the 360 network at intake (all catalog expressions of a verb's root_lemma, up to 70) — off
+const LEXEME360_NETWORK_AT_INTAKE = false;
 
 // ФИКС (22.08.2026, найдено на живых данных: job'ы 365ff40a/af0928d9/
 // 4990d144, слова avtalt tid/bestemme seg for noe/si i fra om noe получили
@@ -1295,7 +1297,11 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
       plannedItems,
     );
 
-    const lexeme360Network = await addLexeme360NetworkCandidates(plannedItems);
+    // D10 14.11.2026 (C-1114-01, decided 13.11 / 14.11): the 360 network at intake is OFF — the verified family
+    // comes in stage 2 of the job (Ordbøkene + NAOB, by article, per homonym card). Code kept; switch back here.
+    const lexeme360Network = LEXEME360_NETWORK_AT_INTAKE
+      ? await addLexeme360NetworkCandidates(plannedItems)
+      : { roots: [] as string[], added: 0, candidates: [] as Lexeme360CandidateRow[] };
 
     const dedupedPlannedItems = dedupePlannedItems(plannedItems);
     plannedItems.length = 0;

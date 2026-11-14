@@ -30,10 +30,15 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
   not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },
   pos_unconfirmed: { ua: 'частину мови не підтверджено', en: 'part of speech not confirmed', no: 'ordklasse ikke bekreftet' },
+  // C-1114-13: the same reason as a review code of the completion check (was shown as the raw code)
+  POS_NOT_CONFIRMED_BY_FRESH_SOURCES: { ua: 'частину мови не підтверджено свіжими джерелами', en: 'part of speech not confirmed by fresh sources', no: 'ordklasse ikke bekreftet av ferske kilder' },
   not_found: { ua: 'не знайдено в жодному джерелі', en: 'not found in any source', no: 'ikke funnet i noen kilde' },
   enrichment_error: { ua: 'помилка кроку обробки', en: 'processing step failed', no: 'behandlingssteg feilet' },
   not_processed: { ua: 'не оброблено: перевірку джерел не завершено', en: 'not processed: source checks not finished', no: 'ikke behandlet: kildesjekk ikke fullført' },
   step_skipped: { ua: 'крок обробки пропущено', en: 'processing step skipped', no: 'behandlingssteg hoppet over' },
+  // C-1114-09: synonyms of stage 2 (no child jobs any more)
+  synonym_unfinished: { ua: 'синонім не оброблено в цьому аналізі — буде оброблено в наступному', en: 'synonym not processed in this analysis - it will be in the next one', no: 'synonym ikke behandlet i denne analysen - behandles i neste' },
+  synonym_not_found: { ua: 'синонім не знайдено в словнику', en: 'synonym not found in the dictionary', no: 'synonym ikke funnet i ordboka' },
 };
 
 export function reviewReasonLabel(code: unknown, lang: ReasonLang): string {

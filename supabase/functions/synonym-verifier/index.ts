@@ -943,6 +943,14 @@ serve(async (req) => {
   const reason = String(body?.reason ?? 'manual').slice(0, 40);
   const jobId = typeof body?.job_id === 'string' ? body.job_id : null;
 
+  if (body?.mode === 'resolver') {
+    // C-1114-07: only the expression / word resolver (pipeline-supervisor waits for it in stage 2 of a job); no pair
+    // verification. Answers at once, works in the background.
+    const resolverTask = runResolver().then((r) => console.log('[synonym-verifier] resolver', JSON.stringify(r)))
+      .catch((error) => console.error('[synonym-verifier] resolver failed', error instanceof Error ? error.message : String(error)));
+    (globalThis as any).EdgeRuntime?.waitUntil?.(resolverTask);
+    return json({ ok: true, started: true, mode: 'resolver', reason, job_id: jobId }, 202);
+  }
   if (body?.mode === 'shadow') {
     // D10_synonym_shadow_v1: runs in the background; {"wait":true} answers with the result
     const limit = Math.min(Math.max(Number(body?.limit) || 20, 1), 30);

@@ -90,7 +90,9 @@ type JobView = { state: 'done' | 'done_review' | 'stopped' | 'running' | 'error'
   childJobs: Array<{ id: string; created_at: string; reused: boolean }>;
   synonymPending: number;
   // D10 10.11.2026: problem words by reason (empty while the job runs or if the read fails)
-  problems: Array<{ reason: string; words: string[] }> };
+  problems: Array<{ reason: string; words: string[] }>;
+  // C-1114-10: stage of a running two-stage job and its percent
+  stage: number | null; percent: number | null };
 
 async function readJob(jobId: string): Promise<JobView> {
   try {
@@ -107,11 +109,15 @@ async function readJob(jobId: string): Promise<JobView> {
       heal_error: x?.heal_error ? String(x.heal_error) : null })) : [];
     const stopReason = state === 'stopped' && typeof r?.summary?.supervisor_last_error === 'string'
       ? r.summary.supervisor_last_error : null;
-    const childJobs = Array.isArray(r?.child_jobs) ? r.child_jobs.filter((c: any) => c?.id)
+    // C-1114-10: a job is never shown inside itself (C-1114-06 on the server; here too, for safety)
+    const childJobs = Array.isArray(r?.child_jobs) ? r.child_jobs.filter((c: any) => c?.id && String(c.id) !== jobId)
       .map((c: any) => ({ id: String(c.id), created_at: String(c.created_at ?? ''),
         reused: c.relationship === 'reused_prior' ||
           Date.parse(String(c.created_at)) < Date.parse(String(r?.job?.created_at)) })) : [];
     const synonymPending = Number(r?.synonym_candidates_without_job ?? 0) || 0;
+    const stageProgress = r?.progress?.stage_progress;
+    const stage = stageProgress?.two_stage ? Number(stageProgress.job_stage) || null : null;
+    const percent = Number.isFinite(Number(r?.progress?.progress_percent)) ? Number(r.progress.progress_percent) : null;
     let problems: JobView['problems'] = [];
     if (state !== 'running') {
       try {
@@ -129,9 +135,10 @@ async function readJob(jobId: string): Promise<JobView> {
       }
     }
     return { state, total: Number.isFinite(total) ? total : null, review,
-      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems };
+      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems, stage, percent };
   } catch {
-    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [] };
+    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [],
+      stage: null, percent: null };
   }
 }
 
@@ -202,6 +209,8 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
             <>
               <Text style={[st.small, { color: T.textSecondary }]}>
                 {UI[view.state === 'done' ? 'done' : view.state === 'done_review' ? 'done_review' : view.state === 'stopped' ? 'stopped' : 'running'][l]}
+                {view.state === 'running' && view.stage ? ` · ${{ ua: 'Етап', en: 'Stage', no: 'Trinn' }[l]} ${view.stage}` : ''}
+                {view.state === 'running' && view.percent !== null ? ` · ${view.percent}%` : ''}
                 {view.total !== null ? ` · ${view.total} ${UI.words_n[l]}` : ''}
               </Text>
               {view.incomplete.length ? (

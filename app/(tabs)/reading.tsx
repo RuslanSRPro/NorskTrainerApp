@@ -83,6 +83,22 @@ type JobChainRow = {
 };
 
 // D10 26.10.2026: completed_review = the job ended, some words are "for review"
+// C-1114-10: texts of the two-stage job view (job pill, job window)
+const STAGE_UI={
+  short:{ua:"Етап",en:"Stage",no:"Trinn"},
+  title:{ua:(n:number)=>`Етап ${n}`,en:(n:number)=>`Stage ${n}`,no:(n:number)=>`Trinn ${n}`},
+  done:{ua:"готово",en:"done",no:"ferdig"},
+  waiting:{ua:"очікує",en:"waiting",no:"venter"},
+  step_checks:{ua:"перевірка джерел",en:"source checks",no:"kildesjekk"},
+  step_chains:{ua:"ланцюжок",en:"chain",no:"kjede"},
+  step_audit:{ua:"перевірка завершення",en:"completion check",no:"fullføringskontroll"},
+  step_resolver:{ua:"шукаємо синоніми в словнику…",en:"looking up synonyms in the dictionary…",no:"slår opp synonymer i ordboka…"},
+  words:{ua:"слова",en:"words",no:"ord"},
+  expressions:{ua:"вирази",en:"expressions",no:"uttrykk"},
+  homonyms:{ua:"омоніми",en:"homonyms",no:"homonymer"},
+  family:{ua:"сімейство 360",en:"360 family",no:"360-familie"},
+  synonyms:{ua:"синоніми",en:"synonyms",no:"synonymer"},
+} as any;
 type JobPhase = "processing" | "completed" | "completed_review" | "needs_review";
 
 const OVERALL_POLL_MS = 4000;
@@ -524,6 +540,9 @@ export default function ReadingScreen() {
   const [synProblems,setSynProblems]=useState<SynonymProblem[]>([]);
   const [synSelected,setSynSelected]=useState<Set<string>>(new Set());
   const [jobChainRows,setJobChainRows]=useState<JobChainRow[]>([]);
+  // C-1114-10: progress of the two-stage job (get-job-status progress.stage_progress)
+  const [jobStage,setJobStage]=useState<any>(null);
+  const stage1RefreshedRef=useRef<string|null>(null);
   const [showJobModal,setShowJobModal]=useState(false);
   const overallPollRef=useRef<ReturnType<typeof setInterval>|null>(null);
   const chainPollRef=useRef<ReturnType<typeof setInterval>|null>(null);
@@ -755,6 +774,13 @@ export default function ReadingScreen() {
       const percent=Number(progress?.progress_percent??0);
       setJobPercent(Number.isFinite(percent)?percent:0);
       setJobPhase("processing");
+      // C-1114-10: stage view; when stage 1 is done its cards are shown at once (stage 2 still runs)
+      const stage=progress?.stage_progress??null;
+      setJobStage(stage);
+      if(stage?.stage1?.state==="done"&&stage1RefreshedRef.current!==id){
+        stage1RefreshedRef.current=id;
+        void refreshAnalyzedCards(id).catch(error=>console.error('Reading card refresh after stage 1 failed:',error));
+      }
     }catch{
       // transient errors (network hiccup) — keep previous state, try again
       // on the next tick rather than showing a broken icon.
@@ -777,6 +803,7 @@ export default function ReadingScreen() {
     setJobPercent(0);
     setJobReviewItems([]);
     setJobChainRows([]);
+    setJobStage(null);
     stopOverallPolling();
     pollOverallProgress(id);
     overallPollRef.current=setInterval(()=>pollOverallProgress(id),OVERALL_POLL_MS);
@@ -1290,7 +1317,7 @@ export default function ReadingScreen() {
                   {jobPhase==="completed"||jobPhase==="completed_review"?"✅":jobPhase==="needs_review"?"⚠️":"⏳"}
                 </Text>
                 {jobPhase==="processing"?(
-                  <Text style={[s.jobPillText,{color:T.textSecondary}]}>{jobPercent}%</Text>
+                  <Text style={[s.jobPillText,{color:T.textSecondary}]}>{jobStage?.two_stage?`${STAGE_UI.short[lang]} ${jobStage.job_stage} · `:""}{jobPercent}%</Text>
                 ):null}
               </Pressable>
             ):null}
@@ -1655,6 +1682,28 @@ export default function ReadingScreen() {
                     <Text style={s.jobStatusIcon}>⏳</Text>
                     <Text style={[s.jobStatusText,{color:T.textPrimary}]}>{tr("job_processing")} {jobPercent}%</Text>
                   </View>
+                  {jobStage?.two_stage?(
+                    <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
+                      {[1,2].map(n=>{
+                        const st=n===1?jobStage.stage1:jobStage.stage2;
+                        const items=st?.items??{};
+                        const kinds=n===1?["words","expressions","homonyms"]:["family","synonyms"];
+                        const counts=kinds.filter(k=>Number(items?.[k]?.total??0)>0)
+                          .map(k=>`${(STAGE_UI as any)[k][lang]} ${items[k].checked}/${items[k].total}`).join(" · ");
+                        const current=jobStage.job_stage===n&&st?.state==="running";
+                        return (
+                          <View key={`stage-${n}`} style={{marginBottom:6}}>
+                            <Text style={[s.formLabel,{color:T.textPrimary}]}>
+                              {st?.state==="done"?"✓ ":current?"▶ ":"　"}{STAGE_UI.title[lang](n)} — {st?.state==="done"?STAGE_UI.done[lang]
+                                :current?`${st?.percent??0}% · ${(STAGE_UI as any)[`step_${jobStage.step}`]?.[lang]??jobStage.step}${jobStage.step==="chains"?` ${Math.min(Number(jobStage.chain_index??0)+1,Number(jobStage.chain_total??12))}/${jobStage.chain_total??12}${jobStage.chain_label?` (${jobStage.chain_label})`:""}`:""}`
+                                :STAGE_UI.waiting[lang]}
+                            </Text>
+                            {counts?<Text style={[s.exText,{color:T.textSecondary}]}>{counts}</Text>:null}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ):null}
                   {jobChainRows.map(row=>(
                     <View key={row.chain_key} style={[s.chainRow,{borderBottomColor:T.border},row.is_current&&{backgroundColor:T.cardAlt}]}>
                       <View style={{flex:1}}>

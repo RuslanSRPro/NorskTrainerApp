@@ -50,6 +50,10 @@ serve(async (req) => {
   const articleId = Number(body.article_id);
   const dictionaryCode = String(body.dictionary_code ?? 'bm') as DictCode;
   const forceRefresh = Boolean(body.force_refresh ?? false);
+  // D10 14.11.2026 (C-1114-02, rule D15): fresh_since = start of the analysis. A cached article counts only if it
+  // was saved within this analysis (otherwise it is fetched again once); without fresh_since — as before.
+  const freshSinceRaw = typeof body.fresh_since === 'string' ? body.fresh_since : '';
+  const freshSince = freshSinceRaw && Number.isFinite(Date.parse(freshSinceRaw)) ? freshSinceRaw : null;
 
   if (!Number.isFinite(articleId) || articleId <= 0) {
     return Response.json(
@@ -98,7 +102,17 @@ serve(async (req) => {
     serviceRoleKey,
   );
 
-  if (!forceRefresh) {
+  if (!forceRefresh && freshSince) {
+    const { data: row, error: rowError } = await supabase.from('ordbokene_article_cache')
+      .select('payload, updated_at').eq('article_id', articleId).eq('dictionary_code', dictionaryCode).maybeSingle();
+    if (rowError) throw new Error(`ordbokene_article_cache read failed: ${rowError.message}`);
+    const savedAt = Date.parse(String(row?.updated_at ?? ''));
+    if (row?.payload && Number.isFinite(savedAt) && savedAt >= Date.parse(freshSince)) {
+      return Response.json({ ok: true, cache_hit: true, fresh_within_analysis: true, article_id: articleId,
+        dictionary_code: dictionaryCode, lemma: getLemma(row.payload), word_class: getWordClass(row.payload),
+        payload: row.payload }, { headers: corsHeaders });
+    }
+  } else if (!forceRefresh) {
     const { data, error } = await supabase.rpc(
       'get_ordbokene_article_cache',
       {

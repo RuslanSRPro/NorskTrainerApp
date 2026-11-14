@@ -203,7 +203,9 @@ Deno.serve(async (request) => {
     }
     // AI calls failed and nothing was written: a retryable failure for the chain (the item is tried again)
     return json({ ok: !(packageErrors.length > 0 && written.length === 0), translated: written.length, rejected: failed.length, candidates: targets.length,
-      retried, package_errors: packageErrors, elapsed_ms: Date.now() - started, written, failed, skipped, pruned });
+      retried, package_errors: packageErrors, elapsed_ms: Date.now() - started, written, failed, skipped, pruned,
+      // C-1114-14: the cards whose example AI translated in this call (the job window counts them)
+      written_lexeme_ids: [...cardDone] });
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 200);
   }

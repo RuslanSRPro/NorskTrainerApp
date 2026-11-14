@@ -515,6 +515,24 @@ async function residueAttempts(jobId: string, chain: Chain, ids: string[]) {
 // (the same five codes + SELECTED_BM_ARTICLE_REQUIRED, SELECTED_ARTICLE_DEFINITION_MISSING).
 const AI_REVIEW_REJECTION=ENRICHMENT_REVIEW_PATTERN;
 
+// C-1114-13: per-item answer of ai-enrichment-worker (processed[]: skipped / translations_written / example_written)
+const AI_OUTCOME_CHAINS = new Set<string>(['authoritative_ai_fallback', 'expression_ai_fallback',
+  'lexin_example_translation']);
+function aiItemOutcomeCode(data: any, identity: string, itemId: string): string | null {
+  // C-1114-14: lexin-example-translation-worker answers with the cards it translated an example for
+  if (Array.isArray(data?.written_lexeme_ids)) {
+    return data.written_lexeme_ids.map(String).includes(identity) ? 'ai_written' : 'ai_not_needed';
+  }
+  const rows: any[] = Array.isArray(data?.processed) ? data.processed : [];
+  const row = rows.find((r: any) => r && (String(r.id) === identity || String(r.lexeme_id) === identity ||
+    String(r.id) === itemId));
+  if (!row) return null;
+  if (row.skipped === true) return 'ai_not_needed';
+  if (Number(row.translations_written ?? 0) > 0) return 'ai_written';
+  if (row.example_written === true) return 'ai_example_written';
+  return null;
+}
+
 async function runAggregateResidue<T extends { id: string }>(params: {
   jobId: string; chain: Chain; items: T[];
   identity: (item: T) => string;
@@ -569,7 +587,11 @@ async function runAggregateResidue<T extends { id: string }>(params: {
       await writeBatchOutcome(params.jobId,params.chain,item.id,outcome.status,outcome.code,itemDetail,delay);
     }else{
       successful++;
-      await writeBatchOutcome(params.jobId,params.chain,item.id,'done',outcome.code,result.data);
+      // C-1114-13: the AI chains record what AI really did for the item (ai_written = translations written,
+      // ai_example_written = only an example, ai_not_needed = nothing was missing, e.g. a Lexin translation exists);
+      // the job window counts it (get_job_chain_progress)
+      const aiCode=AI_OUTCOME_CHAINS.has(params.chain)?aiItemOutcomeCode(result.data,identity,item.id):null;
+      await writeBatchOutcome(params.jobId,params.chain,item.id,'done',aiCode??outcome.code,result.data);
     }
   }
   const residue=await residueCounts(params.jobId,params.chain,params.items.map((i)=>i.id));
@@ -633,6 +655,11 @@ async function enqueueOrdbokeneEnrichment(jobId: string, offset: number, limit: 
     }
   }
 
+  // D10 14.11.2026 (C-1114-02, rule D15): the article is fetched once per analysis — fresh_since = start of the job
+  // (whichever step comes first, this chain or the family step, fetches it; the other reuses it).
+  const { data: jobRow } = await supabase.from('lexeme_processing_jobs').select('created_at').eq('id', jobId).maybeSingle();
+  const freshSince = typeof jobRow?.created_at === 'string' ? jobRow.created_at : null;
+
   const stats = await runChunked(items, CONCURRENCY, (item) => {
     const lemma = item.normalized_lemma ?? item.surface_form;
     const isLexeme = item.match_type === 'token' && Boolean(item.lexeme_id);
@@ -646,7 +673,8 @@ async function enqueueOrdbokeneEnrichment(jobId: string, offset: number, limit: 
       parent_article_id: articleByItem.get(item.id)?.parentArticleId ?? null,
       dictionary_code: 'bm',
       dry_run: false,
-      force_refresh: true,
+      // without the job start (should not happen) the old behaviour: always fetch again
+      ...(freshSince ? { force_refresh: false, fresh_since: freshSince } : { force_refresh: true }),
     }, ORDBOKENE_PIPELINE_TIMEOUT_MS);
   }, { jobId, chain: 'ordbokene', itemId: (item) => item.id });
 

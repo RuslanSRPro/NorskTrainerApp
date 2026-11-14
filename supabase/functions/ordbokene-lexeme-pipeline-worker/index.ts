@@ -465,6 +465,9 @@ serve(async (req) => {
     const compact = Boolean(body.compact ?? true);
     const runResolver = Boolean(body.run_resolver ?? true);
     const forceRefresh = body.force_refresh === true;
+    // C-1114-02: start of the analysis — the article is reused if it was fetched within this analysis
+    const freshSince = typeof body.fresh_since === 'string' && Number.isFinite(Date.parse(body.fresh_since))
+      ? body.fresh_since : null;
     const startedAt = Date.now();
     const markStage = (stage: string) => console.log(JSON.stringify({
       event: 'd10_ordbokene_stage', lemma: inputLemma,
@@ -591,6 +594,7 @@ serve(async (req) => {
       article_id: articleId,
       dictionary_code: dictionaryCode,
       force_refresh: forceRefresh,
+      ...(freshSince ? { fresh_since: freshSince } : {}),
     });
     markStage('article_fetch');
 
@@ -777,7 +781,7 @@ serve(async (req) => {
         dictionary_code: dictionaryCode,
         dry_run: false,
         // C-1113-20: the article was fetched fresh (Audit) -> sub-articles it no longer has are removed
-        prune_stale: forceRefresh,
+        prune_stale: forceRefresh || Boolean(freshSince),
       },
     );
     markStage('expression_extraction');
