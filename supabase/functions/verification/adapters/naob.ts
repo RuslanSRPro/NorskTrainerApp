@@ -14,6 +14,8 @@ import {
   type SourceLookupResult,
 } from './shared.ts';
 import { basePos, NORWEGIAN_POS_PATTERN, posScope, type PosScope, type PosScopedLookup } from './pos-scope.ts';
+// C-1115-06: the NAOB page parsers the family and forms workers already use (headword, part of speech, links).
+import { normalizeWord as naobWord, parseNaobArticle, parseNaobSearch } from '../../_shared/d10-naob-forms.ts';
 
 // D10 15.10.2026 (agreed, step B): parts of speech NAOB shows for the word.
 //   article page:  "<lemma> &#160; substantiv" (article heading);
@@ -196,6 +198,9 @@ function mergeRelations(
   return merged;
 }
 
+// C-1115-05: see checkNAOBLive
+const NAOB_API_ENABLED = false;
+
 export async function checkNAOBLive(
   lemma: string,
   displayForm: string,
@@ -208,7 +213,9 @@ export async function checkNAOBLive(
 
   const [htmlResult, apiResult] = await Promise.allSettled([
     checkNAOBHtml(query, variants, pos),
-    checkNAOBApi(query, variants),
+    // C-1115-05 (decided 15.11.2026): the NAOB API addresses (/api/lemma, /api/search) answer 404 and gave no match
+    // for any word (query 555): 2 of 5 requests per variant were wasted against the NAOB limit. Off; code kept.
+    NAOB_API_ENABLED ? checkNAOBApi(query, variants) : Promise.resolve(null),
   ]);
 
   const html: PosScopedLookup | null = htmlResult.status === 'fulfilled' ? htmlResult.value : null;
@@ -235,6 +242,25 @@ export async function checkNAOBLive(
 
   const winner = apiRank >= htmlRank ? api : html;
   const loser = apiRank >= htmlRank ? html : api;
+
+  // C-1115-07: an incomplete answer is never turned into "not found" (that would read as a complete check)
+  const htmlPreview = (html?.raw_preview ?? null) as Record<string, unknown> | null;
+  if (html && htmlPreview && typeof htmlPreview === 'object' && htmlPreview.check_incomplete === true) {
+    return { ...html, evidence_label: `NAOB (HTML): ${html.evidence_label}`, pos_scope };
+  }
+  if (!html || html.quality === 'not_checked') {
+    // NAOB pages could not be read at all (all requests failed)
+    return {
+      source: 'NAOB', checked: false, found: false, quality: 'not_checked',
+      registered_entry: false, whole_unit_match: false, component_match: false, usage_match: false,
+      urls: html?.urls ?? [],
+      evidence_label: 'NAOB: pages unavailable; check incomplete',
+      raw_preview: { html_result: html?.evidence_label ?? 'NAOB HTML failed', check_incomplete: true, incomplete_reason: 'naob_unavailable' },
+      error: html?.error ?? (htmlResult.status === 'rejected' ? String(htmlResult.reason).slice(0, 300) : undefined),
+      authoritative_relations: [],
+      pos_scope,
+    };
+  }
 
   if (
     !winner ||
@@ -283,11 +309,212 @@ function withPos(scope: PosScope, result: SourceLookupResult): PosScopedLookup {
   return { ...result, pos_scope: scope };
 }
 
+// C-1115-06 (decided 15.11.2026): a single word is checked by NAOB's own index, then by its article.
+//   1. the search page lists NAOB's articles: headword + part of speech + link (gå_1, gå_2 ...);
+//   2. index lines with this headword and the card's part of speech -> the articles themselves are opened (max 3);
+//   3. article opened, its headword = the word and part of speech = the card's -> own article (registered_entry, 5);
+//      C-1115-07 (rule of 15.11.2026): an index line is only a CANDIDATE for an article, never a level by itself.
+//      Article not opened (fetch failed) or opened but not confirmed -> check incomplete (raw_preview.check_incomplete,
+//      found = false): no level from NAOB in this attempt, the card is not lowered, the last confirmed NAOB evidence
+//      is kept (trigger d10_keep_confirmed_evidence_v1), the next analysis tries again;
+//      headword listed only with another part of speech -> other part of speech.
+//   Several articles of the same part of speech are kept apart (naob_articles), never merged into one meaning.
+//   null = the index gave nothing for this headword (page unreadable, no line): the older path below decides.
+const NAOB_MAX_ARTICLES = 3;
+
+// C-1115-11 (decided 15.11.2026), part of speech of a NAOB article for a word card:
+//   heading + part of speech = the card's            -> own article (5);
+//   part of speech clearly another                    -> other part of speech (no stars; the card is decided by all
+//                                                        sources together - grey + "problem words", never hidden);
+//   part of speech missing / label we do not know     -> candidate, no stars, the check is COMPLETE (the same page gives
+//                                                        the same answer); the label is kept (pos_undetermined) for the
+//                                                        report of unknown labels;
+//   article not opened (failure) / page contradicts the index line -> check incomplete, retried later.
+//   Index lines with a label we do not know are opened too (the article may be the card's part of speech).
+//   The index shows only its first page: no line for the word on a truncated list -> check incomplete.
+type NaobOpened = { slug: string; url: string; label: string | null; base: string | null; listed: string | null };
+
+async function openNaobArticle(lemma: string, slug: string, url: string, listed: string | null):
+  Promise<{ ok: NaobOpened & { text: string; headwordOk: boolean } } | { error: string }> {
+  try {
+    const html = await fetchText(url);
+    const article = parseNaobArticle(html);
+    const headwordOk = article.status !== 'no_article' && article.headword === lemma;
+    return { ok: { slug, url, label: article.pos, base: basePos(article.pos), listed, text: headwordOk ? normalizeHtmlText(html) : '', headwordOk } };
+  } catch (error) {
+    return { error: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
+  }
+}
+
+function naobArticleDecision(
+  query: string,
+  pos: string | null | undefined,
+  searchUrl: string,
+  base: Record<string, unknown>,
+  confirmed: Array<NaobOpened & { text: string }>,
+  undetermined: NaobOpened[],
+  other: NaobOpened[],
+  anomalies: Array<Record<string, unknown>>,
+  failed: Array<Record<string, unknown>>,
+): PosScopedLookup {
+  const requested = posScope(pos, [], null).requested_pos;
+  const strip = (o: NaobOpened) => ({ slug: o.slug, url: o.url, pos: o.label });
+  const details = {
+    ...base,
+    naob_articles: confirmed.map(strip),
+    ...(undetermined.length ? { pos_undetermined: true, undetermined: undetermined.map((o) => ({ slug: o.slug, url: o.url, label: o.label, listed_label: o.listed })) } : {}),
+    ...(other.length ? { other_pos_articles: other.map(strip) } : {}),
+    ...(anomalies.length ? { not_confirmed: anomalies } : {}),
+    ...(failed.length ? { failed } : {}),
+  };
+  if (confirmed.length) {
+    const text = confirmed[0].text;
+    return withPos(posScope(pos, confirmed.map((o) => o.label ?? ''), 'naob_article_heading'), makeLookup(
+      'NAOB', true, 'registered_entry', true, true, false,
+      includesAny(text, ['eksempel', 'sitat', 'sitater']),
+      confirmed.map((o) => o.url),
+      `NAOB HTML: own article opened (${confirmed.map((o) => decodeURIComponent(o.slug)).join(', ')})`,
+      { ...details, preview: text.slice(0, 400) },
+      extractNAOBRelationCandidates(text, query, confirmed[0].url),
+    ));
+  }
+  if (failed.length || anomalies.length) {
+    const fetchFailed = failed.length > 0;
+    return withPos(posScope(pos, [], 'naob_search_listing'), makeLookup(
+      'NAOB', false, 'not_checked', false, false, false, false, [searchUrl],
+      fetchFailed
+        ? 'NAOB HTML: article candidate in the NAOB index not opened (fetch failed); check incomplete'
+        : 'NAOB HTML: article candidate in the NAOB index not confirmed by the article; check incomplete',
+      { ...details, check_incomplete: true, incomplete_reason: fetchFailed ? 'article_fetch_failed' : 'article_not_confirmed' },
+      [],
+    ));
+  }
+  if (undetermined.length) {
+    const scope: PosScope = {
+      requested_pos: requested,
+      found_pos: [...new Set(other.map((o) => o.base).filter((b): b is string => Boolean(b)))],
+      pos_match: 'unknown',
+      pos_basis: 'naob_article_heading',
+    };
+    return withPos(scope, makeLookup(
+      'NAOB', true, 'search_page_match', false, false, false, false, undetermined.map((o) => o.url),
+      `NAOB HTML: article of this headword, part of speech not determined (${undetermined.map((o) => o.label || 'none').join(', ')}); candidate`,
+      details,
+      [],
+    ));
+  }
+  return withPos(posScope(pos, other.map((o) => o.label ?? ''), 'naob_article_heading'), makeLookup(
+    'NAOB', true, 'search_page_match', false, false, false, false, other.map((o) => o.url),
+    `NAOB HTML: own article only as ${other.map((o) => o.label).join(', ')}`,
+    details,
+    [],
+  ));
+}
+
+async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise<PosScopedLookup | null> {
+  const lemma = naobWord(query);
+  if (!lemma || getTokens(lemma).length !== 1) return null;
+  const searchUrl = `https://naob.no/s%C3%B8k?q=${encodeURIComponent(lemma)}`;
+  let searchHtml: string;
+  try {
+    searchHtml = await fetchText(searchUrl);
+  } catch {
+    return null;
+  }
+  const listing = parseNaobSearch(searchHtml);
+  const own = listing.entries.filter((e) => e.headword === lemma);
+  const requested = posScope(pos, [], null).requested_pos;
+
+  const sort = (o: NaobOpened & { text: string; headwordOk: boolean },
+    confirmed: Array<NaobOpened & { text: string }>, undetermined: NaobOpened[], other: NaobOpened[],
+    anomalies: Array<Record<string, unknown>>) => {
+    const listedBase = basePos(o.listed);
+    if (!o.headwordOk) {
+      anomalies.push({ slug: o.slug, url: o.url, reason: 'headword_differs' });
+    } else if (!requested || o.base === requested) {
+      confirmed.push(o);
+    } else if (!o.base) {
+      undetermined.push(o);
+    } else if (listedBase === requested) {
+      // the index line said the card's part of speech, the article says another: page contradicts the index
+      anomalies.push({ slug: o.slug, url: o.url, reason: 'article_pos_differs_from_index', label: o.label });
+    } else {
+      other.push(o);
+    }
+  };
+
+  if (!own.length) {
+    // C-1115-08: no index line - the word's own page is opened and its heading checked the same strict way
+    const directUrl = `https://naob.no/ordbok/${encodeURIComponent(lemma)}`;
+    await delay(100);
+    const res = await openNaobArticle(lemma, encodeURIComponent(lemma), directUrl, null);
+    if ('ok' in res && res.ok.headwordOk) {
+      const confirmed: Array<NaobOpened & { text: string }> = [];
+      const undetermined: NaobOpened[] = [];
+      const other: NaobOpened[] = [];
+      const anomalies: Array<Record<string, unknown>> = [];
+      sort(res.ok, confirmed, undetermined, other, anomalies);
+      return naobArticleDecision(query, pos, searchUrl, { naob_index: [], listing_total: listing.total, direct_article: true },
+        confirmed, undetermined, other, anomalies, []);
+    }
+    // C-1115-11: the index shows only its first page - no line for the word on a truncated list is not an answer
+    const truncated = listing.shown !== null && listing.total !== null && listing.shown < listing.total;
+    if (truncated) {
+      return withPos(posScope(pos, [], null), makeLookup(
+        'NAOB', false, 'not_checked', false, false, false, false, [searchUrl, directUrl],
+        `NAOB HTML: no index line on the first page (${listing.shown} of ${listing.total}); check incomplete`,
+        { naob_index: [], listing_total: listing.total, listing_shown: listing.shown, check_incomplete: true, incomplete_reason: 'naob_index_truncated' },
+        [],
+      ));
+    }
+    return null;
+  }
+
+  const index = own.map((e) => ({ slug: e.slug, pos: e.pos, url: `https://naob.no/ordbok/${e.slug}` }));
+  // lines of the card's part of speech first, then lines with a label we do not know (may be the card's)
+  const toOpen = requested
+    ? [...index.filter((e) => basePos(e.pos) === requested), ...index.filter((e) => !basePos(e.pos))]
+    : index;
+
+  if (!toOpen.length) {
+    return withPos(posScope(pos, own.map((e) => e.pos), 'naob_search_listing'), makeLookup(
+      'NAOB', true, 'search_page_match', false, false, false, false, [searchUrl],
+      `NAOB HTML: headword in the NAOB index only as ${own.map((e) => e.pos).join(', ')}`,
+      { naob_index: index, listing_total: listing.total },
+      [],
+    ));
+  }
+
+  const confirmed: Array<NaobOpened & { text: string }> = [];
+  const undetermined: NaobOpened[] = [];
+  const other: NaobOpened[] = index
+    .filter((e) => requested && basePos(e.pos) && basePos(e.pos) !== requested)
+    .map((e) => ({ slug: e.slug, url: e.url, label: e.pos, base: basePos(e.pos), listed: e.pos }));
+  const anomalies: Array<Record<string, unknown>> = [];
+  const failed: Array<Record<string, unknown>> = [];
+  for (const e of toOpen.slice(0, NAOB_MAX_ARTICLES)) {
+    await delay(100);
+    const res = await openNaobArticle(lemma, e.slug, e.url, e.pos);
+    if ('error' in res) {
+      failed.push({ slug: e.slug, url: e.url, error: res.error });
+      if (res.error.includes('HTTP 429') || res.error.includes('HTTP 503')) await delay(500);
+      continue;
+    }
+    sort(res.ok, confirmed, undetermined, other, anomalies);
+  }
+  return naobArticleDecision(query, pos, searchUrl, { naob_index: index, listing_total: listing.total },
+    confirmed, undetermined, other, anomalies, failed);
+}
+
 async function checkNAOBHtml(
   query: string,
   variants: string[],
   pos?: string | null,
 ): Promise<PosScopedLookup> {
+  // C-1115-06: a single word goes by NAOB's index and article first
+  const byIndex = await checkNAOBWordByIndex(query, pos);
+  if (byIndex) return byIndex;
+
   const urls: string[] = [];
   const errors: string[] = [];
   const responses: Array<{ url: string; text: string }> = [];
@@ -356,7 +583,8 @@ async function checkNAOBHtml(
 
     const relations = extractNAOBRelationCandidates(text, query, url);
 
-    if (url.includes('/ordbok/') && exact && entryMarkers) {
+    // C-1115-08: only an expression signal here; a single word is registered only by its parsed heading (above)
+    if (isMultiword && url.includes('/ordbok/') && exact && entryMarkers) {
       return withPos(scope, makeLookup(
         'NAOB',
         true,
@@ -407,7 +635,7 @@ async function checkNAOBHtml(
 
     const relations = extractNAOBRelationCandidates(text, query, url);
 
-    if (isEntryUrl && strongEntryIndicators) {
+    if (isMultiword && isEntryUrl && strongEntryIndicators) {   // C-1115-08: see above
       return withPos(scope, makeLookup(
         'NAOB',
         true,

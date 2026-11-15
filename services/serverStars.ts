@@ -24,6 +24,8 @@ export type ServerRatingDetail = {
   // article_pos_unknown | none
   sources?: Record<string, string>;
   scale?: string;
+  // C-1115-08: sources whose fresh check was incomplete; the level shown is the last confirmed one
+  fresh_incomplete?: string[] | null;
 };
 
 export type ServerRating = { stars: number; rating: ServerRatingDetail };

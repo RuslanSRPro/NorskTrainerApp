@@ -1,5 +1,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+// C-1115-09: the article parser of the family / forms workers - to check that an empty result comes from the right article
+import { normalizeWord, parseNaobArticle } from '../_shared/d10-naob-forms.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -284,6 +286,16 @@ function extractGlosses(html: string): GlossEntry[] {
 
 // ── HTTP handler ──────────────────────────────────────────────────────────────
 
+// C-1115-09: the cached page is the NAOB article of this slug's headword (gå_1 -> gå)
+function isArticleOfSlug(html: string | null | undefined, slug: string): boolean {
+  if (!html || html.length < 2000) return false;
+  const article = parseNaobArticle(html);
+  if (article.status === 'no_article' || !article.headword) return false;
+  let base = slug;
+  try { base = decodeURIComponent(slug); } catch { /* keep as is */ }
+  return article.headword === normalizeWord(base.replace(/_\d+$/, ''));
+}
+
 serve(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
@@ -405,7 +417,20 @@ serve(async (req) => {
       }
 
       let pruned: unknown = undefined;
-      if (pruneStale && naobSlug && !saveError && rows.length > 0) {
+      // C-1115-09: an article that has no expressions makes all its old rows stale - but only when the page is
+      // verifiably the article of this headword (article page, headword = slug without its number); a failed
+      // load, a search page or another page never wipes the rows
+      const emptyArticleVerified = pruneStale && naobSlug && !saveError && rows.length === 0
+        && isArticleOfSlug(article.html, article.normalized_key);
+      if (emptyArticleVerified) {
+        const { data: pruneData, error: pruneError } = await supabase.rpc('d10_naob_glosses_prune_v2', {
+          p_slug: article.normalized_key,
+          p_keep: [],
+          p_empty_article_verified: true,
+        });
+        if (pruneError) saveError = `PRUNE_FAILED:${pruneError.message}`;
+        else pruned = pruneData;
+      } else if (pruneStale && naobSlug && !saveError && rows.length > 0) {
         const { data: pruneData, error: pruneError } = await supabase.rpc('d10_naob_glosses_prune_v1', {
           p_slug: article.normalized_key,
           p_keep: rows.map((r) => ({ normalized_key: r.normalized_key, anchor_id: r.anchor_id, gloss_index: r.gloss_index })),

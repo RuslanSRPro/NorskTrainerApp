@@ -65,6 +65,9 @@ const RATING_UI = {
     article_v2: 'власна стаття (5★)',
     learner_entry: 'запис навчального словника (3★)',
     mention_sprak: 'згадка (дає не більше 2★)',
+    candidate: 'лише рядок пошуку — кандидат, не підтверджує',
+    fresh_incomplete: 'Свіжа перевірка неповна',
+    fresh_incomplete_note: 'Свіжа перевірка неповна ({sources}) — показано останнє підтвердження. Наступний аналіз перевірить знову.',
     none: 'немає',
   },
   en: {
@@ -87,6 +90,9 @@ const RATING_UI = {
     article_v2: 'own article (5★)',
     learner_entry: 'learner dictionary entry (3★)',
     mention_sprak: 'mention (gives at most 2★)',
+    candidate: 'search line only — a candidate, does not confirm',
+    fresh_incomplete: 'Fresh check incomplete',
+    fresh_incomplete_note: 'Fresh check incomplete ({sources}) — the last confirmation is shown. The next analysis checks again.',
     none: 'none',
   },
   no: {
@@ -109,6 +115,9 @@ const RATING_UI = {
     article_v2: 'egen artikkel (5★)',
     learner_entry: 'oppføring i læreordbok (3★)',
     mention_sprak: 'omtale (gir høyst 2★)',
+    candidate: 'bare søketreff — kandidat, bekrefter ikke',
+    fresh_incomplete: 'Fersk sjekk ufullstendig',
+    fresh_incomplete_note: 'Fersk sjekk ufullstendig ({sources}) — siste bekreftelse vises. Neste analyse sjekker på nytt.',
     none: 'ingen',
   },
 } as const;
@@ -214,6 +223,7 @@ function ratingStateLabel(key: string, value: string | undefined, isExpression: 
   if (v === 'article_pos_unknown') return t.article_pos_unknown;
   if (v === 'other_pos') return t.other_pos;
   if (v === 'mention') return t.mention;
+  if (v === 'candidate') return (t as any).candidate;   // C-1115-08
   return t.none;
 }
 
@@ -238,6 +248,7 @@ function ServerRatingBlock({ stars, rating, lang, evidence }: { stars: number; r
   const isExpression = rating.kind === 'expression';
   const unchecked = rating.basis === 'no_evidence';
   const posName = rating.card_pos ? (POS_NAMES[rating.card_pos]?.[lang] ?? rating.card_pos) : null;
+  const freshIncomplete = Array.isArray(rating.fresh_incomplete) ? rating.fresh_incomplete.map(String) : [];
   return (
     <View style={styles.ratingBlock}>
       {unchecked ? (
@@ -254,6 +265,13 @@ function ServerRatingBlock({ stars, rating, lang, evidence }: { stars: number; r
 
       {rating.note === 'no_ordbokene_article' ? (
         <Text style={styles.ratingNote}>{t.no_ordbokene}</Text>
+      ) : null}
+
+      {/* C-1115-08: the level is the last confirmed one, the fresh check of these sources was incomplete */}
+      {freshIncomplete.length ? (
+        <Text style={styles.ratingNote}>
+          {(t as any).fresh_incomplete_note.replace('{sources}', freshIncomplete.map((s) => getSourceLabel(s, lang)).join(', '))}
+        </Text>
       ) : null}
 
       {!unchecked ? (
@@ -276,6 +294,9 @@ function ServerRatingBlock({ stars, rating, lang, evidence }: { stars: number; r
                     {ratingStateLabel(String(key), v2 === 'article' ? 'article_v2' : value, isExpression, lang)}
                   </Text>
                   {detail ? <Text style={styles.ratingDetail}>{detail}</Text> : null}
+                  {freshIncomplete.includes(source) ? (
+                    <Text style={styles.ratingDetail}>{(t as any).fresh_incomplete}</Text>
+                  ) : null}
                 </View>
               </View>
             );

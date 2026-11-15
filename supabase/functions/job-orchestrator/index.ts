@@ -36,7 +36,11 @@ async function captureJobContentBefore(jobId: string, stage: string): Promise<vo
   }
 }
 
-const PROMOTION_BATCH_LIMIT = 3;
+// C-1115-04 (decided 15.11.2026): 3 -> 8. Job gå (query 554): 81 orchestrator calls of ~7 s each for the promotion of
+// 173 expressions, while the promotion itself takes ~0.6 s per call of 3 (query 454) - the cost is the call, not the
+// promotion. 8 keeps a call far from the ~47 s limit (the base fell over under load before: do not raise further
+// without measuring with query 553 / 554).
+const PROMOTION_BATCH_LIMIT = 8;
 
 // D10 27.10.2026 (agreed): "surface as lemma" probes (_shared/d10-surface-probe.ts).
 // Before the lexical worker: one Ordbøkene lookup per probe; the SQL function
