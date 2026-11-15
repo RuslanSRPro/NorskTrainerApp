@@ -61,6 +61,9 @@ const RATING_UI = {
     entry_expr: 'запис виразу',
     other_pos: 'є лише як інша частина мови — не враховано',
     mention: 'лише згадка',
+    record: 'зареєстрований запис (4★)',
+    article_v2: 'власна стаття (5★)',
+    learner_entry: 'запис навчального словника (3★)',
     mention_sprak: 'згадка (дає не більше 2★)',
     none: 'немає',
   },
@@ -80,6 +83,9 @@ const RATING_UI = {
     entry_expr: 'expression entry',
     other_pos: 'only as another part of speech — not counted',
     mention: 'mention only',
+    record: 'registered record (4★)',
+    article_v2: 'own article (5★)',
+    learner_entry: 'learner dictionary entry (3★)',
     mention_sprak: 'mention (gives at most 2★)',
     none: 'none',
   },
@@ -99,6 +105,9 @@ const RATING_UI = {
     entry_expr: 'oppslag for uttrykket',
     other_pos: 'bare som en annen ordklasse — ikke talt med',
     mention: 'bare omtale',
+    record: 'registrert oppføring (4★)',
+    article_v2: 'egen artikkel (5★)',
+    learner_entry: 'oppføring i læreordbok (3★)',
     mention_sprak: 'omtale (gir høyst 2★)',
     none: 'ingen',
   },
@@ -129,26 +138,27 @@ const RATING_SOURCES: Array<[keyof ServerRatingDetail, string]> = [
 
 // D10 16.10.2026 (agreed): level names and descriptions by server stars.
 const STAR_LEVELS: Record<'ua' | 'en' | 'no', Record<number, { title: string; desc: string }>> = {
+  // C-1114-19: scale v2 - the level is the best KIND of evidence, not a mix of sources
   ua: {
-    5: { title: 'Навчальний словник', desc: 'Є стаття в Ordbøkene для цієї частини мови.' },
-    4: { title: 'Два словники', desc: 'Стаття NAOB і запис у Lexin або Wiktionary для цієї частини мови.' },
-    3: { title: 'Один словник', desc: 'Підтверджує один словник (NAOB, Lexin або Wiktionary) для цієї частини мови.' },
-    2: { title: 'Згадка', desc: 'Лише згадки у словниках, окремого запису для цієї частини мови немає.' },
-    1: { title: 'Не підтверджено', desc: 'Словники не підтвердили слово (переклад від ШІ) або перевірки ще не було.' },
+    5: { title: 'Власна стаття', desc: 'Є власна стаття у словнику (Ordbøkene або NAOB) для цієї частини мови.' },
+    4: { title: 'Зареєстрований запис', desc: 'Зареєстрований запис у статті словника (Ordbøkene або «uttrykk» NAOB).' },
+    3: { title: 'Навчальний словник', desc: 'Запис у навчальному словнику (Lexin, Wiktionary) або стаття без підтвердженої частини мови.' },
+    2: { title: 'Згадка', desc: 'Лише згадки в текстах джерел, окремого запису немає — сіра картка.' },
+    1: { title: 'Не підтверджено', desc: 'Джерела нічого не дали або перевірки ще не було.' },
   },
   en: {
-    5: { title: 'Learner dictionary', desc: 'Ordbøkene has an article for this part of speech.' },
-    4: { title: 'Two dictionaries', desc: 'A NAOB article and a Lexin or Wiktionary entry for this part of speech.' },
-    3: { title: 'One dictionary', desc: 'One dictionary (NAOB, Lexin or Wiktionary) confirms this part of speech.' },
-    2: { title: 'Mention', desc: 'Only mentions in dictionaries, no entry for this part of speech.' },
-    1: { title: 'Not confirmed', desc: 'Not confirmed by dictionaries (AI translation) or not checked yet.' },
+    5: { title: 'Own article', desc: 'A dictionary (Ordbøkene or NAOB) has its own article for this part of speech.' },
+    4: { title: 'Registered record', desc: 'A registered record inside a dictionary article (Ordbøkene or a NAOB "uttrykk").' },
+    3: { title: 'Learner dictionary', desc: 'An entry in a learner dictionary (Lexin, Wiktionary) or an article without a confirmed part of speech.' },
+    2: { title: 'Mention', desc: 'Only mentions in the texts of the sources, no entry - a grey card.' },
+    1: { title: 'Not confirmed', desc: 'The sources gave nothing or the card has not been checked yet.' },
   },
   no: {
-    5: { title: 'Læringsordbok', desc: 'Ordbøkene har en artikkel for denne ordklassen.' },
-    4: { title: 'To ordbøker', desc: 'En NAOB-artikkel og et oppslag i Lexin eller Wiktionary for denne ordklassen.' },
-    3: { title: 'Én ordbok', desc: 'Én ordbok (NAOB, Lexin eller Wiktionary) bekrefter denne ordklassen.' },
-    2: { title: 'Omtale', desc: 'Bare omtaler i ordbøker, ikke noe oppslag for denne ordklassen.' },
-    1: { title: 'Ikke bekreftet', desc: 'Ikke bekreftet av ordbøker (AI-oversettelse) eller ikke sjekket ennå.' },
+    5: { title: 'Egen artikkel', desc: 'En ordbok (Ordbøkene eller NAOB) har en egen artikkel for denne ordklassen.' },
+    4: { title: 'Registrert oppføring', desc: 'En registrert oppføring i en ordbokartikkel (Ordbøkene eller NAOB-«uttrykk»).' },
+    3: { title: 'Læreordbok', desc: 'Et oppslag i en læreordbok (Lexin, Wiktionary) eller en artikkel uten bekreftet ordklasse.' },
+    2: { title: 'Omtale', desc: 'Bare omtaler i kildenes tekster, ikke noe oppslag - grått kort.' },
+    1: { title: 'Ikke bekreftet', desc: 'Kildene ga ingenting, eller kortet er ikke sjekket ennå.' },
   },
 };
 
@@ -178,7 +188,10 @@ function ratingDetail(source: string, value: string | undefined, evidence: any, 
   const ev = item?.evidence ?? {};
   const d = DETAIL_UI[lang];
   if (source === 'Ordbokene' && (value === 'article' || value === 'article_pos_unknown')) {
-    const ids = Array.isArray(ev?.raw_preview?.article_ids) ? ev.raw_preview.article_ids.map(String) : [];
+    // C-1114-19: an expression sub-article keeps its number in article_id
+    const own = item?.article_id ?? ev?.article_id;
+    const ids = Array.isArray(ev?.raw_preview?.article_ids) && ev.raw_preview.article_ids.length
+      ? ev.raw_preview.article_ids.map(String) : own != null && String(own) !== '' ? [String(own)] : [];
     return ids.length ? `${d.article_no} ${ids.join(', ')}` : '';
   }
   if (value === 'other_pos') {
@@ -192,12 +205,32 @@ function ratingStateLabel(key: string, value: string | undefined, isExpression: 
   const t = RATING_UI[lang];
   const v = value || 'none';
   if (key === 'sprakradet') return v === 'mention' ? t.mention_sprak : t.none;
+  // C-1114-16: kinds of the v2 scale (rating.sources)
+  if (v === 'record') return (t as any).record;
+  if (v === 'learner_entry') return (t as any).learner_entry;
+  if (v === 'article_v2') return (t as any).article_v2;
   if (v === 'article') return isExpression ? t.article_expr : t.article;
   if (v === 'entry') return isExpression ? t.entry_expr : t.entry;
   if (v === 'article_pos_unknown') return t.article_pos_unknown;
   if (v === 'other_pos') return t.other_pos;
   if (v === 'mention') return t.mention;
   return t.none;
+}
+
+// C-1114-19: one line under the stars - what gave the level (the strongest kind of evidence and its source)
+const KIND_ORDER = ['article', 'record', 'learner_entry', 'article_pos_unknown', 'mention'];
+function ratingBasisLine(rating: ServerRatingDetail, evidence: unknown, lang: 'ua' | 'en' | 'no'): string | null {
+  const sources = (rating as any).sources as Record<string, string> | undefined;
+  if (!sources) return null;
+  for (const kind of KIND_ORDER) {
+    const hit = RATING_SOURCES.find(([key]) => sources[String(key)] === kind);
+    if (!hit) continue;
+    const [key, source] = hit;
+    const label = ratingStateLabel(String(key), kind === 'article' ? 'article_v2' : kind, rating.kind === 'expression', lang);
+    const detail = ratingDetail(source, kind === 'record' ? 'article' : kind, evidence, lang);
+    return `${getSourceLabel(source, lang)}: ${label}${detail ? ` · ${detail}` : ''}`;
+  }
+  return null;
 }
 
 function ServerRatingBlock({ stars, rating, lang, evidence }: { stars: number; rating: ServerRatingDetail; lang: 'ua' | 'en' | 'no'; evidence?: unknown }) {
@@ -230,15 +263,17 @@ function ServerRatingBlock({ stars, rating, lang, evidence }: { stars: number; r
             <Text style={styles.ratingPos}>{`${t.pos}: ${posName}`}</Text>
           ) : null}
           {RATING_SOURCES.map(([key, source]) => {
-            const value = rating[key] as string | undefined;
-            const counted = value === 'article' || value === 'entry';
-            const detail = ratingDetail(source, value, evidence, lang);
+            // C-1114-16: the v2 scale says what each source really gave (rating.sources); old ratings keep the old fields
+            const v2 = (rating as any).sources?.[key] as string | undefined;
+            const value = v2 ?? (rating[key] as string | undefined);
+            const counted = value === 'article' || value === 'entry' || value === 'record' || value === 'learner_entry';
+            const detail = ratingDetail(source, value === 'record' ? 'article' : value, evidence, lang);
             return (
               <View key={source} style={styles.ratingRow}>
                 <Text style={styles.ratingSource}>{getSourceLabel(source, lang)}</Text>
                 <View style={styles.ratingStateBox}>
                   <Text style={[styles.ratingState, counted && styles.ratingStateCounted]}>
-                    {ratingStateLabel(String(key), value, isExpression, lang)}
+                    {ratingStateLabel(String(key), v2 === 'article' ? 'article_v2' : value, isExpression, lang)}
                   </Text>
                   {detail ? <Text style={styles.ratingDetail}>{detail}</Text> : null}
                 </View>
@@ -696,6 +731,7 @@ export function VerificationBadge({
   // loaded only once the popup is opened (the list stays as fast as before)
   const definition = useDefinitionHint(entityId, safeLang, modalVisible);
   const starLevel = server ? STAR_LEVELS[safeLang][server.stars] : undefined;
+  const basisLine = server ? ratingBasisLine(server.rating, evidence, safeLang) : null;
 
   const verification = resolveVerification(
     {
@@ -775,6 +811,8 @@ export function VerificationBadge({
               </Text>
 
               {lemma ? <Text style={styles.popupLemma}>«{lemma}»</Text> : null}
+              {/* C-1114-19: what gave the level, right under the stars */}
+              {basisLine ? <Text style={styles.popupLemma}>{basisLine}</Text> : null}
             </View>
 
             <ScrollView
@@ -799,24 +837,21 @@ export function VerificationBadge({
               ) : null}
 
               <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} />
-              <Text style={styles.popupDescription}>
-                {starLevel?.desc ?? verification.description}
-              </Text>
+              {/* C-1114-19: with the basis line under the stars the level text is not repeated here */}
+              {!basisLine ? (
+                <Text style={styles.popupDescription}>
+                  {starLevel?.desc ?? verification.description}
+                </Text>
+              ) : null}
 
               {server ? (
                 <ServerRatingBlock stars={server.stars} rating={server.rating} lang={safeLang} evidence={evidence} />
               ) : null}
 
               {/* D10 16.10.2026: with a server rating the previous evidence list stays, folded under "Details" */}
-              {server ? (
-                <TouchableOpacity onPress={() => setShowDetails((v) => !v)} style={styles.detailsToggle} activeOpacity={0.7}>
-                  <Text style={styles.detailsToggleText}>
-                    {showDetails ? DETAIL_UI[safeLang].hide : DETAIL_UI[safeLang].details} {showDetails ? '▴' : '▾'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
-              {!server || showDetails ? (<>
+              {/* C-1114-19 (decided 14.11): ONE report. The older evidence list (the second report, folded under
+                  "Details") is shown only for a card that has no server rating yet. */}
+              {!server ? (<>
 
               {verification.foundSources.length > 0 ? (
                 <>

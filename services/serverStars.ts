@@ -20,6 +20,10 @@ export type ServerRatingDetail = {
   wiktionary?: string;                // entry | mention | other_pos | none
   sprakradet?: string;                // mention | none
   note?: string | null;               // no_ordbokene_article
+  // C-1114-16 (scale v2): what each source really gave: article | record | learner_entry | mention | other_pos |
+  // article_pos_unknown | none
+  sources?: Record<string, string>;
+  scale?: string;
 };
 
 export type ServerRating = { stars: number; rating: ServerRatingDetail };
