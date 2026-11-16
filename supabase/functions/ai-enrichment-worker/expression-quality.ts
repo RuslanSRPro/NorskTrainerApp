@@ -43,8 +43,22 @@ export function expressionContext(row: any): string {
     if (ob?.status === 'done' && ob?.whole_unit_match === true) {
       confirmed.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: /^\d+$/.test(article) ? article : null });
     }
-    if (naob?.status === 'done' && naob?.whole_unit_match === true) {
+    // C-1116-03 (decided 16.11.2026): NAOB confirms the expression as a unit only by its registered "uttrykk"; an exact
+    // phrase found on a page is a mention (2 stars) and gives no translation (decided: mention -> for review)
+    if (naob?.status === 'done' && naob?.whole_unit_match === true && naob?.registered_entry === true) {
       confirmed.push({ provider: 'NAOB' });
+    }
+    // C-1116-03: a learner dictionary entry of the whole expression (3 stars) - Lexin (entry / usage of the whole
+    // unit) or Wiktionary (own entry) - is a basis for "≈"; Lexin also gives its own translation in its chain
+    const lexin = evidence.Lexin;
+    if (lexin?.status === 'done' && lexin?.found === true && (lexin?.registered_entry === true || lexin?.usage_match === true)) {
+      confirmed.push({ provider: 'Lexin' });
+    }
+    const wikt = evidence.Wiktionary;
+    const wiktQuality = wikt?.evidence?.original_quality ?? wikt?.quality;
+    if (wikt?.status === 'done' && wikt?.found === true &&
+        (wikt?.registered_entry === true || wiktQuality === 'registered_entry' || wiktQuality === 'exact_expression_match')) {
+      confirmed.push({ provider: 'Wiktionary' });
     }
     // D10 11.11.2026 (agreed): NAOB names this expression as a SYNONYM of a word (gi beskjed <- meddele).
     // That link is the support for "≈": the meaning is the root word's meaning. Verification is unchanged.

@@ -22,11 +22,13 @@ import {
   normalizeWord,
   type NaobArticle,
 } from '../_shared/d10-naob-forms.ts';
+import { basePos, NORWEGIAN_POS_NAME } from '../_shared/part-of-speech.ts';
 
 // card POS -> NAOB / Lexin / Wiktionary (Norwegian) name of the part of speech
-export const NORWEGIAN_POS: Record<string, string> = {
-  noun: 'substantiv', verb: 'verb', adjective: 'adjektiv', adverb: 'adverb',
-};
+// C-1116-14 (step 3b): every part of speech (was noun / verb / adjective / adverb only, so a pronoun or a
+// preposition without an Ordbøkene article was refused NO_ARTICLE_POS_REQUIRED); source labels are compared
+// through the shared basePos, not by an exact Norwegian string ("subst." = "substantiv")
+export const NORWEGIAN_POS: Record<string, string> = NORWEGIAN_POS_NAME;
 
 export type CascadeStep = 'naob' | 'naob_r8' | 'wiktionary' | 'lexin' | 'none';
 
@@ -82,7 +84,7 @@ export function selectNaobSenses(
   if (!label) return { status: 'none' };
   const want = normalizeWord(lemma);
   const same = parsed.filter((p) => p.article.status === 'ok' && p.article.headword === want &&
-    p.article.pos === label && p.article.definitions.length > 0);
+    basePos(p.article.pos) === basePos(pos) && p.article.definitions.length > 0);
   if (!same.length) return { status: 'none' };
   const text = (list: typeof same) => list
     .map((p) => `NAOB ${p.slug} (${want}, ${label}): ${p.article.definitions.join('; ')}`).join('\n');
@@ -120,7 +122,7 @@ export function lexinPosExcerpt(raw: string | null | undefined, pos: string | nu
   const parts: string[] = [];
   for (const nodes of byId.values()) {
     const kat = nodes.find((n) => n.type === 'E-kat');
-    if (!kat || kat.text.toLowerCase() !== label) continue;
+    if (!kat || basePos(kat.text) !== basePos(pos)) continue;
     const content = nodes.filter((n) => n.type !== 'E-kat' && n.type !== 'E-lem' && n.text)
       .map((n) => `${n.type}: ${n.text}`);
     if (content.length) parts.push(content.join('; '));
@@ -141,7 +143,8 @@ export function wiktionaryPosExcerpt(raw: string | null | undefined, pos: string
   if (!norsk) return null;
   const headings = new Set([...norsk[1].matchAll(/\b1\.\d+ ([a-zæøå]+)/gi)]
     .map((m) => m[1].toLowerCase()).filter((h) => !WIKTIONARY_NON_POS.has(h)));
-  if (headings.size !== 1 || !headings.has(label)) return null;
+  const bases = [...headings].map((h) => basePos(h) ?? h);
+  if (bases.length !== 1 || bases[0] !== basePos(pos)) return null;
   const after = text.split(/vis\/skjul innholdsfortegnelsen/i)[1] ?? text;
   const excerpt = after.trim().slice(0, 1200);
   return excerpt ? `Wiktionary (norsk, ${label}): ${excerpt}` : null;

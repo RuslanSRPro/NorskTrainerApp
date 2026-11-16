@@ -57,7 +57,10 @@ is another attested alternative. Preserve arguments within the chosen sense. Use
 consistently in both equivalents and the example pair.
 Examples must be natural, without markup brackets inserted for highlighting.
 Highlight ONLY exact inflected realizations. Separate discontinuous parts; exclude unrelated inserted
-objects, but include realizations of explicit noen/noe slots. Empty UK highlights are allowed only
+objects, but include realizations of explicit noen/noe slots. A pronoun or noun phrase that fills the noen/noe
+slot of the lemma IS a slot realization even when it stands between other parts of the expression: for the lemma
+«lyse noen hjem» the example «Han lyste ham hjem» correctly highlights «lyste», «ham», «hjem». Exclude only words that
+fill no slot of the lemma (adverbs, time phrases, extra objects the lemma does not have). Empty UK highlights are allowed only
 for an implicit equivalent (e.g. omitted copula). Reject uncertainty. Check requested fields only;
 set unrequested checks true. Return one verdict per ref with a concrete rejection reason.
 ${noDefinitionNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_quality');
@@ -66,7 +69,12 @@ ${noDefinitionNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_q
     const v = matches[0];
     const ok = matches.length === 1 && v.lemma === input.lemma && typeof v.reason === 'string' &&
       ['meaning_uk','meaning_en','natural_uk','example_sense','example_translation','highlights'].every(k => v[k] === true);
-    decisions.set(input.ref, ok ? null : 'AI_POS_SENSE_REVIEW_REJECTED');
+    // C-1116-05 (decided 16.11.2026): meaning and natural Ukrainian approved, only the example part failed (its sense,
+    // its translation or the highlights) -> an example rejection: the translation is kept by a translation-only pass
+    const translationOk = matches.length === 1 && v.lemma === input.lemma &&
+      ['meaning_uk','meaning_en','natural_uk'].every(k => v[k] === true);
+    decisions.set(input.ref, ok ? null : translationOk && Array.isArray(input.missing) && input.missing.includes('example')
+      ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_POS_SENSE_REVIEW_REJECTED');
     const evidence = { version: QUALITY_VERSION, status: ok ? 'accepted' : 'rejected', provider: 'openai', model,
       effort: 'low', policy_version: EXPRESSION_POLICY, reason: v?.reason ?? 'missing_or_mismatched_verdict',
       checks: v ?? null, reviewed_at: new Date().toISOString(),
@@ -85,7 +93,9 @@ equivalent, one simple natural Bokmål example and its Ukrainian translation in 
 Respect figurative, rare and other usage labels. Do not translate components literally when idiomatic.
 Use exact source examples when suitable. Previous rejected proposals are not evidence.
 Return exact unique highlight substrings of each example, matching word boundaries, with separate
-fragments around unrelated inserted words. Include explicit noen/noe slot realizations. Empty UK
+fragments around unrelated inserted words. Include explicit noen/noe slot realizations: the pronoun or noun
+phrase that fills the noen/noe slot is highlighted as its own fragment even between other parts
+(«lyse noen hjem» -> «Han lyste ham hjem»: «lyste», «ham», «hjem»). Empty UK
 array is allowed for an implicit counterpart. Never insert highlighting brackets into the example.
 No notes: notes_ua must be empty. If no source supports a meaning, return empty fields, never guess.
 ${noDefinitionNote(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');

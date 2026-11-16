@@ -15,7 +15,7 @@ import {
 } from './shared.ts';
 import { basePos, NORWEGIAN_POS_PATTERN, posScope, type PosScope, type PosScopedLookup } from './pos-scope.ts';
 // C-1115-06: the NAOB page parsers the family and forms workers already use (headword, part of speech, links).
-import { normalizeWord as naobWord, parseNaobArticle, parseNaobSearch } from '../../_shared/d10-naob-forms.ts';
+import { normalizeWord as naobWord, parseNaobArticle, parseNaobSearch, parseNaobSenses, type NaobSense } from '../../_shared/d10-naob-forms.ts';
 
 // D10 15.10.2026 (agreed, step B): parts of speech NAOB shows for the word.
 //   article page:  "<lemma> &#160; substantiv" (article heading);
@@ -332,7 +332,10 @@ const NAOB_MAX_ARTICLES = 3;
 //   article not opened (failure) / page contradicts the index line -> check incomplete, retried later.
 //   Index lines with a label we do not know are opened too (the article may be the card's part of speech).
 //   The index shows only its first page: no line for the word on a truncated list -> check incomplete.
-type NaobOpened = { slug: string; url: string; label: string | null; base: string | null; listed: string | null };
+// C-1116-02: definitions = the article's own explanations (parseNaobArticle), kept for the AI translation context
+// C-1116-12: senses = the same article's senses as separate records (id, number, usage, definition, examples)
+type NaobOpened = { slug: string; url: string; label: string | null; base: string | null; listed: string | null; definitions?: string[];
+  senses?: NaobSense[] };
 
 async function openNaobArticle(lemma: string, slug: string, url: string, listed: string | null):
   Promise<{ ok: NaobOpened & { text: string; headwordOk: boolean } } | { error: string }> {
@@ -340,7 +343,9 @@ async function openNaobArticle(lemma: string, slug: string, url: string, listed:
     const html = await fetchText(url);
     const article = parseNaobArticle(html);
     const headwordOk = article.status !== 'no_article' && article.headword === lemma;
-    return { ok: { slug, url, label: article.pos, base: basePos(article.pos), listed, text: headwordOk ? normalizeHtmlText(html) : '', headwordOk } };
+    return { ok: { slug, url, label: article.pos, base: basePos(article.pos), listed, text: headwordOk ? normalizeHtmlText(html) : '', headwordOk,
+      definitions: headwordOk ? article.definitions.slice(0, 6).map((d) => d.slice(0, 300)) : [],
+      senses: headwordOk ? parseNaobSenses(html).slice(0, 8) : [] } };
   } catch (error) {
     return { error: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
   }
@@ -359,9 +364,12 @@ function naobArticleDecision(
 ): PosScopedLookup {
   const requested = posScope(pos, [], null).requested_pos;
   const strip = (o: NaobOpened) => ({ slug: o.slug, url: o.url, pos: o.label });
+  // C-1116-02: confirmed articles keep their own explanations (AI context for a card without an Ordbøkene article)
+  const stripConfirmed = (o: NaobOpened) => ({ ...strip(o), ...(o.definitions?.length ? { definitions: o.definitions } : {}),
+    ...(o.senses?.length ? { senses: o.senses } : {}) });
   const details = {
     ...base,
-    naob_articles: confirmed.map(strip),
+    naob_articles: confirmed.map(stripConfirmed),
     ...(undetermined.length ? { pos_undetermined: true, undetermined: undetermined.map((o) => ({ slug: o.slug, url: o.url, label: o.label, listed_label: o.listed })) } : {}),
     ...(other.length ? { other_pos_articles: other.map(strip) } : {}),
     ...(anomalies.length ? { not_confirmed: anomalies } : {}),
@@ -446,8 +454,29 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
   if (!own.length) {
     // C-1115-08: no index line - the word's own page is opened and its heading checked the same strict way
     const directUrl = `https://naob.no/ordbok/${encodeURIComponent(lemma)}`;
-    await delay(100);
-    const res = await openNaobArticle(lemma, encodeURIComponent(lemma), directUrl, null);
+    // C-1116-01: with ONE article NAOB answers the search with the article itself (redirect to /ordbok/<word>):
+    // that page is parsed as it is, without a second request
+    const searchAsArticle = parseNaobArticle(searchHtml);
+    let res: Awaited<ReturnType<typeof openNaobArticle>>;
+    if (!listing.entries.length && searchAsArticle.status !== 'no_article' && searchAsArticle.headword) {
+      const headwordOk = searchAsArticle.headword === lemma;
+      res = { ok: { slug: encodeURIComponent(lemma), url: directUrl, label: searchAsArticle.pos, base: basePos(searchAsArticle.pos),
+        listed: null, text: headwordOk ? normalizeHtmlText(searchHtml) : '', headwordOk,
+        definitions: headwordOk ? searchAsArticle.definitions.slice(0, 6).map((d) => d.slice(0, 300)) : [],
+        senses: headwordOk ? parseNaobSenses(searchHtml).slice(0, 8) : [] } };
+    } else {
+      await delay(100);
+      res = await openNaobArticle(lemma, encodeURIComponent(lemma), directUrl, null);
+    }
+    // C-1116-01: the own page could not be loaded (not "no such page") - check incomplete, not the older path
+    if ('error' in res && !res.error.includes('HTTP 404')) {
+      return withPos(posScope(pos, [], null), makeLookup(
+        'NAOB', false, 'not_checked', false, false, false, false, [searchUrl, directUrl],
+        'NAOB HTML: own page of the word not loaded; check incomplete',
+        { naob_index: [], listing_total: listing.total, failed: [{ url: directUrl, error: res.error }], check_incomplete: true, incomplete_reason: 'article_fetch_failed' },
+        [],
+      ));
+    }
     if ('ok' in res && res.ok.headwordOk) {
       const confirmed: Array<NaobOpened & { text: string }> = [];
       const undetermined: NaobOpened[] = [];

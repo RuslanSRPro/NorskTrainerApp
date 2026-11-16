@@ -1,4 +1,6 @@
 import { linguisticText, pairLexinExample, lexinExampleEvidence } from '../_shared/example-evidence.ts';
+import { basePosAnyToken } from '../_shared/part-of-speech.ts';
+import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { parseLexinMorphology, cardFormWords, lexinEntryFitsCard } from '../_shared/d10-lexin-homograph-forms.ts';
@@ -135,73 +137,10 @@ function extractEntryOrderFromResArray(rawData: any): Map<number, number> {
 // `adverb` как `verb`. POS сопоставляется по точным значениям и целым
 // токенам. Статьи с одинаковой леммой, но разной частью речи (омонимы:
 // virke-дієслово vs virke-іменник) различаются через E-kat/N-kat.
+// C-1116-14 (step 3b): the shared table (_shared/part-of-speech.ts), matched the same way as before:
+// the whole label, then any whole word of it.
 function normalizePos(value: string | null | undefined): string | null {
-  if (!value) return null;
-
-  const v = normalizeKey(String(value))
-    .replace(/[.:;,]+$/g, '')
-    .trim();
-
-  const exactMap: Record<string, string> = {
-    verb: 'verb',
-
-    substantiv: 'noun',
-    noun: 'noun',
-
-    adjektiv: 'adjective',
-    adjective: 'adjective',
-    adj: 'adjective',
-
-    adverb: 'adverb',
-    adv: 'adverb',
-
-    preposisjon: 'preposition',
-    preposition: 'preposition',
-
-    pronomen: 'pronoun',
-    pronoun: 'pronoun',
-
-    konjunksjon: 'conjunction',
-    conjunction: 'conjunction',
-
-    subjunksjon: 'subjunction',
-    subjunction: 'subjunction',
-
-    interjeksjon: 'interjection',
-    interjection: 'interjection',
-
-    determinativ: 'determiner',
-    determiner: 'determiner',
-
-    artikkel: 'article',
-    article: 'article',
-
-    tallord: 'numeral',
-    numeral: 'numeral',
-
-    'дієслово': 'verb',
-    'іменник': 'noun',
-    'прикметник': 'adjective',
-    'прислівник': 'adverb',
-    'прийменник': 'preposition',
-    'займенник': 'pronoun',
-    'сполучник': 'conjunction',
-    'вигук': 'interjection',
-    'числівник': 'numeral',
-  };
-
-  if (exactMap[v]) return exactMap[v];
-
-  const tokens = v
-    .split(/[^\p{L}]+/u)
-    .map((token) => token.trim())
-    .filter(Boolean);
-
-  for (const token of tokens) {
-    if (exactMap[token]) return exactMap[token];
-  }
-
-  return null;
+  return basePosAnyToken(value);
 }
 
 function collectRawPosSignals(bucket: LexinEntry[]): Array<{
@@ -508,10 +447,8 @@ serve(async (req) => {
       }
       const candidates: R9Entry[] = [];
       for (const [entryId, bucket] of entryBuckets) {
-        const lemOk = entriesOfType(bucket, 'E-lem', 'N-lem').some((e) => {
-          const t = normalizeKey(e.text ?? '');
-          return t === normalizedLemma || t.replace(/^å\s+/, '') === normalizedLemma.replace(/^å\s+/, '');
-        });
+        // C-1116-15: "~" (Lexin service mark) removed for the comparison only
+        const lemOk = entriesOfType(bucket, 'E-lem', 'N-lem').some((e) => lexinLemmaKey(e.text) === lexinLemmaKey(normalizedLemma));
         const cat = entriesOfType(bucket, 'E-kat', 'N-kat', 'B-kat').find((e) => e.text?.trim())?.text ?? null;
         if (!lemOk || normalizePos(cat) !== requestedPos) continue;
         candidates.push({ id: entryId, forms: parseLexinMorphology(
@@ -549,10 +486,8 @@ serve(async (req) => {
     for (const [entryId, bucket] of entryBuckets) {
       // ── ПОПЫТКА 1: однословное совпадение (E-lem/N-lem === lemma) ────
       const lemEntries = entriesOfType(bucket, 'E-lem', 'N-lem');
-      const hasLemMatch = lemEntries.some((e) => {
-        const t = normalizeKey(e.text ?? '');
-        return t === normalizedLemma || t.replace(/^å\s+/, '') === normalizedLemma.replace(/^å\s+/, '');
-      });
+      // C-1116-15: "~" (Lexin service mark) removed for the comparison only
+      const hasLemMatch = lemEntries.some((e) => lexinLemmaKey(e.text) === lexinLemmaKey(normalizedLemma));
 
       // ── ПОПЫТКА 2: выражение внутри этой статьи (E-idi === lemma) ────
       const eIdiList = entriesOfType(bucket, 'E-idi');

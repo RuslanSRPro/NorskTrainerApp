@@ -41,6 +41,7 @@ import { t, AppLanguage } from '@/services/i18n';
 import { useSettingsStore } from '@/store/settingsStore';
 import { addLexemeToLearningFromSupabase } from '@/services/api';
 import { fetchFormsMap } from '@/services/formReadModel';
+import { cardPos } from '@/services/partOfSpeech';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 import {
   Lexeme360Carousel,
@@ -242,16 +243,13 @@ function pickLexemeTranslation(
 
 function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const value = normalizeText(lemma);
-  const safePos = normalizeText(pos).toLowerCase();
+  // D10 16.11.2026 (C-1116-10): exact part of speech ('adverb' is not a verb)
+  const safePos = cardPos({ pos });
 
   if (!value) return value;
   if (value.toLowerCase().startsWith('å ')) return value;
 
-  if (
-    safePos === 'verb' ||
-    safePos.includes('verb') ||
-    safePos === 'expression'
-  ) {
+  if (safePos === 'verb' || safePos === 'expression') {
     return `å ${value}`;
   }
 
@@ -806,9 +804,9 @@ function getGrammarRows(
   lang: AppLanguage,
 ): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
-  const safePos = normalizeText(pos).toLowerCase();
+  const safePos = cardPos({ pos }); // D10 16.11.2026 (C-1116-10)
 
-  if (safePos === 'verb' || safePos.includes('verb')) {
+  if (safePos === 'verb') {
     if (g.infinitiv) {
       rows.push({
         label: safeT('infinitive', lang, 'Infinitiv'),
@@ -839,11 +837,7 @@ function getGrammarRows(
         value: g.gruppe,
       });
     }
-  } else if (
-    safePos === 'noun' ||
-    safePos.includes('noun') ||
-    safePos.includes('subst')
-  ) {
+  } else if (safePos === 'noun') {
     if (g.ubest_entall) {
       rows.push({
         label: safeT('indef_sg', lang, 'Ubestemt entall'),
@@ -874,7 +868,7 @@ function getGrammarRows(
         value: g.official_gender,
       });
     }
-  } else if (safePos === 'adjective' || safePos.includes('adj')) {
+  } else if (safePos === 'adjective') {
     if (g.positiv) {
       rows.push({
         label: safeT('positive', lang, 'Positiv'),

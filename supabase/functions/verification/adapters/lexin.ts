@@ -8,6 +8,7 @@ import {
   type SourceLookupResult,
 } from './shared.ts';
 import { posScope, type PosScopedLookup } from './pos-scope.ts';
+import { isLexinLemmaType, lexinLemmaKey } from '../../_shared/lexin-lemma.ts';
 
 export async function checkLexinLive(
   lemma: string,
@@ -66,9 +67,9 @@ export async function checkLexinLive(
           const exactIds = new Set<string>();
           for (const entry of entries) {
             const e = entry as Record<string, unknown> | null;
-            if (!e || typeof e !== 'object' || e.type !== 'E-lem') continue;
-            const lemmaText = normalizeForMatch(String(e.text ?? '')).replace(/^å\s+/, '').trim();
-            if (lemmaText === normalizedQuery.replace(/^å\s+/, '').trim()) exactIds.add(String(e.id ?? ''));
+            // C-1116-15: E-lem or N-lem; "~" (Lexin service mark) removed for the comparison only
+            if (!e || typeof e !== 'object' || !isLexinLemmaType(e.type)) continue;
+            if (lexinLemmaKey(e.text) === lexinLemmaKey(query)) exactIds.add(String(e.id ?? ''));
           }
           for (const entry of entries) {
             const e = entry as Record<string, unknown> | null;
@@ -86,12 +87,9 @@ export async function checkLexinLive(
             const e = entry as Record<string, string>;
             const entryText = normalizeForMatch(e.text ?? '');
 
-            if (e.type === 'E-lem') {
-              const lemmaText = entryText;
-              const lemmaClean = lemmaText.replace(/^å\s+/, '').trim();
-              const queryClean = normalizedQuery.replace(/^å\s+/, '').trim();
-
-              if (lemmaText === normalizedQuery || lemmaClean === queryClean) {
+            // C-1116-15: E-lem or N-lem; "~" removed for the comparison only
+            if (isLexinLemmaType(e.type)) {
+              if (lexinLemmaKey(e.text) === lexinLemmaKey(query)) {
                 groupExactLemma = true;
                 hasExactLemmaEntry = true;
               }

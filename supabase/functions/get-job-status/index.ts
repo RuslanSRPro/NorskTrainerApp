@@ -387,8 +387,9 @@ Deno.serve(
         // supervisorStillRunning), report processing and do not run the
         // completion check yet. No supervisor row or a read error keeps the
         // previous behaviour.
+        // C-1116-07: also for "ready" / "partial_ready" (see supervisorStillRunning)
         const supervisorStage = inferredExecutionState === "completed" &&
-            String(job.status ?? "").toLowerCase() === "done"
+            ["done", "ready", "partial_ready"].includes(String(job.status ?? "").toLowerCase())
           ? await loadSupervisorStage(admin, jobId)
           : null;
         if (supervisorStillRunning(job.status, inferredExecutionState, supervisorStage)) {

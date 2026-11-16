@@ -21,33 +21,12 @@ export type PosScope = {
 
 export type PosScopedLookup = SourceLookupResult & { pos_scope?: PosScope };
 
-const POS_WORDS: Record<string, string> = {
-  noun: 'noun', substantiv: 'noun', subst: 'noun',
-  verb: 'verb',
-  adjective: 'adjective', adjektiv: 'adjective', adj: 'adjective',
-  adverb: 'adverb', adv: 'adverb',
-  preposition: 'preposition', preposisjon: 'preposition', prep: 'preposition',
-  pronoun: 'pronoun', pronomen: 'pronoun', pron: 'pronoun',
-  conjunction: 'conjunction', konjunksjon: 'conjunction', konj: 'conjunction',
-  subjunction: 'subjunction', subjunksjon: 'subjunction', subj: 'subjunction',
-  interjection: 'interjection', interjeksjon: 'interjection', interj: 'interjection',
-  determiner: 'determiner', determinativ: 'determiner', det: 'determiner',
-  numeral: 'numeral', tallord: 'numeral', number: 'numeral',
-  'proper noun': 'proper_noun', proper_noun: 'proper_noun', egennavn: 'proper_noun',
-  article: 'article', artikkel: 'article',
-  particle: 'particle', partikkel: 'particle',
-};
+// C-1116-14 (step 3b): the table of part-of-speech names is the shared one (_shared/part-of-speech.ts),
+// the same for the app, verification, the AI source cascade and the Lexin worker.
+import { basePos } from '../../_shared/part-of-speech.ts';
+export { basePos };
 
 const NOT_APPLICABLE = new Set(['expression', 'phrase', 'idiom', 'uttrykk', 'fast uttrykk', 'phrasal_verb']);
-
-// noun_masculine -> noun, "Substantiv" -> noun, "subst." -> noun; null if unknown.
-export function basePos(value: unknown): string | null {
-  const raw = String(value ?? '').normalize('NFC').toLowerCase().replace(/[.:;,]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (!raw) return null;
-  if (POS_WORDS[raw]) return POS_WORDS[raw];
-  const head = raw.split(/[_\s-]/)[0];
-  return POS_WORDS[head] ?? null;
-}
 
 export function isPosNotApplicable(value: unknown): boolean {
   const raw = String(value ?? '').toLowerCase().trim();

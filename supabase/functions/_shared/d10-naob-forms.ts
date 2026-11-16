@@ -181,7 +181,9 @@ export function parseNaobSearch(html: string): NaobListing {
   const link = /<a class="page_wordLink[^"]*" href="\/ordbok\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h3>\s*<div class="page_shortHtml[^"]*">\s*<div class="shortform">\s*<span class="ordklasse-shortform">([^<]*)<\/span>/g;
   for (const m of page.matchAll(link)) {
     const slug = m[1];
-    if (!/^[A-Za-z0-9%._-]+$/.test(slug) || seen.has(slug)) continue;
+    // C-1116-01: NAOB writes Norwegian letters in the link as they are (href="/ordbok/stråle_1"), not
+    // percent-encoded; the old ASCII-only check dropped every headword with æ / ø / å (empty listing)
+    if (!/^[\p{L}\p{N}%._-]+$/u.test(slug) || seen.has(slug)) continue;
     seen.add(slug);
     entries.push({ slug, headword: normalizeWord(plain(m[2])), pos: plain(m[3]).toLowerCase() });
   }
@@ -327,6 +329,61 @@ export function parseNaobDefinitions(page: string, start = 0): string[] {
     if (text) out.push(text);
   }
   return [...new Set(out)];
+}
+
+// C-1116-12 (step 3a, agreed 16.11.2026): the senses of the first article as separate records
+// (translation basis): NAOB's own id of the sense (<div id="...">), its number, the usage label
+// ("muntlig, forsterkende"), its own definition and its examples. EKSEMPEL = editorial examples;
+// SITAT(ER) = literary quotes, kept only when the sense has no editorial example (older spelling).
+// Expressions (uttrykk) belong to the expression, not to the sense. Nothing is invented: a sense
+// without an id keeps sense_id null. parseNaobDefinitions is unchanged (gloss pruning uses it).
+export type NaobSense = {
+  sense_id: string | null;
+  sense_no: string | null;
+  usage: string | null;
+  definition: string;
+  examples: string[];
+  quotes: string[];
+};
+
+export function parseNaobSenses(html: string): NaobSense[] {
+  const page = renderedHtml(html);
+  const start = page.indexOf('class="oppslagsord"');
+  if (start < 0) return [];
+  const from = page.indexOf('BETYDNING OG BRUK', start);
+  if (from < 0) return [];
+  const next = page.indexOf('class="oppslagsord"', from);
+  const endArticle = page.indexOf('</article>', from);
+  let end = page.length;
+  if (next > 0) end = Math.min(end, next);
+  if (endArticle > 0) end = Math.min(end, endArticle);
+  const body = page.slice(from, end);
+  const marks = [...body.matchAll(/(?:<div id="(\d+)">\s*<div>\s*)?<div class="betydning">/g)];
+  const tidy = (t: string) => t.replace(/\s+([,;.:!?)])/g, '$1').replace(/\(\s+/g, '(');
+  const texts = (chunk: string, re: RegExp, max: number) => [...chunk.matchAll(re)]
+    .map((m) => tidy(plain(m[1]))).filter(Boolean).slice(0, max).map((t) => t.slice(0, 200));
+  const out: NaobSense[] = [];
+  marks.forEach((m, k) => {
+    let chunk = body.slice(m.index! + m[0].length, k + 1 < marks.length ? marks[k + 1].index : body.length);
+    const expr = chunk.search(/class="[^"]*(?:uttrykk|underartikkel)[^"]*"/);
+    if (expr >= 0) chunk = chunk.slice(0, expr);
+    const section = chunk.search(/class="[^"]*seksjon[^"]*"/);
+    const own = section >= 0 ? chunk.slice(0, section) : chunk;
+    const no = own.match(/class="betydningnr">([\s\S]*?)<\/span>/);
+    const usage = own.match(/<div class="betydningsskiller inline-eske">([\s\S]*?)<\/div>/);
+    const definition = [...own.matchAll(/<div class="inline-eske">([\s\S]*?)<\/div>/g)]
+      .map((d) => plain(d[1]).replace(/^[;,:\s]+/, '').trim())
+      .filter((d) => d && !d.startsWith('|'))
+      .join('; ').replace(/\s+/g, ' ').trim();
+    const definitionText = tidy(definition).slice(0, 300);
+    const examples = texts(chunk, /<div class="redeks inline-eske">([\s\S]*?)<\/div>/g, 3);
+    const quotes = examples.length ? [] : texts(chunk, /<div class="sitat inline-eske">([\s\S]*?)<\/div>/g, 2);
+    const usageText = usage ? tidy(plain(usage[1])) : '';
+    if (!definitionText && !usageText) return;
+    out.push({ sense_id: m[1] ?? null, sense_no: no ? plain(no[1]) || null : null, usage: usageText || null,
+      definition: definitionText, examples, quotes });
+  });
+  return out;
 }
 
 // Forms beyond the headword itself.

@@ -20,6 +20,7 @@ import {
 
 import type { AppLanguage } from '@/services/i18n';
 import { t } from '@/services/i18n';
+import { cardPos } from '@/services/partOfSpeech';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 
 export type Lexeme360CarouselItem = {
@@ -148,12 +149,12 @@ function pickTranslation(item: Lexeme360CarouselItem, lang: AppLanguage) {
 
 function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const value = String(lemma || '').trim();
-  const safePos = String(pos || '').toLowerCase();
+  const safePos = cardPos({ pos }); // D10 16.11.2026 (C-1116-10): 'adverb' is not a verb
 
   if (!value) return value;
   if (value.toLowerCase().startsWith('å ')) return value;
 
-  if (safePos === 'verb' || safePos.includes('verb') || safePos === 'expression') {
+  if (safePos === 'verb' || safePos === 'expression') {
     return `å ${value}`;
   }
 

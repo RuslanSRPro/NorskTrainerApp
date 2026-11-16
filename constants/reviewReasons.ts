@@ -27,6 +27,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   example_no_translation: { ua: 'приклад без перекладу', en: 'example without translation', no: 'eksempel uten oversettelse' },
   ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
   ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
+  // C-1116-05: the review approved the translation, only the example was refused (translation kept)
+  ai_example_rejected: { ua: 'приклад ШІ відхилено перевіркою (переклад збережено)', en: 'AI example rejected by the review (translation kept)', no: 'KI-eksempel avvist av kontrollen (oversettelsen beholdt)' },
   no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
   not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },
   pos_unconfirmed: { ua: 'частину мови не підтверджено', en: 'part of speech not confirmed', no: 'ordklasse ikke bekreftet' },
@@ -70,5 +72,10 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
     return d;
   }
   if (String(reason) === 'enrichment_error') return d;
+  // C-1116-05: the reviewer's own words (after " - "), so the job shows WHY the AI result was refused
+  if (String(reason) === 'ai_rejected' || String(reason) === 'ai_example_rejected') {
+    const at = d.indexOf(' - ');
+    return at >= 0 ? d.slice(at + 3).trim() || null : null;
+  }
   return null;
 }

@@ -22,7 +22,9 @@ export function supervisorStillRunning(
 ): boolean {
   const stage = typeof supervisorStage === "string" ? supervisorStage.trim() : "";
   return inferredExecutionState === "completed" &&
-    String(jobStatus ?? "").toLowerCase() === "done" &&
+    // C-1116-07: "ready" / "partial_ready" (recalculate_job_progress: every item of stage 1 promoted) is not the end
+    // of the job either - stage 2 and the supervisor still run; before, the app showed "Done" after stage 1
+    ["done", "ready", "partial_ready"].includes(String(jobStatus ?? "").toLowerCase()) &&
     stage.length > 0 &&
     !SUPERVISOR_TERMINAL_STAGES.has(stage);
 }

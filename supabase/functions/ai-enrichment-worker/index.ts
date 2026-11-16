@@ -160,6 +160,8 @@ const ELIGIBLE_VERIFICATION_STATUSES = ['authoritative', 'usage_verified', 'mult
 // смысловой ценности и просто раздувает промпт/costs. Обрезаем по
 // разумной границе, оставляя начало (там всегда сама словарная статья).
 const NAOB_CONTEXT_MAX_CHARS = 600;
+// C-1116-12: senses with their examples need more room than the joined definitions
+const NAOB_SENSES_MAX_CHARS = 1500;
 
 // Сколько кандидатов уходит в ОДИН запрос к Gemini. Компромисс: больше —
 // меньше оверхеда на слово, но крупнее единая точка отказа (если весь
@@ -229,12 +231,28 @@ function cleanList(value: unknown, maxVariants: number): string[] {
 // заполняется только текущим пайплайном, ключи стабильны.
 function extractNaobRawPreview(verificationEvidence: unknown): string | null {
   try {
-    const raw = (verificationEvidence as any)?.NAOB?.evidence?.raw_preview;
+    let raw = (verificationEvidence as any)?.NAOB?.evidence?.raw_preview;
+    let maxChars = NAOB_CONTEXT_MAX_CHARS;
+    // C-1116-02: since C-1115-06 the NAOB check of a word stores an object: the confirmed articles with their own
+    // explanations (naob_articles[].definitions) - those are the context; an older check keeps the page text
+    if (raw && typeof raw === 'object') {
+      const articles = Array.isArray(raw.naob_articles) ? raw.naob_articles : [];
+      const parts = articles
+        .filter((a: any) => Array.isArray(a?.definitions) && a.definitions.length)
+        .map((a: any) => {
+          let slug = String(a.slug ?? '');
+          try { slug = decodeURIComponent(slug); } catch { /* as is */ }
+          // C-1116-12: senses with their examples when stored, else the joined definitions
+          return `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${naobSensesText(a.senses) ?? a.definitions.map(String).join('; ')}`;
+        });
+      if (articles.some((a: any) => Array.isArray(a?.senses) && a.senses.length)) maxChars = NAOB_SENSES_MAX_CHARS;
+      raw = parts.length ? parts.join(' | ') : (typeof raw.preview === 'string' ? raw.preview : null);
+    }
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     if (!trimmed) return null;
-    return trimmed.length > NAOB_CONTEXT_MAX_CHARS
-      ? trimmed.slice(0, NAOB_CONTEXT_MAX_CHARS) + '…'
+    return trimmed.length > maxChars
+      ? trimmed.slice(0, maxChars) + '…'
       : trimmed;
   } catch {
     return null;
@@ -370,7 +388,18 @@ async function loadLexemeContext(
     }
     const blocker = noArticleBlocker(candidate.verificationEvidence, candidate.pos,
       candidate.homographKey ?? null, hasSibling);
-    if (blocker) throw new Error(`${message}; no-article path: ${blocker}`);
+    // C-1116-03 (decided 16.11.2026): Ordbøkene has no article of THIS part of speech but has articles of other ones
+    // (lyse: noun / verb, the card is the adverb) or only a search suggestion. A source of the card's own part of
+    // speech (NAOB confirmed article, Lexin / Wiktionary entry of this word class) describes this meaning only, so it
+    // is used; without one the word stays refused (for review), as before. Homograph blockers stay as they are.
+    // C-1116-06: NOT when Ordbøkene has several articles of THIS part of speech (R8 / R9 without a binding): those
+    // articles are the card's own meanings - the word stays for review instead of being translated from other sources
+    const obRaw = (candidate.verificationEvidence as any)?.Ordbokene?.evidence?.raw_preview;
+    const obIds = [...(Array.isArray(obRaw?.article_ids) ? obRaw.article_ids : []),
+      ...(Array.isArray(obRaw?.candidate_article_ids) ? obRaw.candidate_article_ids : [])];
+    const samePosArticles = obIds.length > 0 && obRaw?.pos === candidate.pos;
+    const posBypass = (blocker === 'NO_ARTICLE_ARTICLE_EXISTS' || blocker === 'NO_ARTICLE_AMBIGUOUS_ARTICLES') && !samePosArticles;
+    if (blocker && !posBypass) throw new Error(`${message}; no-article path: ${blocker}`);
     // D10 11.11.2026 (agreed): every "≈" card gets translation + example (+ its translation), low reliability
     const requested = missing.filter((field) => field === 'translation_ua' || field === 'translation_en' || field === 'example');
     if (!requested.length) throw new Error(`${message}; no-article path: NO_ARTICLE_NOTHING_TO_TRANSLATE`);
@@ -378,18 +407,83 @@ async function loadLexemeContext(
       // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): + the Russian Lexin
       // entry of this headword and POS as a hint (Lexin_ru); "≈" stays.
       const lexinRu = await lexinRuHintOf(candidate);
-      candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, {
-        NAOB: candidate.naobContext, Lexin: candidate.lexinContext, Wiktionary: candidate.wiktionaryContext ?? null,
-        ...(lexinRu ? { Lexin_ru: lexinRu } : {}),
-      }, (() => {
-        const publications = publicationProofs(candidate.verificationEvidence, candidate.lemma, candidate.pos);
-        return publications.length ? { allowEmpty: true, note: PUBLISHED_WITHOUT_EXPLANATION, publications } : undefined;
-      })());
+      // C-1116-03 (decided 16.11.2026): only sources of the card's own part of speech; a page that merely mentions
+      // the word (search hit, mention) is no basis - such a word gets no translation and goes for review
+      const own = posScopedSources(candidate);
+      const sources: Record<string, string | null> = { ...own, ...(lexinRu ? { Lexin_ru: lexinRu } : {}) };
+      const publications = publicationProofs(candidate.verificationEvidence, candidate.lemma, candidate.pos);
+      if (posBypass && !Object.values(own).some((v) => typeof v === 'string' && v.trim()) && !lexinRu) {
+        throw new Error(`${message}; no-article path: ${blocker}; POS_SCOPED_SOURCE_MISSING`);
+      }
+      candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
+        publications.length && !posBypass ? { allowEmpty: true, note: PUBLISHED_WITHOUT_EXPLANATION, publications } : undefined);
     } catch (contextError) {
       throw new Error(`${message}; no-article path: ${contextError instanceof Error ? contextError.message : String(contextError)}`);
     }
     return requested;
   }
+}
+
+// C-1116-03 (decided 16.11.2026): sources of the card's OWN part of speech for a word without an Ordbøkene article
+// of that part of speech:
+//   NAOB       - the articles the verification opened and confirmed for this part of speech (registered_entry,
+//                pos_match = match): their own explanations; several articles of the same part of speech -> the one
+//                with the lowest number (the existing rule, as for "bare"); an older check (page text) only when it
+//                was registered with the part of speech confirmed;
+//   Lexin      - only the entries of this word class;
+//   Wiktionary - only a Norwegian section with this part of speech alone.
+// A part of speech that is not confirmed gives nothing (decided: such words are not passed).
+function posScopedSources(candidate: EntityCandidate): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const naob = (candidate.verificationEvidence as any)?.NAOB;
+  const ev = naob?.evidence;
+  const confirmed = naob?.status === 'done' && (naob?.registered_entry === true || ev?.registered_entry === true)
+    && ev?.pos_match === 'match';
+  if (confirmed) {
+    const raw = ev?.raw_preview;
+    if (raw && typeof raw === 'object' && Array.isArray(raw.naob_articles)) {
+      const articles = raw.naob_articles
+        .filter((a: any) => Array.isArray(a?.definitions) && a.definitions.length)
+        .sort((a: any, b: any) => slugNumberOf(a.slug) - slugNumberOf(b.slug));
+      if (articles.length) {
+        const a = articles[0];
+        let slug = String(a.slug ?? '');
+        try { slug = decodeURIComponent(slug); } catch { /* as is */ }
+        // C-1116-12 (step 3a): the article's senses as records (id, usage label, definition, examples /
+        // quotes) when the verification stored them; otherwise the joined definitions as before
+        const senses = naobSensesText(a.senses);
+        out.NAOB = senses
+          ? `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${senses}`.slice(0, NAOB_SENSES_MAX_CHARS)
+          : `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${a.definitions.map(String).join('; ')}`
+            .slice(0, NAOB_CONTEXT_MAX_CHARS);
+      }
+    } else if (typeof raw === 'string' && raw.trim()) {
+      out.NAOB = candidate.naobContext;
+    }
+  }
+  const wiki = wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
+  if (wiki) out.Wiktionary = wiki;
+  const lexin = lexinPosExcerpt(candidate.lexinContext, candidate.pos);
+  if (lexin) out.Lexin = lexin;
+  return out;
+}
+
+// C-1116-12: "sense 52978891 [muntlig, især gjentatt og forsterkende]: lyst; helt; quotes: «en lyse lyse blond pusling»"
+// (NAOB's own sense id; examples are the editorial ones, quotes only when a sense has none)
+function naobSensesText(senses: unknown): string | null {
+  if (!Array.isArray(senses) || !senses.length) return null;
+  const parts = senses.map((s: any) => {
+    const head = `sense ${s?.sense_id ?? '?'}${s?.sense_no ? ` (${s.sense_no})` : ''}${s?.usage ? ` [${s.usage}]` : ''}`;
+    const ex = Array.isArray(s?.examples) && s.examples.length ? `; examples: ${s.examples.map((e: string) => `«${e}»`).join(' ')}`
+      : Array.isArray(s?.quotes) && s.quotes.length ? `; quotes: ${s.quotes.map((e: string) => `«${e}»`).join(' ')}` : '';
+    return `${head}: ${String(s?.definition ?? '')}${ex}`;
+  });
+  return parts.length ? parts.join(' | ') : null;
+}
+
+function slugNumberOf(slug: unknown): number {
+  const m = String(slug ?? '').match(/_(\d+)$/);
+  return m ? Number(m[1]) : 1;
 }
 
 // D10 26.10.2026 (agreed): the card has its own Ordbøkene article of its part
@@ -786,7 +880,7 @@ No authoritative dictionary context is available for this lemma — rely on
 your own knowledge, but stay conservative (see accuracy note above).
 `;
 
-  const prompt = `For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+  const prompt = `For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 
 You are enriching a Norwegian learning dictionary. Accuracy matters more than
 coverage: it is better to return one confident meaning than two where the
@@ -829,7 +923,7 @@ Rules:
 - AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
-For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 - Norwegian example: simple, correct Bokmål.
 - Notes in Ukrainian: one short practical sentence.
 - If a field is not missing, still include it as null or [].
@@ -985,7 +1079,7 @@ Rules:
 - AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
-For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 - Norwegian example: simple, correct Bokmål.
 - Notes in Ukrainian: one short practical sentence.
 - If a field was not in that item's "missing" list, still include it as null or [].
@@ -1070,6 +1164,10 @@ type EntityCandidate = {
   qualityDiagnostic?: Record<string, unknown>;
   // D10 10.11.2026: reason of the first review rejection of a word, kept for its retry
   retryReason?: string;
+  // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
+  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any }>; reason: string };
+  // C-1116-09: true while the kept translation is written again (its example is made right after, not removed)
+  g7KeepingNow?: boolean;
   diagnoseOnly?: boolean;
 };
 
@@ -1362,6 +1460,17 @@ async function writeAiResult(
         expressionEvidence(candidate.selectedContext!, candidate.qualityReview, candidate.id,
           { language_code, translation: translation[0].trim() }) };
     });
+    // C-1116-05: translation-only pass (the example was refused by the review) - the translations are published
+    // alone, the existing example stays (d10_publish_expression_enrichment_v3 with no example)
+    if (!missing.includes('example')) {
+      const { error } = await supabase.rpc('d10_publish_expression_enrichment_v3', {
+        p_expression_id: candidate.id, p_translations: translations, p_example: null,
+      });
+      if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
+      return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
+        translations_written:2,example_written:false,example_left_for_review:true,quality_version:QUALITY_VERSION,
+        quality_reviewer:'gpt-6-luna',updated_expression_fields:['translation_ua','translation_en']};
+    }
     const example_text = String(ai.example_nb ?? '').trim();
     const translation_uk = String(ai.example_translation_ua ?? '').trim();
     const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
@@ -1446,7 +1555,7 @@ async function writeAiResult(
   // R12 / NAOB-bound) removes the earlier AI example instead, which was made
   // for another meaning (bare "only"). Only after the translations were written.
   let staleExampleRemoved = false;
-  if (candidate.kind === 'lexeme' && candidate.revalidateAi === true && !missing.includes('example') &&
+  if (candidate.kind === 'lexeme' && candidate.revalidateAi === true && !missing.includes('example') && !candidate.g7KeepingNow &&
       isNoArticleContext(candidate.selectedContext) && translationsWritten > 0 && writeErrors.length === 0) {
     const { error: staleError } = await applyOwnKeyEq(
       supabase.from('entity_examples').delete().eq('source', AI_SOURCE),
@@ -1682,6 +1791,14 @@ async function processCandidatesBatch(
 
   await attachGenderRules(supabase, pending);
 
+  // C-1116-09 (G7, decided 16.11.2026): in a full rewrite the translation that is already there is reviewed FIRST, with
+  // today's context. Approved -> it stays (a new generation would pick another sense of a many-sense article each run:
+  // lyse «лампове масло» / «смолоскип», «цілком» / «яскраво»); only the example, if requested, is made again, in the
+  // sense of the kept translation. Refused -> generation as before; if the new one is refused too, the old translation
+  // stays but is marked unconfirmed ("≈", low confidence, for review).
+  await reviewExistingTranslations(supabase, pending, processed, errors);
+  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].missing.length === 0) pending.splice(i, 1);
+
   // D10 27.10.2026: AI translations written in this run, per card id; the
   // homograph check compares with these (both bar cards in one Audit)
   const writtenThisRun = new Map<string, { uk?: string[]; en?: string[] }>();
@@ -1804,9 +1921,10 @@ async function processCandidatesBatch(
         const rejection = reviews.get(idx);
         // D10 11.11.2026 (agreed after 442): the retry failed ONLY on the example (missing / highlights) ->
         // one more pass for the translations alone, so a good translation is not lost with a bad example.
-        // The word keeps "no example" in the problem list. Words only (expressions write all fields together).
+        // The word keeps "no example" in the problem list. C-1116-05: expressions too (published without the example).
+        // C-1116-05: the same translation-only pass for expressions (publish without the example, the old one stays)
         if (attempt === 1 && typeof rejection === 'string' && EXAMPLE_ONLY_REASONS.has(rejection) &&
-            p.candidate.kind === 'lexeme' && p.missing.includes('example') &&
+            p.missing.includes('example') &&
             p.missing.some((f) => f === 'translation_ua' || f === 'translation_en') &&
             typeof ai.lemma === 'string' && ai.lemma === p.candidate.lemma) {
           p.missing = p.missing.filter((f) => f === 'translation_ua' || f === 'translation_en');
@@ -1827,12 +1945,23 @@ async function processCandidatesBatch(
           retry.push(p);
           continue;
         }
+        // C-1116-09 (G7): the new translation is refused and the old one was refused before -> the old one stays
+        // but is marked unconfirmed (shown with "≈", confidence low)
+        if (p.candidate.g7Old && !p.candidate.diagnoseOnly) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
         processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
           needs_review: true, needs_review_fields: p.missing,
+          ...(p.candidate.g7Old ? { old_translation_unconfirmed: true } : {}),
           quality_version: QUALITY_VERSION, quality_reason: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
           ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts:attempt+1} : {}),
           translations_written: 0, example_written: false });
-        errors.push({ id: p.candidate.id, error: reviews.get(idx) ?? 'AI_IDENTITY_MISSING' });
+        // C-1116-04: for an expression the reviewer's reason and the rejected proposal were lost (only the code reached
+        // the job journal); they are kept in the error entry now, so the job shows WHY the new translation was refused
+        // C-1116-05: words too (their rejection mark keeps it as well, but the job journal shows it now)
+        const qd: any = p.candidate.qualityDiagnostic ?? null;
+        errors.push({ id: p.candidate.id, error: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
+          ...(qd ? { review_reason: String(qd.reason ?? '').slice(0, 500), review_checks: qd.checks ?? null,
+            proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
+              example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}) });
         // D10 15.10.2026: rejected after the retry -> the word is marked
         // "for review" (it does not stop the job; see migration 20261015150000).
         if (p.candidate.kind === 'lexeme' && typeof rejection === 'string' && REVIEW_RETRY_REASONS.has(rejection)) {
@@ -1934,15 +2063,125 @@ async function processCandidatesBatch(
   return { processed, errors };
 }
 
+// C-1116-09 (G7): the AI translations already on the card (exactly one uk and one en, written by AI).
+async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+  const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
+  const { data, error } = await supabase.from('entity_translations')
+    .select('id, language_code, translation, source, translation_type, enrichment_evidence')
+    .eq(column, candidate.id).in('language_code', ['uk', 'en'])
+    .in('translation_type', ['primary', 'expression_primary']);
+  if (error) throw new Error(`G7_TRANSLATION_READ_FAILED: ${error.message}`);
+  const ai = (data ?? []).filter((r: any) => String(r.source ?? '').toLowerCase() === AI_SOURCE &&
+    typeof r.translation === 'string' && r.translation.trim() &&
+    (candidate.kind === 'expression' || r.translation_type === 'primary'));
+  const uk = ai.filter((r: any) => r.language_code === 'uk');
+  const en = ai.filter((r: any) => r.language_code === 'en');
+  return uk.length === 1 && en.length === 1 ? { uk: uk[0], en: en[0] } : null;
+}
+
+async function reviewExistingTranslations(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
+  processed: Record<string, unknown>[],
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  const eligible: Array<{ p: typeof pending[number]; old: { uk: any; en: any }; answer: Record<string, unknown> }> = [];
+  for (const p of pending) {
+    const c = p.candidate;
+    if (!c.revalidateAi || c.diagnoseOnly || !c.selectedContext) continue;
+    if (!p.missing.includes('translation_ua') || !p.missing.includes('translation_en')) continue;
+    try {
+      const old = await existingAiTranslations(supabase, c);
+      if (!old) continue;
+      eligible.push({ p, old, answer: { lemma: c.lemma, translation_ua: [old.uk.translation.trim()],
+        translation_en: [old.en.translation.trim()] } });
+    } catch (e) {
+      errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
+    }
+  }
+  if (!eligible.length) return;
+  let decisions = new Map<number, string | null>();
+  try {
+    decisions = await reviewAll(eligible.map((x, ref) => ({ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
+        context: x.p.candidate.selectedContext!, missing: ['translation_ua', 'translation_en'], answer: x.answer })),
+      (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; });
+  } catch (e) {
+    // the review itself failed: nothing is decided about the old translation, generation goes on as before
+    errors.push({ error: `G7_REVIEW_FAILED: ${safeStringify(e)}` });
+    return;
+  }
+  for (let ref = 0; ref < eligible.length; ref++) {
+    const { p, old, answer } = eligible[ref];
+    const c = p.candidate;
+    if (decisions.get(ref) === null) {
+      try {
+        // the same values with today's review (binding to the current context)
+        c.g7KeepingNow = true;
+        const entry = await writeAiResult(supabase, c, ['translation_ua', 'translation_en'], p.needsReview,
+          p.existingEnglishTranslation, answer as any).finally(() => { c.g7KeepingNow = false; });
+        processed.push({ ...entry, kept_existing_translation: true });
+        p.missing = p.missing.filter((f) => f !== 'translation_ua' && f !== 'translation_en');
+        if (c.kind === 'lexeme') {
+          const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: c.id });
+          if (clearError) console.error('ai-enrichment-worker: review mark clear failed', c.id, safeStringify(clearError));
+        }
+        if (p.missing.includes('example')) {
+          // the new example must show the sense of the kept translation
+          c.selectedContext = withKeptSense(c.selectedContext!, answer.translation_ua as string[], answer.translation_en as string[]);
+        }
+      } catch (e) {
+        errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
+      }
+    } else {
+      c.g7Old = { rows: [old.uk, old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {} })),
+        reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500) };
+    }
+    c.qualityReview = undefined;
+    c.qualityDiagnostic = undefined;
+  }
+}
+
+function withKeptSense(context: string, uk: string[], en: string[]): string {
+  let parsed: any;
+  try { parsed = JSON.parse(context); } catch { return context; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
+  const constraint = `The card keeps its translation «${uk[0]}» / «${en[0]}»: the example and its Ukrainian translation must illustrate exactly that sense.`;
+  // C-1116-11: the kept sense is the sense of THIS lemma in THIS part of speech, not of a related word
+  const posConstraint = parsed.lemma && parsed.pos
+    ? `The Norwegian example must use «${parsed.lemma}» itself as ${parsed.pos}; a related word of another part of speech (for example a verb form for an adverb) is not allowed.`
+    : null;
+  parsed.translation_constraints = [...(Array.isArray(parsed.translation_constraints) ? parsed.translation_constraints : []), constraint,
+    ...(posConstraint ? [posConstraint] : [])];
+  return JSON.stringify(parsed);
+}
+
+async function markOldTranslationUnconfirmed(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  candidate: EntityCandidate,
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  const old = candidate.g7Old;
+  if (!old) return;
+  for (const row of old.rows) {
+    const evidence = { ...(row.evidence ?? {}), g7_unconfirmed: { reason: old.reason, at: new Date().toISOString() } };
+    const { error } = await supabase.from('entity_translations')
+      .update({ enrichment_evidence: evidence, confidence: 'low' }).eq('id', row.id);
+    if (error) errors.push({ id: candidate.id, lemma: candidate.lemma, error: `G7_MARK_FAILED: ${error.message}` });
+  }
+}
+
 // D10 15.10.2026: review outcomes worth one more generation (the answer was
 // judged, not the request). Transport/model failures are retried by the job.
 const REVIEW_RETRY_REASONS = new Set([
-  'AI_POS_SENSE_REVIEW_REJECTED', 'AI_SINGLE_TRANSLATION_REQUIRED',
+  'AI_POS_SENSE_REVIEW_REJECTED', 'AI_SINGLE_TRANSLATION_REQUIRED', 'AI_EXAMPLE_REVIEW_REJECTED',
   'AI_REQUESTED_EXAMPLE_MISSING', 'AI_SOURCE_PERIOD_CHANGED_TO_NEW_MOON', 'AI_EXAMPLE_HIGHLIGHTS_INVALID',
 ]);
 
 // D10 11.11.2026: rejections caused only by the example (translation-only pass after the retry)
-const EXAMPLE_ONLY_REASONS = new Set(['AI_REQUESTED_EXAMPLE_MISSING', 'AI_EXAMPLE_HIGHLIGHTS_INVALID']);
+const EXAMPLE_ONLY_REASONS = new Set(['AI_REQUESTED_EXAMPLE_MISSING', 'AI_EXAMPLE_HIGHLIGHTS_INVALID',
+  // C-1116-05: the review approved the translation, only the example part failed
+  'AI_EXAMPLE_REVIEW_REJECTED']);
 
 async function processSingleCandidate(
   supabase: ReturnType<typeof createEnrichmentClient>,

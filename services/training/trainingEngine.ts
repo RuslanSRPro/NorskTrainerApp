@@ -1,5 +1,6 @@
 import { TrainingMode } from '@/services/settings';
 import { formatDisplayLemma } from '@/services/formPresentation';
+import { cardPos } from '@/services/partOfSpeech';
 
 export type TrainingTask = {
   id: string;
@@ -62,21 +63,13 @@ export function normalizeChoice(v: string) {
 }
 
 export function getCategoryFamily(w: any) {
-  const c = String(w?.category || w?.type || '').toLowerCase();
-
-  if (c.includes('verb')) return 'verb';
-  if (c.includes('noun')) return 'noun';
-  if (c.includes('adj')) return 'adjective';
-  if (c.includes('adv')) return 'adverb';
-  if (c.includes('expr')) return 'expression';
-
-  return c || 'unknown';
+  // D10 16.11.2026 (C-1116-10): exact part of speech ('adverb' is not a verb,
+  // 'pronoun' is not a noun)
+  return cardPos(w) || 'unknown';
 }
 
 export function isVerbLike(w: any) {
-  return String(w?.category || w?.type || w?.pos || '')
-    .toLowerCase()
-    .includes('verb');
+  return cardPos(w) === 'verb'; // D10 16.11.2026 (C-1116-10)
 }
 
 export function displayLemma(v: string, w?: any) {

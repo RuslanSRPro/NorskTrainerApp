@@ -38,6 +38,7 @@ import {
   getFormTierValues,
   isIrregularMorphology,
 } from "@/services/formPresentation";
+import { cardPos } from "@/services/partOfSpeech";
 import { t } from "@/services/i18n";
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job history
 import { problemDetailText, reviewReasonLabel } from "@/constants/reviewReasons";
@@ -389,8 +390,9 @@ function getVerificationDotColor(item: any,serverStars?: number|null){if(!hasVer
 function VerificationMiniDot({item}:{item:any}){const server=useServerRating(item?.id);const c=getVerificationDotColor(item,server?.stars);if(!c)return null;return <View style={[s.miniDot,{backgroundColor:c}]}/>;}
 
 function getFormLabels(word: any):TrainingFormItem[]{
-  const pos=(word?.pos||word?.type||word?.category||"").toLowerCase();
-  const isV=pos.includes("verb"),isN=pos.includes("noun")||pos.includes("subst"),isA=pos.includes("adj");
+  // D10 16.11.2026 (C-1116-10): exact part of speech ('adverb' is not a verb, 'pronoun' is not a noun)
+  const pos=cardPos(word);
+  const isV=pos==="verb",isN=pos==="noun",isA=pos==="adjective";
   const definitions=isV?[
     ["infinitiv","infinitiv"],["presens","presens"],["preteritum","preteritum"],["perfektum","perfektum"],
   ]:isN?[
@@ -807,6 +809,16 @@ export default function ReadingScreen() {
     stopOverallPolling();
     pollOverallProgress(id);
     overallPollRef.current=setInterval(()=>pollOverallProgress(id),OVERALL_POLL_MS);
+  }
+
+  // C-1116-08: a running job opened from the analysis history gets the same full window (stages, chains) and
+  // live polling as a job started on this screen; it becomes the tracked job of the screen
+  function openJobFromHistory(id:string){
+    startJobTracking(id);
+    setShowJobModal(true);
+    pollChainProgress(id);
+    stopChainPolling();
+    chainPollRef.current=setInterval(()=>pollChainProgress(id),CHAIN_POLL_MS);
   }
 
   function clearJobTracking(){
@@ -1264,7 +1276,7 @@ export default function ReadingScreen() {
               <GlassOverlay dark={themeName==="dark"} material="button" shape="card" radius={22}/>
               <Ionicons name="warning-outline" size={23} color={problemCards.length||synProblems.length?T.danger:T.textPrimary}/>
             </Pressable>
-            <AnalysisHistory iconOnly dark={themeName==="dark"} lang={lang as any} theme={T} reasonText={(code:any)=>reviewReasonText(code,lang)} posText={(pos:any)=>posUi(pos,lang)}/>
+            <AnalysisHistory iconOnly dark={themeName==="dark"} lang={lang as any} theme={T} reasonText={(code:any)=>reviewReasonText(code,lang)} posText={(pos:any)=>posUi(pos,lang)} onOpenProgress={openJobFromHistory}/>
           </View>
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
             <View accessibilityRole="radiogroup" style={{flex:1,flexDirection:"row",padding:3,borderRadius:16,overflow:"hidden",backgroundColor:T.cardAlt}}>

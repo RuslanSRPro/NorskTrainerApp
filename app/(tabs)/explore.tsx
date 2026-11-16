@@ -50,6 +50,7 @@ import {
   sortWords,
   type TrainingTask,
 } from '@/services/training/trainingEngine';
+import { cardPos } from '@/services/partOfSpeech';
 
 
 type UiKey =
@@ -191,18 +192,18 @@ export default function TrainScreen() {
   }
 
   function getFormTask(w: any) {
-    const type = String(w?.type || w?.category || w?.pos || '').toLowerCase();
+    const pos = cardPos(w); // D10 16.11.2026 (C-1116-10): exact part of speech
     const answer = (formKey: string, fallbackValue: string) =>
       getFormTierValues(w, formKey, fallbackValue).primaryValues.join(', ');
-    const forms = type.includes('verb') ? [
+    const forms = pos === 'verb' ? [
       { label: 'Presens', value: answer('presens', getFormValue(w, ['presens', 'f1'])) },
       { label: 'Preteritum', value: answer('preteritum', getFormValue(w, ['preteritum', 'f2'])) },
       { label: 'Perfektum', value: answer('perfektum', getFormValue(w, ['perfektum', 'f3'])) },
-    ] : type.includes('noun') ? [
+    ] : pos === 'noun' ? [
       { label: 'Bestemt entall', value: answer('best_entall', getFormValue(w, ['best_entall', 'f1'])) },
       { label: 'Ubest. flertall', value: answer('ubest_flertall', getFormValue(w, ['ubest_flertall', 'f2'])) },
       { label: 'Bestemt flertall', value: answer('best_flertall', getFormValue(w, ['best_flertall', 'f3'])) },
-    ] : type.includes('adj') ? [
+    ] : pos === 'adjective' ? [
       { label: 'Intetkjønn', value: answer('intetkjonn', getFormValue(w, ['intetkjonn', 'f1'])) },
       { label: 'Flertall', value: answer('flertall', getFormValue(w, ['flertall', 'f2'])) },
       { label: 'Komparativ', value: answer('komparativ', getFormValue(w, ['komparativ', 'f3'])) },
@@ -214,7 +215,7 @@ export default function TrainScreen() {
   }
 
   function getAllForms(w: any): TrainingFormItem[] {
-    const type = String(w?.type || w?.category || w?.pos || '').toLowerCase();
+    const pos = cardPos(w); // D10 16.11.2026 (C-1116-10): exact part of speech
     const vf: any = (!Array.isArray(w?.verb_forms) ? w?.verb_forms : w?.verb_forms?.[0]) || {};
     const nf: any = (!Array.isArray(w?.noun_forms) ? w?.noun_forms : w?.noun_forms?.[0]) || {};
     const af: any = (!Array.isArray(w?.adjective_forms) ? w?.adjective_forms : w?.adjective_forms?.[0]) || {};
@@ -238,7 +239,7 @@ export default function TrainScreen() {
       };
     };
 
-    if (type.includes('verb')) {
+    if (pos === 'verb') {
       const inf = vf.infinitiv || getFormValue(w, ['infinitiv']) || w?.word || w?.lemma || '';
       const presens = vf.presens || getFormValue(w, ['presens', 'f1']) || '';
       const preteritum = vf.preteritum || getFormValue(w, ['preteritum', 'f2']) || '';
@@ -250,7 +251,7 @@ export default function TrainScreen() {
         item('Perfektum', 'past_participle', perfRaw, (value) => `har ${value.replace(/^har\s+/i, '')}`),
       ].filter(isTrainingFormItem);
     }
-    if (type.includes('noun')) return [
+    if (pos === 'noun') return [
       item(
         'Ubest. entall',
         'ubest_entall',
@@ -261,7 +262,7 @@ export default function TrainScreen() {
       item('Ubest. flt.', 'ubest_flertall', nf.ubest_flertall || getFormValue(w, ['ubest_flertall', 'f2']) || ''),
       item('Bestemt flt.', 'best_flertall', nf.best_flertall || getFormValue(w, ['best_flertall', 'f3']) || ''),
     ].filter(isTrainingFormItem);
-    if (type.includes('adj')) return [
+    if (pos === 'adjective') return [
       item('Positiv', 'positiv', af.positiv || getFormValue(w, ['positiv', 'positive']) || w?.word || w?.lemma || ''),
       item('Intetkjønn', 'intetkjonn', af.intetkjonn || getFormValue(w, ['intetkjonn', 'f1']) || ''),
       item('Flertall', 'flertall', af.flertall || getFormValue(w, ['flertall', 'f2']) || ''),

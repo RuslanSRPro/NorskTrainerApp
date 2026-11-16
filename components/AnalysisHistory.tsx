@@ -52,6 +52,8 @@ const UI = {
   stop_reason: { ua: 'Причина зупинки', en: 'Why it stopped', no: 'Hvorfor den stoppet' },
   synonyms: { ua: 'Синоніми (створено сервером)', en: 'Synonyms (made by the server)', no: 'Synonymer (laget av serveren)' },
   syn_pending: { ua: 'Кандидатів у синоніми без задачі', en: 'Synonym candidates without a job', no: 'Synonymkandidater uten jobb' },
+  // C-1116-08: open the full job window (stages, chains) of a running job from the history
+  open_progress: { ua: 'Відкрити прогрес задачі', en: 'Open the job progress', no: 'Åpne jobbens fremdrift' },
   auto: { ua: 'Стан оновлюється автоматично, поки задача обробляється.', en: 'The state refreshes by itself while a job is processing.', no: 'Statusen oppdateres selv mens en jobb behandles.' },
   translation_ua: { ua: 'переклад (укр.)', en: 'translation (uk)', no: 'oversettelse (uk)' },
   translation_en: { ua: 'переклад (англ.)', en: 'translation (en)', no: 'oversettelse (en)' },
@@ -144,8 +146,10 @@ async function readJob(jobId: string): Promise<JobView> {
 
 const ICON: Record<JobView['state'], string> = { done: '✅', done_review: '✅', stopped: '⚠️', running: '⏳', error: '✖' };
 
-export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly = false, dark = false }: {
+export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly = false, dark = false, onOpenProgress }: {
   iconOnly?: boolean; dark?: boolean;
+  // C-1116-08: the reading screen opens its full job window for this job (stages, chain table, live polling)
+  onOpenProgress?: (jobId: string) => void;
   lang: Lang; theme: any;
   reasonText: (code: any) => string;
   posText: (pos: any) => string;
@@ -195,7 +199,7 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
   };
   const modeLabel = (mode: string) => mode === 'audit' ? UI.audit[l] : UI.read[l];
 
-  const JobBlock = ({ jobId, title, words }: { jobId: string; title: string; words?: string[] }) => {
+  const JobBlock = ({ jobId, title, words, canOpen = false }: { jobId: string; title: string; words?: string[]; canOpen?: boolean }) => {
     const view = jobs[jobId];
     return (
       <View style={[st.block, { borderColor: T.border, backgroundColor: T.cardAlt }]}>
@@ -213,6 +217,13 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
                 {view.state === 'running' && view.percent !== null ? ` · ${view.percent}%` : ''}
                 {view.total !== null ? ` · ${view.total} ${UI.words_n[l]}` : ''}
               </Text>
+              {canOpen && onOpenProgress && view.state === 'running' ? (
+                <Pressable accessibilityRole="button" onPress={() => { setOpen(false); onOpenProgress(jobId); }}
+                  style={({ pressed }) => [{ marginTop: 8, alignSelf: 'flex-start', borderRadius: 12, paddingVertical: 8,
+                    paddingHorizontal: 12, backgroundColor: T.accent, opacity: pressed ? 0.7 : 1 }]}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>{UI.open_progress[l]}</Text>
+                </Pressable>
+              ) : null}
               {view.incomplete.length ? (
                 <View style={{ marginTop: 6 }}>
                   <Text style={[st.label, { color: T.textMuted }]}>⚠️ {UI.incomplete[l]}: {view.incomplete.length}</Text>
@@ -314,7 +325,7 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
                   ) : null}
 
                   <Text style={[st.label, { color: T.textMuted, marginTop: 14 }]}>{UI.own_job[l]}</Text>
-                  {current.jobId ? <JobBlock jobId={current.jobId} title={UI.own_job[l]} />
+                  {current.jobId ? <JobBlock jobId={current.jobId} title={UI.own_job[l]} canOpen />
                     : <Text style={[st.small, { color: T.textSecondary }]}>{UI.no_job[l]}</Text>}
 
                   {current.children.length ? (

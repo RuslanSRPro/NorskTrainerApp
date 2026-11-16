@@ -1,3 +1,5 @@
+import { cardPos } from '@/services/partOfSpeech';
+
 export type MorphologyRegularity =
   | 'regular'
   | 'irregular'
@@ -54,11 +56,10 @@ export function formatDisplayLemma(
   value: string,
   word: FormWord | null | undefined,
 ): string {
-  const pos = String(word?.pos || word?.type || word?.category || '')
-    .trim()
-    .toLowerCase();
-  if (pos.includes('verb')) return formatInfinitive(value);
-  if (pos.includes('noun')) return formatNounIndefinite(value, word);
+  // D10 16.11.2026 (C-1116-10): exact part of speech ('adverb' is not a verb)
+  const pos = cardPos(word);
+  if (pos === 'verb') return formatInfinitive(value);
+  if (pos === 'noun') return formatNounIndefinite(value, word);
   return String(value || '').trim();
 }
 

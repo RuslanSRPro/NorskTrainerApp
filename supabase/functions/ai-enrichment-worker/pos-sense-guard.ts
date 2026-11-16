@@ -1,6 +1,7 @@
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights } from '../_shared/example-highlights.ts';
+import { basePos } from '../_shared/part-of-speech.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').toLowerCase().trim();
 
@@ -288,6 +289,26 @@ export function buildEnrichmentEvidence(context: string, review: any,
     review, ...(binding ? {content_binding: createTranslationBinding(context, review, binding)} : {}) };
 }
 
+// C-1116-11 (agreed 16.11.2026): parts of speech whose word does not inflect. In an example of such a card
+// the highlighted Norwegian fragment must be the lemma itself; "Sola lyser klart" (verb lyser) is not an
+// example of the adverb lyse. Inflecting parts of speech are not checked here (their forms differ from the lemma).
+const INVARIABLE_POS = new Set(['adverb', 'preposition', 'conjunction', 'subjunction', 'interjection']);
+
+export function exampleFormError(input: ReviewInput): string | null {
+  if (!Array.isArray(input.missing) || !input.missing.includes('example')) return null;
+  const pos = basePos(input.pos);
+  if (!pos || !INVARIABLE_POS.has(pos)) return null;
+  const fragments = input.answer?.example_highlights_nb;
+  if (!Array.isArray(fragments) || !fragments.length) return null; // the highlight check itself rejects this
+  const lemma = norm(input.lemma);
+  // C-1116-13: an intensifying repetition of the word itself ("lyse lyse") is one fragment of the lemma
+  const isLemma = (f: string) => f === lemma || (!/\s/.test(lemma) && f.split(/\s+/).every((w) => w === lemma));
+  const wrong = fragments.map(norm).filter((f: string) => !isLemma(f));
+  return wrong.length
+    ? `The example highlights a word that is not the ${pos} itself (an ${pos} does not inflect); a related word of another part of speech is not an example of this card.`
+    : null;
+}
+
 export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<number, string | null> {
   const decisions = new Map<number, string | null>();
   const rows = Array.isArray(parsed) ? parsed : [];
@@ -296,7 +317,18 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
     const row = matches[0];
     const valid = matches.length === 1 && row?.lemma === input.lemma && row?.pos === input.pos &&
       row?.supported === true && typeof row?.reason === 'string' && row.reason.trim().length > 0;
-    decisions.set(input.ref, sourceSenseError(input) ?? (valid ? null : 'AI_POS_SENSE_REVIEW_REJECTED'));
+    // C-1116-05 (decided 16.11.2026): the review answers the translation and the example separately; a translation
+    // approved by its meaning whose example (sense, Ukrainian translation, highlights) failed is an EXAMPLE rejection:
+    // the worker then keeps the translation (translation-only pass) instead of losing it with the example
+    const exampleOnly = !valid && matches.length === 1 && row?.lemma === input.lemma && row?.pos === input.pos &&
+      row?.translation_supported === true && row?.example_supported === false &&
+      Array.isArray(input.missing) && input.missing.includes('example') &&
+      input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en');
+    const decision = sourceSenseError(input) ??
+      (valid ? null : exampleOnly ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_POS_SENSE_REVIEW_REJECTED');
+    // C-1116-11: an approved answer whose example uses another word than the invariable lemma -> example rejection
+    // (the translation is kept by the translation-only pass, as for any example rejection)
+    decisions.set(input.ref, decision === null && exampleFormError(input) ? 'AI_EXAMPLE_REVIEW_REJECTED' : decision);
   }
   return decisions;
 }
@@ -312,7 +344,14 @@ export async function reviewGenerated(inputs: ReviewInput[],
   if (!inputs.length) return new Map();
   for (const input of inputs) {
     const reason = sourceSenseError(input);
-    if (reason) onRejected?.(input.ref, { status: 'rejected', stage: 'source_constraint', reason });
+    // C-1116-13: the proposed example is kept with the mark (it was lost: 581 showed only the code)
+    if (reason) onRejected?.(input.ref, { status: 'rejected', stage: 'source_constraint', reason,
+      ...(input.missing.includes('example') ? { proposed_example: {
+        example_nb: String(input.answer?.example_nb ?? '').slice(0, 300),
+        example_translation_ua: String(input.answer?.example_translation_ua ?? '').slice(0, 300),
+        example_highlights_nb: Array.isArray(input.answer?.example_highlights_nb) ? input.answer.example_highlights_nb.slice(0, 8) : null,
+        example_highlights_uk: Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk.slice(0, 8) : null,
+      } } : {}) });
   }
   const eligible = inputs.filter(input => sourceSenseError(input) === null);
   if (!eligible.length) return reviewDecisions(inputs, []);
@@ -354,7 +393,8 @@ not an error: do not reject an example because of it.
 For proposed examples, verify example_highlights_nb and example_highlights_uk independently:
 each array contains exact fragments of the corresponding sentence realizing the target word or
 expression in that sentence. Inflected words and pronoun slots are valid. Discontinuous expressions
-need separate fragments; do not include unrelated intervening objects or highlight an entire sentence
+need separate fragments; a target word repeated right next to itself (an intensifying «lyse lyse»)
+is validly highlighted as ONE fragment covering the repetition; do not include unrelated intervening objects or highlight an entire sentence
 when only a smaller expression is the target. Reject wrong, incomplete or unsupported highlights.
 An empty Ukrainian array is valid ONLY when the natural translation has no overt counterpart
 (for example a present-tense copula omitted in Ukrainian). Do not force an unnatural translation
@@ -375,6 +415,9 @@ When rejecting, state the concrete semantic difference or the specific missing e
 If the evidence is genuinely uncertain, reject and identify that uncertainty; never guess.
 Check a Norwegian example ONLY if an example was requested or proposed in answer;
 it must use the lemma with the requested POS and match an attested sense.
+The highlighted Norwegian fragment must be the lemma or its own inflected form IN THE REQUESTED POS.
+A related word or homonym of another part of speech (for example a verb form in an example of an
+adverb entry) does not illustrate the entry: set example_supported false and say so in the reason.
 The selected context.examples are attested examples from this exact article, not generated
 proposals. Use them as positive evidence for the Norwegian usage. When a proposed Norwegian
 example matches one of them (ignoring only case, outer whitespace and final sentence punctuation),
@@ -392,8 +435,12 @@ ny or rask does not support a noun entry. Reject unsupported, ambiguous or uncer
 Do not require identical grammatical categories across languages when a natural translation
 uses a different construction, but reject a meaning borrowed from another Norwegian POS.
 Empty requested translations or example are unsupported; missing is preferable to guessing.
-Return a JSON array with exactly one {ref, lemma, pos, supported: boolean, reason: string}
-per input, preserving ref, lemma and pos exactly. A decision is an AI review, not source verification.
+Return a JSON array with exactly one {ref, lemma, pos, translation_supported: boolean,
+example_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
+translation_supported: every requested translation is correct for the attested sense (judge it without the example).
+example_supported: the requested Norwegian example, its Ukrainian translation and both highlight arrays are correct;
+true when no example was requested. supported must equal translation_supported AND example_supported.
+The reason must name what failed: the translation, the example sense, the example translation or the highlights. A decision is an AI review, not source verification.
 Write reason as one short English sentence. Do not quote or reproduce input wording.
 Apostrophes do not need escaping in JSON. Return schema-conforming JSON only.
 ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)}`;
@@ -403,6 +450,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     reviewModel = OPENAI_WORD_MODEL;
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
+      translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' },
       supported: { type: 'boolean' }, reason: { type: 'string' } }) } }), 'word_review');
     parsed = result?.items;
   } else {
@@ -415,9 +463,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
             type: 'ARRAY', items: { type: 'OBJECT',
               properties: {
                 ref: { type: 'INTEGER' }, lemma: { type: 'STRING' },
-                pos: { type: 'STRING' }, supported: { type: 'BOOLEAN' },
+                pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' },
+                example_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
-              }, required: ['ref', 'lemma', 'pos', 'supported', 'reason'],
+              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'supported', 'reason'],
             },
           },
         } }),
@@ -445,10 +494,20 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     if (decisions.get(input.ref) !== null) {
       const matches = parsed.filter((x: any) => x?.ref === input.ref);
       const row = matches.length === 1 ? matches[0] : null;
+      // C-1116-11: the model approved, the form check rejected the example
+      const formReason = row?.supported === true ? exampleFormError(input) : null;
+      if (formReason) {
+        onRejected?.(input.ref, { status: 'rejected', stage: 'example_form_check', policy_version: REVIEW_POLICY_VERSION,
+          reason: formReason, identity_matches: true, supported: false, translation_supported: true, example_supported: false });
+        continue;
+      }
       onRejected?.(input.ref, { status: 'rejected', stage: 'model_review',
         model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: typeof row?.reason === 'string' ? row.reason.slice(0, 800) : 'missing_or_duplicate_verdict',
         identity_matches: row?.lemma === input.lemma && row?.pos === input.pos,
-        supported: typeof row?.supported === 'boolean' ? row.supported : null });
+        supported: typeof row?.supported === 'boolean' ? row.supported : null,
+        // C-1116-05: which part failed
+        translation_supported: typeof row?.translation_supported === 'boolean' ? row.translation_supported : null,
+        example_supported: typeof row?.example_supported === 'boolean' ? row.example_supported : null });
     }
     if (decisions.get(input.ref) === null) {
       const row = parsed.find((x: any) => x.ref === input.ref);
