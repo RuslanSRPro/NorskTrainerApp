@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '@/services/supabase';
-import { pickDefinitionHint, type DefinitionHint, type DefinitionRow } from '@/services/definitionText';
+import { pickDefinitionBlocks, pickDefinitionHint, type DefinitionBlocks, type DefinitionHint, type DefinitionRow } from '@/services/definitionText';
 
 
 async function loadRows(lexemeId: string): Promise<DefinitionRow[]> {
@@ -50,4 +50,18 @@ export function useDefinitionHint(lexemeId: string | null | undefined, appLang: 
     return () => { alive = false; };
   }, [lexemeId, appLang, enabled]);
   return hint;
+}
+
+// C-1116-16 (variant b): Norwegian definition first, the app-language one under it
+export function useDefinitionBlocks(lexemeId: string | null | undefined, appLang: string, enabled: boolean): DefinitionBlocks | null {
+  const [blocks, setBlocks] = useState<DefinitionBlocks | null>(null);
+  useEffect(() => {
+    setBlocks(null);
+    if (!enabled || !lexemeId || !/^[0-9a-f-]{36}$/i.test(lexemeId)) return;
+    let alive = true;
+    void loadRows(lexemeId).then((rows) => { if (alive) setBlocks(pickDefinitionBlocks(rows, appLang)); })
+      .catch(() => { if (alive) setBlocks(null); });
+    return () => { alive = false; };
+  }, [lexemeId, appLang, enabled]);
+  return blocks;
 }

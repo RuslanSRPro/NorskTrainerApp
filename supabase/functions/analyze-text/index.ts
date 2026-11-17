@@ -17,6 +17,7 @@ import {
   type VerbMaps,
 } from './grammar-parser.ts';
 import { generateExpressionCandidates } from './candidate-generator.ts';
+import { usageContextOf } from '../_shared/usage-context.ts';
 import { resolveExpressions } from './expression-resolver.ts';
 import { resolveCandidatesAgainstCatalog } from './candidate-catalog-bridge.ts';
 import {
@@ -1029,6 +1030,7 @@ async function insertItems(jobId: string, items: PlannedItem[]) {
             ingestion_version: INGESTION_VERSION,
             token_start: item.token_start,
             token_end: item.token_end,
+            usage_context: (item as any).usage_context ?? null,
             match_strategy: SURFACE_PROBE_STRATEGY,
             probe_version: 'd10_surface_probe_v1',
           },
@@ -1063,6 +1065,7 @@ async function insertItems(jobId: string, items: PlannedItem[]) {
           ingestion_version: INGESTION_VERSION,
           token_start: item.token_start,
           token_end: item.token_end,
+          usage_context: (item as any).usage_context ?? null,
           expression_subtype: item.expression_subtype ?? null,
           verification_status: (item as any).verification_status ?? null,
           match_strategy: item.match_strategy ?? null,
@@ -1285,6 +1288,13 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
 
       const generatedCandidates = generateExpressionCandidates(plannedItems);
       plannedItems.push(...generatedCandidates);
+    }
+
+    // C-1117-04: where each word stood in the text (sentence + position), for the AI's choice of sense
+    for (const item of plannedItems as any[]) {
+      if (item.usage_context === undefined) {
+        item.usage_context = usageContextOf(text, Number(item.token_start), Number(item.token_end), isolatedMode);
+      }
     }
 
     const candidateBridgeResult = await resolveCandidatesAgainstCatalog(

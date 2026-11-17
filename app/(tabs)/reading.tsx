@@ -43,7 +43,7 @@ import { t } from "@/services/i18n";
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job history
 import { problemDetailText, reviewReasonLabel } from "@/constants/reviewReasons";
 import { resolveVerification } from "@/services/verification";
-import { useServerRating } from "@/services/serverStars";
+import { invalidateAllServerRatings, useServerRating } from "@/services/serverStars";
 import { useTheme } from "@/contexts/ThemeContext";
 import { GlassOverlay } from "@/components/ui/glass/GlassOverlay";
 import { CompoundWordText } from "@/components/CompoundWordText";
@@ -722,6 +722,8 @@ export default function ReadingScreen() {
         setJobPercent(100);
         stopOverallPolling();
         stopChainPolling();
+        // C-1116-16: the job changed the cards - stars and help popups are read again from the server
+        invalidateAllServerRatings();
         void refreshAnalyzedCards(id).catch(error=>console.error('Reading card refresh failed:',error));
         if(wordCheckJobRef.current===id){
           wordCheckJobRef.current=null;
@@ -758,6 +760,7 @@ export default function ReadingScreen() {
         }
         stopOverallPolling();
         stopChainPolling();
+        invalidateAllServerRatings(); // C-1116-16
         // D10 17.10.2026 (agreed): a job that ended "for review" has still
         // written most cards; the shown cards and the "choose part of speech"
         // list are re-read from the database too (read only, nothing saved).
@@ -781,6 +784,7 @@ export default function ReadingScreen() {
       setJobStage(stage);
       if(stage?.stage1?.state==="done"&&stage1RefreshedRef.current!==id){
         stage1RefreshedRef.current=id;
+        invalidateAllServerRatings(); // C-1116-16: stage 1 rewrote the cards
         void refreshAnalyzedCards(id).catch(error=>console.error('Reading card refresh after stage 1 failed:',error));
       }
     }catch{

@@ -1027,7 +1027,7 @@ export async function getFunctionWordKeysFromSupabase(): Promise<Set<string>> {
   const { data, error } = await supabase
     .from('lexemes')
     .select('lemma, display_form, dictionary_exclusion_reason')
-    .eq('dictionary_status', 'excluded')
+    // C-1117-01: function-word cards are 'active' now (fully processed), only not for learning
     .eq('is_learning_lexeme', false)
     .like('dictionary_exclusion_reason', 'function_word_%')
     .limit(1000);

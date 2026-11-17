@@ -168,6 +168,10 @@ function normalizeSourceLookupResult(
       raw_preview:
         result.raw_preview,
 
+      // C-1116-19 (translation basis, step 4): the source's senses as records, when the adapter parsed them
+      ...(Array.isArray((result as any).senses) && (result as any).senses.length
+        ? { senses: (result as any).senses } : {}),
+
       // D10 15.10.2026 (step B): additive, read by the server tier.
       requested_pos: result.pos_scope?.requested_pos ?? null,
       found_pos: result.pos_scope?.found_pos ?? [],

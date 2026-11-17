@@ -34,6 +34,9 @@ export type Lexeme360CarouselItem = {
   lemma: string;
   translation_ua?: string;
   translation_en?: string;
+  // C-1117-06: a second AI translation (another sense), shown after the first
+  translation_ua_2?: string;
+  translation_en_2?: string;
   translation_no?: string;
   pos?: string;
   relation_type: string;
@@ -135,6 +138,13 @@ function safeT(key: string, lang: AppLanguage, fallback: string) {
   }
 
   return fallback;
+}
+
+// C-1117-06: "first; second" when a second translation of another sense exists
+function withSecondTranslation(first?: string, second?: string) {
+  const a = String(first ?? '').trim();
+  const b = String(second ?? '').trim();
+  return a && b && a.toLocaleLowerCase() !== b.toLocaleLowerCase() ? `${a}; ${b}` : a;
 }
 
 function pickTranslation(item: Lexeme360CarouselItem, lang: AppLanguage) {
@@ -482,8 +492,8 @@ export function Lexeme360Carousel({
         })}
         renderItem={({ item }) => {
           const translations = [
-            item.translation_ua,
-            item.translation_en,
+            withSecondTranslation(item.translation_ua, item.translation_ua_2),
+            withSecondTranslation(item.translation_en, item.translation_en_2),
           ].filter(Boolean).join('\n') || pickTranslation(item, lang);
           const displayLemma = displayLemmaWithInfinitiveMarker(item.lemma, item.pos);
           const isCandidate = item.status === 'candidate' || item.canOpen === false;

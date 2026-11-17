@@ -2,6 +2,7 @@ import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
+import { conceptLabel, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').toLowerCase().trim();
 
@@ -44,7 +45,9 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
       !matchingLemmas.length || positions.size !== 1 || !pos || !positions.has(pos)) {
     throw new Error('SELECTED_ARTICLE_IDENTITY_MISMATCH');
   }
-  const render = (node: any): string | null => {
+  // C-1117-07: every label met while rendering (code, text, purpose), for the report and the senses
+  const allLabels: Array<ConceptLabel & { sense_id: string | null }> = [];
+  const render = (node: any, labels?: ConceptLabel[]): string | null => {
     if (!node || typeof node.content !== 'string') return null;
     let index = 0;
     let unresolved = false;
@@ -56,6 +59,13 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
       }
       if (item?.type_ === 'usage' && typeof item.text === 'string') return item.text;
       if (item?.type_ === 'entity' && item.id === 'mots') return 'motsatt';
+      // C-1117-07 (decided 17.11.2026): a label is read by the concept snapshot instead of dropping the explanation;
+      // an unknown code stays as its code (reported, the sense is not chosen automatically)
+      if (item?.type_ === 'entity' && typeof item.id === 'string' && item.id) {
+        const label = conceptLabel(item.id);
+        labels?.push(label);
+        return label.text;
+      }
       unresolved = true;
       return '';
     }).trim();
@@ -69,6 +79,12 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
   // D10 27.10.2026: names of the sub-articles (bare -> "bare seg"); used only
   // when the article itself has no explanation (source cascade, variant B)
   const subArticles: string[] = [];
+  // C-1117-07: an explanation of only references ("jf." + article refs, or a bare article ref) is a "see also"
+  // headword, never a meaning of this word
+  const referenceOnly = (x: any): boolean => typeof x?.content === 'string' && Array.isArray(x.items) &&
+    x.content.replace(/\$/g, '').trim() === '' && x.items.some((i: any) => i?.type_ === 'article_ref') &&
+    x.items.every((i: any) => i?.type_ === 'article_ref' ||
+      (i?.type_ === 'entity' && typeof i.id === 'string' && conceptLabel(i.id).role === 'reference'));
   const visit = (x: any) => {
     if (Array.isArray(x)) { x.forEach(visit); return; }
     if (x && typeof x === 'object' && x.type_ === 'sub_article') {
@@ -82,19 +98,22 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     }
     if (!x || typeof x !== 'object') return;
     if (x.type_ === 'explanation') {
-      if (typeof x.content === 'string' && x.content.trim() === '$' && Array.isArray(x.items) &&
-          x.items.length === 1 && x.items[0]?.type_ === 'article_ref') {
-        for (const l of (x.items[0].lemmas ?? [])) {
+      if (referenceOnly(x)) {
+        for (const item of x.items) for (const l of (item?.type_ === 'article_ref' ? item.lemmas ?? [] : [])) {
           if (typeof l?.lemma === 'string' && l.lemma.trim()) seeAlso.push(l.lemma.trim());
         }
         return;
       }
-      const text = render(x);
+      const labels: ConceptLabel[] = [];
+      const text = render(x, labels);
+      if (text) for (const label of labels) allLabels.push({ ...label, sense_id: null });
       if (text) definitions.push(text);
       return;
     }
     if (x.type_ === 'example') {
-      const text = render(x.quote);
+      const labels: ConceptLabel[] = [];
+      const text = render(x.quote, labels);
+      if (text) for (const label of labels) allLabels.push({ ...label, sense_id: null });
       if (text) examples.push(text);
       return;
     }
@@ -102,6 +121,44 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     if (x.definitions) visit(x.definitions);
   };
   visit(article?.body?.definitions);
+  // C-1116-17 (step 3, translation basis): the article's senses as separate records. Every Ordbokene definition node
+  // carries its own id inside the article; a sense = a definition with its OWN explanations (not those of its
+  // sub-definitions) and its own examples. Address: "<article_id>:<definition id>". A wrapper without its own
+  // explanation is not a sense; a definition that holds only sub-articles (expressions) is not one either.
+  // definitions / examples above are unchanged (binding, evidence and review read them).
+  // C-1117-07: a sense with labels also carries them (code, text, purpose), its usage labels (usage), whether one of
+  // them is restrictive, and whether one is unknown / unclassified (undecided: not chosen automatically)
+  const senses: Array<{ sense_id: string | null; sense_no: string; definition: string; examples: string[];
+    labels?: ConceptLabel[]; usage?: string[]; restrictive?: boolean; undecided?: boolean }> = [];
+  const senseVisit = (nodes: any, prefix: string) => {
+    let n = 0;
+    for (const def of Array.isArray(nodes) ? nodes : []) {
+      if (!def || typeof def !== 'object' || def.type_ !== 'definition') continue;
+      const elements = Array.isArray(def.elements) ? def.elements : [];
+      const ownLabels: ConceptLabel[] = [];
+      const own = elements.filter((e: any) => e?.type_ === 'explanation')
+        .filter((e: any) => !referenceOnly(e))
+        .map((e: any) => { const labels: ConceptLabel[] = []; const text = render(e, labels);
+          if (text) ownLabels.push(...labels); return text; })
+        .filter((t: string | null): t is string => Boolean(t));
+      const ownExamples: string[] = elements.filter((e: any) => e?.type_ === 'example').map((e: any) => render(e.quote))
+        .filter((t: string | null): t is string => Boolean(t));
+      let childPrefix = prefix;
+      if (own.length) {
+        n += 1;
+        const no = prefix ? `${prefix}.${n}` : String(n);
+        const sense_id = def.id != null ? `${id}:${def.id}` : null;
+        const usage = ownLabels.filter((l) => l.role === 'usage').map((l) => l.text);
+        senses.push({ sense_id, sense_no: no, definition: own.join('; '), examples: [...new Set(ownExamples)],
+          ...(ownLabels.length ? { labels: ownLabels, usage, restrictive: ownLabels.some((l) => l.restrictive === true),
+            undecided: ownLabels.some(labelUndecided) } : {}) });
+        for (const label of ownLabels) if (labelUndecided(label)) allLabels.push({ ...label, sense_id });
+        childPrefix = no;
+      }
+      senseVisit(elements, childPrefix);
+    }
+  };
+  senseVisit(article?.body?.definitions, '');
   if (!definitions.length) {
     // the code stays first (review marks match its start); sub-articles are appended
     const subs = [...new Set(subArticles)];
@@ -117,10 +174,19 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     constraints.push('see_also lists headwords the dictionary only refers to ("jf."). They are NOT meanings of this ' +
       'word, may be homonyms with unrelated meanings, and must never be translated as this word.');
   }
+  // C-1117-07: unknown / unclassified labels for the report (one row per code and sense)
+  const undecided = [...new Map(allLabels.filter(labelUndecided)
+    .map((l) => [`${l.code}|${l.sense_id ?? ''}`, { code: l.code, text: l.text, role: l.role, sense_id: l.sense_id }])).values()]
+    .filter((l, _, all) => l.sense_id !== null || !all.some((o) => o.code === l.code && o.sense_id !== null));
   // see_also is added only when present, so every other context stays exactly as before
   return JSON.stringify({ dictionary: 'bm', article_id: id, lemma, pos,
     definitions: [...new Set(definitions)], examples: [...new Set(examples)],
     ...(refs.length ? { see_also: refs } : {}),
+    // C-1117-07: the version of the concept snapshot that read the labels (only when the article has labels)
+    ...(allLabels.length || senses.some((s) => s.labels) ? { ordbokene_concepts_version: ORDBOKENE_CONCEPTS_VERSION } : {}),
+    ...(undecided.length ? { ordbokene_labels_undecided: undecided } : {}),
+    // C-1116-17: added only when the article has numbered senses of its own (one sense = the same as before)
+    ...(senses.length > 1 ? { senses } : {}),
     translation_constraints: constraints });
 }
 
@@ -171,7 +237,13 @@ export function noArticleContext(lemma: string, pos: string | null,
     // D10 27.10.2026 (agreed): the Ordbøkene article(s) of the card that have
     // no explanation; the completion check accepts this translation while
     // the card has exactly these articles (ai-review-binding.ts)
-    articleIds?: string[]; publications?: PublicationProof[] }): string {
+    articleIds?: string[]; publications?: PublicationProof[];
+    // C-1116-18 (G4): several source records of the part of speech - the AI must name the one it used
+    senseChoiceRequired?: boolean;
+    // C-1117-03: the sources whose list of senses was cut for the request size
+    sensesTruncated?: Record<string, { offered: number; total: number }>;
+    // C-1117-05: the card's one basis among the sources (NAOB, else Lexin); the other sources are hints
+    basisSource?: 'NAOB' | 'Lexin' }): string {
   if (!pos) throw new Error('NO_ARTICLE_POS_REQUIRED');
   const present = Object.entries(sources)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0);
@@ -183,7 +255,10 @@ export function noArticleContext(lemma: string, pos: string | null,
     ...(opts?.step ? { basis_step: opts.step } : {}),
     ...(opts?.note ? { basis_note: opts.note } : {}),
     ...(opts?.naobChoice ? { naob_choice: opts.naobChoice } : {}),
-    ...(opts?.articleIds?.length ? { article_without_explanation_ids: opts.articleIds } : {}) });
+    ...(opts?.articleIds?.length ? { article_without_explanation_ids: opts.articleIds } : {}),
+    ...(opts?.senseChoiceRequired ? { sense_choice_required: true } : {}),
+    ...(opts?.sensesTruncated ? { senses_truncated: opts.sensesTruncated } : {}),
+    ...(opts?.basisSource ? { basis_source: opts.basisSource } : {}) });
 }
 
 function contextNote(context: string | undefined | null): string | null {
@@ -218,6 +293,123 @@ export type ReviewInput = { ref: number; lemma: string; pos: string | null;
   // form with the other one in parentheses ("boken (boka)")
   gender_alternatives?: string[] };
 
+// C-1116-18: the ids of the senses / records the context offers: Ordbokene senses (<article>:<id>), NAOB senses
+// ("sense 52978891") and NAOB article slugs ("NAOB lyse_1 (...)")
+export function contextSenseRefs(source: any): Set<string> {
+  const refs = new Set<string>();
+  for (const s of Array.isArray(source?.senses) ? source.senses : []) {
+    if (s?.sense_id) refs.add(String(s.sense_id));
+    if (s?.ref) refs.add(String(s.ref));   // C-1116-20: expression senses (lexin:<id>, lexin-idiom:<parent>:<n>)
+  }
+  const text = JSON.stringify(source?.sources ?? {});
+  for (const m of text.matchAll(/sense ([0-9A-Za-z:_-]+)/g)) refs.add(m[1]);
+  for (const m of text.matchAll(/NAOB ([^\s"|:()]+) \(/g)) refs.add(m[1]);
+  return refs;
+}
+
+// C-1116-20: the sense ids an answer names (words: sense_ref; expressions: sense_refs)
+export function answerSenseRefs(answer: any): string[] {
+  const list = Array.isArray(answer?.sense_refs) ? answer.sense_refs
+    : typeof answer?.sense_ref === 'string' ? [answer.sense_ref] : [];
+  return list.map((x: unknown) => String(x ?? '').trim()).filter(Boolean);
+}
+
+// C-1116-20 (G2, decided 16.11.2026): two translations for an expression whose context offers two or more own senses.
+// C-1117-06 (second translation, decided 17.11.2026, words as well): never forced. A word may get a second translation
+// only for ANOTHER ordinary sense of its OWN basis (one Ordbokene / NAOB article, or its Lexin entries): two different
+// named senses, both of the basis, the second without a restrictive usage label; the review checks that they differ.
+export function twoTranslationsAllowed(source: any, answer: any): boolean {
+  if (source?.basis === 'expression') {
+    return Array.isArray(source?.senses) && source.senses.length >= 2 && answerSenseRefs(answer).length >= 2;
+  }
+  const refs = answerSenseRefs(answer);
+  if (refs.length < 2 || refs[0] === refs[1] || !secondTranslationPossible(source)) return false;
+  const senses = basisSenses(source).senses;
+  const second = senses.find((s) => s.ref === refs[1]);
+  return !!second && senses.some((s) => s.ref === refs[0]) && !senseBlocked(second);
+}
+
+// C-1117-06: whether the card's own basis offers a second sense at all (then the AI may return two per language).
+// Several NAOB articles of one part of speech are separate articles, not one basis.
+export function secondTranslationPossible(source: any): boolean {
+  if (source?.basis === 'expression') return Array.isArray(source?.senses) && source.senses.length >= 2;
+  const basis = basisSenses(source);
+  return basis.senses.length >= 2 && !(basis.kind === 'unordered' && source?.basis_source === 'NAOB');
+}
+
+// C-1117-05 (main-sense package B1, decided 17.11.2026): the senses of the card's OWN basis, in the basis's order:
+// the Ordbokene article's senses (context.senses), the expression's own senses, or the records of basis_source in a
+// no-article context (NAOB "sense <id> (<no>) [usage]", Lexin "sense lexin:<id> (pol-n)"). Other sources are hints.
+// C-1117-07: an Ordbokene sense carries the decision of the concept snapshot (restrictive / undecided); NAOB and Lexin
+// usage labels are text, checked by RESTRICTIVE_USAGE
+export type BasisSense = { ref: string; usage: string | null; restrictive?: boolean; undecided?: boolean };
+const RESTRICTIVE_USAGE = /foreld|dialekt|sjeld|eldre|gammeld|fagspr|spesial|histor|nedsett|vulg|litter|poet|bibel/i;
+
+export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'none'; senses: BasisSense[] } {
+  if (source?.basis === 'expression') {
+    const senses = (Array.isArray(source.senses) ? source.senses : []).filter((s: any) => s?.ref)
+      .map((s: any) => ({ ref: String(s.ref), usage: null }));
+    return { kind: senses.length ? 'unordered' : 'none', senses };
+  }
+  if (Array.isArray(source?.senses) && source.senses.length) {
+    return { kind: 'ordered', senses: source.senses.filter((s: any) => s?.sense_id).map((s: any) => ({ ref: String(s.sense_id),
+      usage: Array.isArray(s.usage) && s.usage.length ? s.usage.join('; ') : null,
+      ...(Array.isArray(s.labels) ? { restrictive: s.restrictive === true, undecided: s.undecided === true } : {}) })) };
+  }
+  const basis = source?.basis_source;
+  const text = typeof source?.sources?.[basis] === 'string' ? source.sources[basis] : '';
+  if (!basis || !text) return { kind: 'none', senses: [] };
+  const senses: BasisSense[] = [];
+  for (const m of text.matchAll(/sense ([0-9A-Za-z:_-]+)(?: \(([^)]*)\))?(?: \[([^\]]*)\])?:/g)) {
+    senses.push({ ref: m[1], usage: m[3] ?? null });
+  }
+  if (!senses.length && basis === 'NAOB') {
+    for (const m of text.matchAll(/NAOB ([^\s"|:()]+) \(/g)) senses.push({ ref: m[1], usage: null });
+  }
+  // NAOB numbering is editorial (ordered) - but several NAOB articles of one part of speech are not one article;
+  // Lexin entries (pol-) and their API order are unordered
+  const ordered = basis === 'NAOB' && (text.match(/NAOB [^\s"|:()]+ \(/g) ?? []).length <= 1;
+  return { kind: ordered ? 'ordered' : 'unordered', senses };
+}
+
+// C-1117-08 (agreed 17.11.2026): the unknown / unclassified Ordbokene labels on senses of the card's basis, as
+// "code@sense_id, ..." ('' = none). Given with a main-sense refusal, so the problem list shows WHICH label stood in
+// the way instead of only "main sense undetermined".
+export function blockingUndecidedLabels(source: any): string {
+  const list = Array.isArray(source?.ordbokene_labels_undecided) ? source.ordbokene_labels_undecided : [];
+  const basis = new Set(basisSenses(source).senses.map((s) => s.ref));
+  return [...new Set(list.filter((l: any) => typeof l?.code === 'string' && l.sense_id && basis.has(String(l.sense_id)))
+    .map((l: any) => `${l.code}@${l.sense_id}`.replace(/["\\]/g, '')))].join(', ').slice(0, 240);
+}
+
+// C-1117-07: not chosen automatically (default main sense, second translation): a restrictive usage label, or an
+// unknown / unclassified Ordbokene label. Ordbokene: the snapshot decides; NAOB / Lexin: the label text.
+export function senseBlocked(s: BasisSense): boolean {
+  if (s.undecided === true) return true;
+  if (typeof s.restrictive === 'boolean') return s.restrictive;
+  return !!(s.usage && RESTRICTIVE_USAGE.test(s.usage));
+}
+
+// C-1117-05: the default main sense: the first ORDINARY sense of an ordered (editorial) basis; none for an unordered one
+export function defaultMainSense(source: any): string | null {
+  const b = basisSenses(source);
+  if (b.kind !== 'ordered') return null;
+  return (b.senses.find((s) => !senseBlocked(s)) ?? null)?.ref ?? null;
+}
+
+// C-1117-05: why the named main sense is justified; null = not justified (AI_MAIN_SENSE_UNDETERMINED)
+export function mainSenseJustification(source: any, answer: any): string | null {
+  const main = answerSenseRefs(answer)[0];
+  if (!main) return null;
+  const usage = source?.usage;
+  const fragment = typeof answer?.main_sense_evidence === 'string' ? answer.main_sense_evidence.trim() : '';
+  if (usage?.status === 'sentence' && fragment.length >= 2 &&
+      String(usage.sentence ?? '').toLocaleLowerCase('nb-NO').includes(fragment.toLocaleLowerCase('nb-NO'))) return 'sentence';
+  const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
+  if (previous) return main === previous ? 'previous_choice' : null;
+  return main === defaultMainSense(source) ? 'first_ordinary_sense' : null;
+}
+
 export function sourceSenseError(input: ReviewInput): string | null {
   let source: any;
   try { source = JSON.parse(input.context); } catch { return 'AI_SOURCE_CONTEXT_INVALID'; }
@@ -227,7 +419,10 @@ export function sourceSenseError(input: ReviewInput): string | null {
   for (const field of input.missing) {
     if (field === 'translation_en' || field === 'translation_ua') {
       const list = input.answer?.[field];
-      if (!Array.isArray(list) || list.length !== 1 || list.some((x: any) => typeof x !== 'string' || !x.trim())) {
+      // C-1116-20 (G2): an expression with two or more own senses may get TWO translations, one per named sense
+      const max = twoTranslationsAllowed(source, input.answer) ? 2 : 1;
+      if (!Array.isArray(list) || list.length < 1 || list.length > max ||
+          list.some((x: any) => typeof x !== 'string' || !x.trim())) {
         return 'AI_SINGLE_TRANSLATION_REQUIRED';
       }
     }
@@ -237,6 +432,26 @@ export function sourceSenseError(input: ReviewInput): string | null {
     if (source.basis === 'expression' && field === 'example' &&
         (typeof input.answer?.example_translation_ua !== 'string' || !input.answer.example_translation_ua.trim())) {
       return 'AI_REQUESTED_EXAMPLE_MISSING';
+    }
+  }
+  // C-1116-18: a named sense must be one the context offers; several records of the part of speech -> one must be named
+  if (input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en')) {
+    // C-1116-20: words name one sense (sense_ref), expressions one per translation (sense_refs)
+    const named = answerSenseRefs(input.answer);
+    // C-1117-05: a translation may name only a sense of the card's basis (when the context has one)
+    const basis = basisSenses(source);
+    const offered = basis.senses.length ? new Set(basis.senses.map((s) => s.ref)) : contextSenseRefs(source);
+    if (named.some((r) => !offered.has(r))) return 'AI_SENSE_REF_UNKNOWN';
+    // C-1117-05: several senses of the basis -> the main sense must be justified (sentence, previous choice, or the
+    // first ordinary sense of an editorial article); a kept old translation (G7) is checked by the review only
+    if (basis.senses.length >= 2 && input.answer?.kept_translation !== true && !mainSenseJustification(source, input.answer)) {
+      return 'AI_MAIN_SENSE_UNDETERMINED';
+    }
+    if (source.sense_choice_required === true && !named.length) return 'AI_SENSE_AMBIGUOUS';
+    const uk = input.answer?.translation_ua, en = input.answer?.translation_en;
+    if (Array.isArray(uk) && Array.isArray(en) && (uk.length > 1 || en.length > 1)) {
+      // two translations: the same number in both languages, each with its own distinct named sense
+      if (uk.length !== en.length || named.length !== uk.length || new Set(named).size !== named.length) return 'AI_SENSE_AMBIGUOUS';
     }
   }
   if (input.missing.includes('example')) {
@@ -415,6 +630,14 @@ When rejecting, state the concrete semantic difference or the specific missing e
 If the evidence is genuinely uncertain, reject and identify that uncertainty; never guess.
 Check a Norwegian example ONLY if an example was requested or proposed in answer;
 it must use the lemma with the requested POS and match an attested sense.
+When answer.sense_ref names a sense or source record of the context (C-1116-18), check the translations and the
+example against exactly THAT record; a translation of another record of the context is wrong.
+MAIN SENSE (C-1117-05): sense_refs[0] is the card's main sense and the first translation renders it. When
+answer.main_sense_evidence quotes a fragment of context.usage.sentence, check that this fragment really selects that
+sense in THIS sentence; if the sentence does not distinguish the senses, the fragment is no proof.
+SECOND TRANSLATION (C-1117-06): a second translation (sense_refs[1]) is supported only if it renders a DIFFERENT
+ordinary sense of the card's own basis, clearly distinct from the main sense (not a synonym or a shade of the first
+translation) and a standard use of the word; otherwise set supported false and say so in the reason.
 The highlighted Norwegian fragment must be the lemma or its own inflected form IN THE REQUESTED POS.
 A related word or homonym of another part of speech (for example a verb form in an example of an
 adverb entry) does not illustrate the entry: set example_supported false and say so in the reason.

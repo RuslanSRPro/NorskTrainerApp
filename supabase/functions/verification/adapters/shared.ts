@@ -54,6 +54,9 @@ export type SourceLookupResult = {
 
   raw_preview?: unknown;
 
+  // C-1116-19 (translation basis, step 4): the source's senses as separate records (_shared/source-senses.ts)
+  senses?: unknown[];
+
   authoritative_relations?: AuthoritativeRelationCandidate[];
 };
 

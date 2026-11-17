@@ -24,8 +24,13 @@ test('Ordbokene requires exact verified subarticle ID', () => {
     dictionary_code: 'BM', definition_preview: 'gå imellom', examples: ['hun grep inn'] },
     verification_evidence: { Ordbokene: { status: 'done', whole_unit_match: true, article_id: '123' } } };
   assert.equal(JSON.parse(expressionContext(ob)).sources[0].article_id, '123');
+  // C-1117-02 (agreed rule 09.11 / C-1116-03): another sub-article's definition is never used; the unit stays
+  // confirmed by Ordbokene, so it goes the "≈" path without any definition
   ob.verification_evidence.Ordbokene.article_id = '999';
-  assert.throws(() => expressionContext(ob), /OWN_DEFINITION_REQUIRED/);
+  const c = JSON.parse(expressionContext(ob));
+  assert.equal(c.no_definition, true);
+  assert.deepEqual(c.definitions, []);
+  assert.ok(!JSON.stringify(c).includes('gå imellom'));
 });
 test('missing verdict and rejected review cannot approve data', () => {
   assert.equal(reviewDecisions([input], []).get(0), 'AI_POS_SENSE_REVIEW_REJECTED');

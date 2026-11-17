@@ -9,6 +9,7 @@ import {
 } from './shared.ts';
 import { posScope, type PosScopedLookup } from './pos-scope.ts';
 import { isLexinLemmaType, lexinLemmaKey } from '../../_shared/lexin-lemma.ts';
+import { parseLexinSenses, type SourceSense } from '../../_shared/source-senses.ts';
 
 export async function checkLexinLive(
   lemma: string,
@@ -30,6 +31,9 @@ export async function checkLexinLive(
   // D10 (step B): a hit whose category is not the card POS is kept, and the
   // other Lexin dictionary is still asked; the first POS match wins.
   let posFallback: PosScopedLookup | null = null;
+  // C-1116-19: the senses of the bokmål-ukrainsk answer (the one with Ukrainian definitions and translations)
+  let lexinSenses: SourceSense[] = [];
+  const attach = <T extends PosScopedLookup>(r: T): T => (lexinSenses.length ? { ...r, senses: lexinSenses } : r);
 
   for (const [url, label] of [
     [uaUrl, 'nob-ukr'],
@@ -49,6 +53,7 @@ export async function checkLexinLive(
 
       try {
         const data = JSON.parse(text);
+        if (label === 'nob-ukr') { try { lexinSenses = parseLexinSenses(data, query).slice(0, 12); } catch { lexinSenses = []; } }
         const result =
           data?.result ??
           data?.results ??
@@ -132,7 +137,7 @@ export async function checkLexinLive(
           raw_preview: preview(text.slice(0, 500)),
           pos_scope: posScope(pos, lemmaCategories, `lexin_${label}_category`),
         };
-        if (!pos || lemmaHit.pos_scope?.pos_match === 'match') return lemmaHit;
+        if (!pos || lemmaHit.pos_scope?.pos_match === 'match') return attach(lemmaHit);
         if (!posFallback || posFallback.registered_entry === false) posFallback = lemmaHit;
         continue;
       }
@@ -152,7 +157,7 @@ export async function checkLexinLive(
           raw_preview: preview(text.slice(0, 500)),
           pos_scope: posScope(pos, [], null),
         };
-        if (!pos) return textHit;
+        if (!pos) return attach(textHit);
         if (!posFallback) posFallback = textHit;
         continue;
       }
@@ -161,7 +166,22 @@ export async function checkLexinLive(
     }
   }
 
-  if (posFallback) return posFallback;
+  if (posFallback) return attach(posFallback);
+
+  // C-1116-19: a multiword unit that Lexin gives only as an idiom inside another entry ("ta vare på" in the entry
+  // "vare": E-idi "ta vare på (ta hånd om, passe)") was "no match": the idiom text carries its gloss in brackets,
+  // so it never equalled the query. The idiom is a learner / usage signal of the whole unit (not a registered
+  // entry); its records keep the parent entry, the idiom text and the gloss.
+  const idioms = lexinSenses.filter((s) => s.kind === 'idiom');
+  if (!isSingleToken && idioms.length) {
+    const parents = [...new Set(idioms.map((s) => s.entry_id))].join(', ');
+    return attach({
+      source: 'Lexin', checked: true, found: true, quality: 'learner_dictionary',
+      registered_entry: false, whole_unit_match: false, component_match: false, usage_match: true,
+      urls, evidence_label: `Lexin OsloMet (nob-ukr): exact idiom inside entry ${parents}`,
+      pos_scope: posScope(pos, [], null),
+    } as PosScopedLookup);
+  }
 
   if (
     errors.length > 0 &&

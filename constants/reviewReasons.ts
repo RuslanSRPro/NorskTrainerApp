@@ -28,6 +28,10 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
   ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
   // C-1116-05: the review approved the translation, only the example was refused (translation kept)
+  // C-1117-03: the AI saw only part of the senses (detail: how many of how many)
+  senses_truncated: { ua: 'ШІ розглянув не всі значення (частину списку не показано)', en: 'AI did not see all senses (part of the list not shown)', no: 'KI så ikke alle betydningene (en del av listen ble ikke vist)' },
+  // C-1117-07: an Ordbokene label unknown to the snapshot or not classified (the sense is not chosen automatically)
+  ordbokene_label_unclassified: { ua: 'невідома або некласифікована позначка Ordbøkene (значення не вибирається автоматично)', en: 'unknown or unclassified Ordbøkene label (the sense is not chosen automatically)', no: 'ukjent eller uklassifisert merke i Ordbøkene (betydningen velges ikke automatisk)' },
   ai_example_rejected: { ua: 'приклад ШІ відхилено перевіркою (переклад збережено)', en: 'AI example rejected by the review (translation kept)', no: 'KI-eksempel avvist av kontrollen (oversettelsen beholdt)' },
   no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
   not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },

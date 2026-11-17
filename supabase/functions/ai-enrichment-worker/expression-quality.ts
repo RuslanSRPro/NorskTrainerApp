@@ -1,4 +1,5 @@
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
+import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
@@ -6,6 +7,60 @@ export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
 export const NO_DEFINITION_STATUS = 'ai_reviewed_no_definition';
 export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for this expression (no_definition). ' +
   'Use only its well-known, standard meaning as a fixed Norwegian expression; if unsure, return empty fields.';
+
+// C-1116-20 (G2, decided 16.11.2026): the expression's own senses from the Lexin / Wiktionary records of its
+// verification (C-1116-19). A Lexin entry of the whole expression -> "lexin:<entry id>"; a Lexin idiom inside
+// another entry has no id: its address is the parent entry + idiom text + gloss, and its reference in this context
+// is "lexin-idiom:<parent>:<n>" (n = order of that parent's idioms here; diagnostics, never a permanent identity).
+// C-1117-02: a short stable code of an idiom's composite address (idiom text + gloss) - the AI's reference no longer
+// depends on the order of the idioms in the answer; the binding itself is the composite address (record)
+export function addressCode(text: string): string {
+  let h = 0x811c9dc5;
+  for (const ch of text) { h ^= ch.codePointAt(0)!; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+
+// C-1117-02: records of a source are used only when that source's own check confirmed the unit (done, found);
+// Wiktionary records only when the Norwegian domain gave the result (its page is the one the records come from)
+export function sourceConfirmed(evidence: any, source: string): boolean {
+  const e = evidence?.[source];
+  if (e?.status !== 'done' || e?.found !== true) return false;
+  if (source === 'Wiktionary') return /\(no\. domain\)/.test(String(e?.evidence?.evidence_label ?? ''));
+  return true;
+}
+
+// C-1117-03: 12 (was 6) - a cut becomes rare; when it happens the card is listed in the problem report
+export const EXPRESSION_SENSES_MAX = 12;
+
+export function expressionSourceSenses(evidence: any, lemma: string): Array<{ ref: string; source: string;
+  definition: string; examples: string[]; record: Record<string, unknown> }> & { total?: number } {
+  const key = lexinLemmaKey(lemma);
+  const out: Array<{ ref: string; source: string; definition: string; examples: string[]; record: Record<string, unknown> }> & { total?: number } = [];
+  for (const source of ['Lexin', 'Wiktionary']) {
+    if (!sourceConfirmed(evidence, source)) continue;
+    const senses = evidence?.[source]?.evidence?.senses;
+    if (!Array.isArray(senses)) continue;
+    for (const s of senses) {
+      const definition = String(s?.definition ?? '').trim();
+      if (!definition || !s?.entry_id) continue;
+      if (s.kind === 'idiom' && s.address && lexinLemmaKey(s.address.idiom_text) === key) {
+        const parent = String(s.address.parent_entry_id);
+        out.push({ ref: `lexin-idiom:${parent}:${addressCode(`${s.address.idiom_text}|${s.address.gloss}`)}`, source, definition, examples: [],
+          record: { provider: source, kind: 'idiom', parent_entry_id: parent, idiom_text: s.address.idiom_text,
+            gloss: s.address.gloss, position: s.address.position ?? null } });
+      } else if (s.kind === 'entry' && lexinLemmaKey(s.lemma) === key) {
+        const ref = source === 'Lexin' ? `lexin:${s.sense_id ?? s.entry_id}` : `wiktionary:${s.pos ?? 'x'}:${s.sense_no}`;
+        out.push({ ref, source, definition, examples: Array.isArray(s.examples) ? s.examples.slice(0, 3) : [],
+          record: { provider: source, kind: 'entry', entry_id: String(s.entry_id), sense_id: s.sense_id ?? null,
+            sense_no: s.sense_no ?? null } });
+      }
+    }
+  }
+  // C-1117-02: the list is limited for the request size; the rest is reported, never silently dropped
+  const limited = out.slice(0, EXPRESSION_SENSES_MAX) as typeof out;
+  limited.total = out.length;
+  return limited;
+}
 
 // Only definitions belonging to this catalog entry; never the parent word's preview.
 export function expressionContext(row: any): string {
@@ -33,6 +88,25 @@ export function expressionContext(row: any): string {
       definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss.trim());
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null });
     }
+  }
+  // C-1116-20 (G2): no Ordbokene / NAOB explanation, but Lexin / Wiktionary give the expression its own senses:
+  // those are its definitions (an ordinary translation, not "≈"). Several senses: the AI names the one(s) it used
+  // (sense_refs); two translations only when both senses fit and nothing distinguishes them.
+  const own = definitions.length ? [] : expressionSourceSenses(evidence, row.lemma);
+  if (own.length) {
+    return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
+      pos: row.pos ?? 'expression', definitions: own.map((s) => s.definition),
+      examples: [...new Set(own.flatMap((s) => s.examples))].slice(0, 4),
+      sources: own.map((s) => s.record),
+      senses: own.map((s) => ({ ref: s.ref, source: s.source, definition: s.definition, examples: s.examples, address: s.record })),
+      ...(own.length > 1 ? { sense_choice_required: true } : {}),
+      ...((own.total ?? own.length) > own.length ? { senses_truncated: { offered: own.length, total: own.total } } : {}),
+      translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
+        'Each translation renders ONE of context.senses; name it in sense_refs, in the same order as the translations.',
+        ...(own.length > 1 ? ['The expression has several attested senses: give ONE translation per language for the sense that ' +
+          'fits; give TWO (one per sense, the same order in Ukrainian and English) only when both senses are standard uses ' +
+          'and nothing distinguishes them.'] : []),
+        'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
   if (!definitions.length) {
     // D10 09.11.2026 (agreed, NAOB 2): a dictionary confirmed this expression
@@ -113,6 +187,27 @@ export function expressionEvidence(context: string, review: any, id: string,
     status: source.no_definition === true ? NO_DEFINITION_STATUS : 'ai_reviewed', source_verified: false,
     ...(source.no_definition === true ? { reliability: 'low', review_suggested: true } : {}), source, review,
     expression_binding: { expression_id: id, ...content } };
+}
+
+// C-1117-02: the translation rows of an expression answer (one or two per language), each bound to its review and to
+// the composite address of the sense it renders (from the context, not the temporary reference)
+export function expressionTranslationsPayload(context: string, review: any, id: string,
+  ai: { translation_ua?: unknown; translation_en?: unknown; sense_refs?: unknown; sense_ref?: unknown }) {
+  const source = JSON.parse(context);
+  const uk = Array.isArray(ai.translation_ua) ? ai.translation_ua as string[] : [];
+  const en = Array.isArray(ai.translation_en) ? ai.translation_en as string[] : [];
+  const refs = (Array.isArray(ai.sense_refs) ? ai.sense_refs : typeof ai.sense_ref === 'string' ? [ai.sense_ref] : [])
+    .map((x: unknown) => String(x ?? '').trim()).filter(Boolean);
+  const senses = Array.isArray(source.senses) ? source.senses : [];
+  const pairs = Math.min(uk.length, en.length);
+  return Array.from({ length: pairs }, (_, i) => (['uk', 'en'] as const).map((language_code) => {
+    const translation = String((language_code === 'uk' ? uk : en)[i]).trim();
+    const sense = refs[i] ? senses.find((s: any) => s?.ref === refs[i]) : null;
+    return { language_code, translation, translation_rank: i + 1, enrichment_evidence: {
+      ...expressionEvidence(context, review, id, { language_code, translation }),
+      ...(refs[i] ? { sense_ref: refs[i] } : {}),
+      ...(sense?.address ? { sense_address: sense.address } : {}) } };
+  })).flat();
 }
 
 export function currentExpressionEvidence(row: any, id: string, currentContext?: string | null): boolean {

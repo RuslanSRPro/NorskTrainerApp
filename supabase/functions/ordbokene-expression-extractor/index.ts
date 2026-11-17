@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { conceptLabel } from '../_shared/ordbokene-concepts.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,7 +19,7 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function renderContent(node: any): string | null {
+export function renderContent(node: any): string | null {
   const content = node?.content;
 
   if (typeof content !== 'string') return null;
@@ -35,8 +36,12 @@ function renderContent(node: any): string | null {
         return item.text ?? '$';
       }
 
+      // C-1117-08 (agreed 17.11.2026): a label is read by the concept snapshot (its expansion); an unknown code stays
+      // visible as [code], as before. The original code stays in the saved payload of the sub-article.
       if (item.type_ === 'entity') {
-        return item.text ?? `[${item.id}]`;
+        if (typeof item.text === 'string') return item.text;
+        const label = conceptLabel(String(item.id ?? ''));
+        return label.role === 'unknown' ? `[${item.id}]` : label.text;
       }
 
       if (item.type_ === 'article_ref') {
@@ -101,7 +106,7 @@ function collectSubArticles(node: unknown, out: any[] = []): any[] {
   return out;
 }
 
-function collectExamples(node: unknown, out: string[] = []): string[] {
+export function collectExamples(node: unknown, out: string[] = []): string[] {
   if (!node || typeof node !== 'object') return out;
 
   if (Array.isArray(node)) {
@@ -123,12 +128,22 @@ function collectExamples(node: unknown, out: string[] = []): string[] {
   return out;
 }
 
-function collectFirstExplanation(node: unknown): string | null {
+// C-1117-08: an explanation of only references ("jf." + article refs, or a bare ref) is not a definition
+function referenceOnly(node: any): boolean {
+  return typeof node?.content === 'string' && Array.isArray(node.items) && node.content.replace(/\$/g, '').trim() === '' &&
+    node.items.some((i: any) => i?.type_ === 'article_ref') &&
+    node.items.every((i: any) => i?.type_ === 'article_ref' ||
+      (i?.type_ === 'entity' && conceptLabel(String(i.id ?? '')).role === 'reference'));
+}
+
+// C-1117-08: the expression's OWN first explanation: a nested sub-article (an expression of this expression) is not
+// entered, and a reference-only explanation is skipped
+export function collectFirstExplanation(node: unknown, nested = false): string | null {
   if (!node || typeof node !== 'object') return null;
 
   if (Array.isArray(node)) {
     for (const item of node) {
-      const found = collectFirstExplanation(item);
+      const found = collectFirstExplanation(item, nested);
       if (found) return found;
     }
     return null;
@@ -136,13 +151,15 @@ function collectFirstExplanation(node: unknown): string | null {
 
   const obj = node as any;
 
-  if (obj.type_ === 'explanation') {
+  if (obj.type_ === 'sub_article' && nested) return null;
+
+  if (obj.type_ === 'explanation' && !referenceOnly(obj)) {
     const rendered = renderContent(obj);
     if (rendered) return rendered;
   }
 
   for (const value of Object.values(obj)) {
-    const found = collectFirstExplanation(value);
+    const found = collectFirstExplanation(value, true);
     if (found) return found;
   }
 

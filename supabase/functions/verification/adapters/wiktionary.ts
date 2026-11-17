@@ -10,6 +10,10 @@ import {
   type SourceLookupResult,
 } from './shared.ts';
 import { basePos, posScope, type PosScope, type PosScopedLookup } from './pos-scope.ts';
+import { parseWiktionarySenses, type SourceSense } from '../../_shared/source-senses.ts';
+
+// C-1116-19: senses parsed from the no.wiktionary page of this request, by page url (read by checkWiktionaryLive)
+const noDomainSenses = new Map<string, SourceSense[]>();
 
 // D10 15.10.2026 (agreed, step B): only the Bokmål section counts.
 //   no.wiktionary: language section "Norsk" / "Bokmål" (not "Nynorsk");
@@ -96,6 +100,9 @@ export async function checkWiktionaryLive(
   ]);
 
   const no = noResult.status === 'fulfilled' ? noResult.value : null;
+  // C-1116-19: the senses of the Norwegian page (no.wiktionary only)
+  const senses = noDomainSenses.get(noUrl) ?? [];
+  noDomainSenses.delete(noUrl);
   const en = enResult.status === 'fulfilled' ? enResult.value : null;
 
   const qualityRank: Partial<Record<EvidenceQuality, number>> = {
@@ -141,6 +148,8 @@ export async function checkWiktionaryLive(
 
   return {
     ...winner,
+    // C-1117-02: the records come from the no. page - only when that domain gave the result
+    ...(senses.length && noRank >= enRank ? { senses } : {}),
     source: 'Wiktionary',
     evidence_label: `Wiktionary (${noRank >= enRank ? 'no.' : 'en.'} domain): ${
       winner.evidence_label
@@ -194,6 +203,9 @@ async function checkWiktionaryDomain(
     );
   }
 
+  if (isNoDomain) {
+    try { noDomainSenses.set(url, parseWiktionarySenses(html, query).slice(0, 12)); } catch { noDomainSenses.delete(url); }
+  }
   const text = normalizeHtmlText(html);
 
   const isSearchPage =

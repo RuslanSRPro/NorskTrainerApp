@@ -171,6 +171,9 @@ type Lexeme360Data = {
   pos: string;
   translation_ua?: string;
   translation_en?: string;
+  // C-1117-06: a second AI translation (another sense of the same basis), shown after the first
+  translation_ua_2?: string;
+  translation_en_2?: string;
   translation_no?: string;
   cefr_level?: string | null;
   frequency_rank?: number | null;
@@ -203,6 +206,22 @@ type TargetMeta = {
 
 function normalizeText(value: unknown): string {
   return String(value ?? '').trim();
+}
+
+// C-1117-06: "first; second" when a second translation of another sense exists
+function withSecondTranslation(first?: string, second?: string) {
+  const a = normalizeText(first);
+  const b = normalizeText(second);
+  return a && b && a.toLocaleLowerCase() !== b.toLocaleLowerCase() ? `${a}; ${b}` : a;
+}
+
+// C-1117-06: the rank-2 AI translation, only when the shown translation IS the rank-1 AI translation of these rows
+function secondAiTranslation(rows: any[], lang: string, shown: string): string {
+  const ai = rows.filter((row: any) => row.language_code === lang && row.source === 'ai_fallback');
+  const first = ai.find((row: any) => row.translation_rank === 1);
+  const second = ai.find((row: any) => row.translation_rank === 2);
+  if (!first || !second || !shown) return '';
+  return normalizeText(first.translation).toLocaleLowerCase() === shown.toLocaleLowerCase() ? normalizeText(second.translation) : '';
 }
 
 function resolveLang(
@@ -548,6 +567,21 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
   if (targetLexemeIds.length > 0) {
     const targetTranslations: any[] = [];
     const targetExamples: any[] = [];
+    // C-1117-06: the AI rows of the expressions themselves (rank 1 and 2), for a second translation of another sense
+    const expressionIds = expressionRows.map((row) => normalizeText(row.expression_id)).filter(Boolean);
+    const expressionAiRows = (async () => {
+      const rows: any[] = [];
+      for (let offset = 0; offset < expressionIds.length; offset += 150) {
+        const { data: chunk, error } = await supabase.from('entity_translations')
+          .select('expression_id, language_code, translation, translation_rank, source')
+          .in('expression_id', expressionIds.slice(offset, offset + 150))
+          .eq('source', 'ai_fallback').eq('translation_type', 'expression_primary')
+          .in('translation_rank', [1, 2]);
+        if (error) { console.error('Lexeme360 second translations failed:', error); break; }
+        rows.push(...(chunk ?? []));
+      }
+      return rows;
+    })();
     // Both canonical RPCs reject more than 200 IDs. Keep each family page
     // below the limit while preserving the response for every expression.
     for (let offset = 0; offset < targetLexemeIds.length; offset += 150) {
@@ -591,6 +625,7 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
       }
     }
 
+    const secondRows = await expressionAiRows;
     relations = expressionRows
       .map((row, index) => {
         // id самого RelatedItem — это lexeme_id (используется для открытия
@@ -615,12 +650,15 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
         if (isDeletedOrObsoleteStatus((row as any).status)) return null;
 
         const translation = translationMap.get(id) ?? { uk: '', en: '' };
+        const ownAiRows = secondRows.filter((tr: any) => normalizeText(tr.expression_id) === expressionKey);
 
         return {
           id,
           lemma: expressionLemma,
           translation_ua: translation.uk,
           translation_en: translation.en,
+          translation_ua_2: secondAiTranslation(ownAiRows, 'uk', normalizeText(translation.uk)),
+          translation_en_2: secondAiTranslation(ownAiRows, 'en', normalizeText(translation.en)),
           pos: normalizeText(row.pos) || 'expression',
           expressionId: expressionKey,
           example: exampleMap.get(id)?.text || '',
@@ -705,6 +743,8 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
     pos: (data as any).pos,
     translation_ua: ukTranslation,
     translation_en: enTranslation,
+    translation_ua_2: secondAiTranslation(translations.filter((row: any) => row.translation_type === 'primary'), 'uk', ukTranslation),
+    translation_en_2: secondAiTranslation(translations.filter((row: any) => row.translation_type === 'primary'), 'en', enTranslation),
     translation_no: '',
     cefr_level: (data as any).cefr_level ?? null,
     frequency_rank: (data as any).frequency_rank ?? null,
@@ -982,7 +1022,8 @@ function Lexeme360Content({
   const displayLemma = displayLemmaWithInfinitiveMarker(data?.lemma || lemma, posLabel);
   // Root translations: Ukrainian and English, as on the carousel cards.
   const coreTranslation = data
-    ? [...new Set([normalizeText(data.translation_ua), normalizeText(data.translation_en)].filter(Boolean))].join('\n')
+    ? [...new Set([withSecondTranslation(data.translation_ua, data.translation_ua_2),
+        withSecondTranslation(data.translation_en, data.translation_en_2)].filter(Boolean))].join('\n')
       || pickLexemeTranslation(data, lang)
     : '';
   const headerExample = data?.examples?.[0]?.text || '';

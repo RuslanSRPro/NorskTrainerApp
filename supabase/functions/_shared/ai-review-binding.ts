@@ -3,6 +3,9 @@ export const AI_QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 // D10 11.11.2026 (agreed): a word's retry is reviewed by OpenAI (gpt-6-luna), the first attempt by Gemini.
 export const AI_REVIEW_PROVIDERS: unknown[] = ['gemini', 'openai'];
 const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+// C-1117-06 (decided 17.11.2026): a reviewed answer has one translation per language, or two (main sense first,
+// then a second sense). A row is bound to one of them; only the rank-1 row (the first value) counts for readiness.
+const proposedValues = (v: unknown): v is string[] => Array.isArray(v) && v.length >= 1 && v.length <= 2 && v.every(nonempty);
 const norm = (v: unknown) => typeof v === 'string' ? v.trim().toLowerCase() : '';
 
 export function createTranslationBinding(context: string, review: any,
@@ -17,8 +20,7 @@ export function createTranslationBinding(context: string, review: any,
       !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at)) ||
       JSON.stringify(proposal?.context) !== JSON.stringify(source) ||
       !Array.isArray(proposal?.missing) || !proposal.missing.includes(field) ||
-      !Array.isArray(values) || values.length !== 1 || !nonempty(values[0]) ||
-      values[0].trim() !== identity.value.trim() || !nonempty(identity.lexemeId) ||
+      !proposedValues(values) || !values.some((x) => x.trim() === identity.value.trim()) || !nonempty(identity.lexemeId) ||
       source.dictionary !== 'bm' || !nonempty(source.lemma) || !nonempty(source.pos) ||
       !/^\d+$/.test(String(source.article_id)) || !Array.isArray(source.definitions) ||
       !source.definitions.some(nonempty)) throw new Error('AI_REVIEWED_CONTENT_MISMATCH');
@@ -68,7 +70,7 @@ export function boundAiReviewReason(entity: {entity_id: string; lemma: string; p
       JSON.stringify(context.examples) !== JSON.stringify(s.examples) ||
       JSON.stringify(context.translation_constraints ?? []) !== JSON.stringify(s.translation_constraints ?? []) ||
       (!Array.isArray(r.approved_proposal.missing) || !r.approved_proposal.missing.includes(field)) ||
-      !Array.isArray(values) || values.length !== 1 || !nonempty(values[0]) || values[0].trim() !== b.value)
+      !proposedValues(values) || values[0].trim() !== b.value)
     return 'AI_REVIEW_PROPOSAL_MISMATCH';
   return null;
 }
@@ -146,8 +148,7 @@ function createNoArticleTranslationBinding(source: any, review: any,
       !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at)) ||
       JSON.stringify(proposal?.context) !== JSON.stringify(source) ||
       !Array.isArray(proposal?.missing) || !proposal.missing.includes(field) ||
-      !Array.isArray(values) || values.length !== 1 || !nonempty(values[0]) ||
-      values[0].trim() !== identity.value.trim() || !nonempty(identity.lexemeId) ||
+      !proposedValues(values) || !values.some((x) => x.trim() === identity.value.trim()) || !nonempty(identity.lexemeId) ||
       source.basis !== NO_ARTICLE_BASIS || source.article_id !== null ||
       !nonempty(source.lemma) || !nonempty(source.pos))
     throw new Error('AI_REVIEWED_CONTENT_MISMATCH: PROPOSAL_OR_IDENTITY_MISMATCH');
@@ -195,7 +196,7 @@ function noArticleReviewReason(entity: {entity_id: string; lemma: string; pos: s
       !sameSources(context.publication_evidence, s.publication_evidence) ||
       context.basis_note !== s.basis_note || context.basis_step !== s.basis_step ||
       (!Array.isArray(r.approved_proposal.missing) || !r.approved_proposal.missing.includes(field)) ||
-      !Array.isArray(values) || values.length !== 1 || !nonempty(values[0]) || values[0].trim() !== b.value)
+      !proposedValues(values) || values[0].trim() !== b.value)
     return 'AI_REVIEW_PROPOSAL_MISMATCH';
   return null;
 }

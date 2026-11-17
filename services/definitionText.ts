@@ -80,3 +80,18 @@ export function pickDefinitionHint(rows: DefinitionRow[], appLang: string | null
   }
   return null;
 }
+
+// C-1116-16 (decided 16.11.2026, variant b): the Norwegian definition of the source is always shown first; the
+// definition in the app language (Lexin uk / en) under it, when there is one. App language Norwegian: only nb.
+export type DefinitionBlocks = {
+  norwegian: string[] | null;
+  local: { items: string[]; lang: 'uk' | 'en' } | null;
+};
+
+export function pickDefinitionBlocks(rows: DefinitionRow[], appLang: string | null | undefined): DefinitionBlocks | null {
+  const target = TARGET[String(appLang ?? 'ua')] ?? 'uk';
+  const nb = itemsOf(rows, 'nb');
+  const own = target === 'nb' ? [] : itemsOf(rows, target);
+  if (!nb.length && !own.length) return null;
+  return { norwegian: nb.length ? nb : null, local: own.length ? { items: own, lang: target as 'uk' | 'en' } : null };
+}

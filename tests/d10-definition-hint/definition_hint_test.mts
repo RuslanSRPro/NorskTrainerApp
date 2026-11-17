@@ -43,3 +43,21 @@ test('nothing -> null (no block)', () => {
   assert.equal(pickDefinitionHint([], 'ua'), null);
   assert.equal(pickDefinitionHint([{ lang: 'uk', text: ' ^ ^ ' }], 'ua'), null);
 });
+
+// C-1116-16 (variant b): Norwegian definition first, the app-language one under it
+import { pickDefinitionBlocks } from '../../services/definitionText.ts';
+test('blocks ua: nb first, uk under it', () => {
+  const b = pickDefinitionBlocks(gammel, 'ua')!;
+  assert.equal(b.norwegian![0], 'som har en viss alder');
+  assert.equal(b.local!.lang, 'uk'); assert.equal(b.local!.items[0], 'який досяг певного віку');
+});
+test('blocks: only nb (new Lexin entry without Ukrainian) -> no local block', () => {
+  const b = pickDefinitionBlocks([{ lang: 'nb', text: 'bruke, benytte' }], 'ua')!;
+  assert.deepEqual(b.norwegian, ['bruke, benytte']); assert.equal(b.local, null);
+});
+test('blocks: only uk -> local block, no Norwegian', () => {
+  const b = pickDefinitionBlocks([{ lang: 'uk', text: 'вирішувати' }], 'ua')!;
+  assert.equal(b.norwegian, null); assert.deepEqual(b.local!.items, ['вирішувати']);
+});
+test('blocks no: Norwegian only', () => assert.equal(pickDefinitionBlocks(gammel, 'no')!.local, null));
+test('blocks: nothing -> null', () => assert.equal(pickDefinitionBlocks([], 'ua'), null));

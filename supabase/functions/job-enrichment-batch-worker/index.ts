@@ -508,6 +508,17 @@ async function residueAttempts(jobId: string, chain: Chain, ids: string[]) {
   return attempts;
 }
 
+// C-1117-04: the usage context of each card from its job item (the first occurrence of the card in this page)
+function usageContextsOf(items: any[], key: 'lexeme_id' | 'expression_id'): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const item of items) {
+    const id = item?.[key];
+    const usage = item?.result_summary?.usage_context;
+    if (id && usage && !(id in out)) out[id] = usage;
+  }
+  return out;
+}
+
 // D10 15.10.2026: review rejections (after the one retry in ai-enrichment-worker).
 // D10 17.10.2026: + pos_mismatch_filtered (an answer of another part of speech,
 // nothing written; ai-enrichment-worker marks the word "for review").
@@ -901,7 +912,7 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
 async function enqueueLexemeTranslationEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
-    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
     .eq('job_id', jobId)
     .eq('current_stage', 'semantic_audit')
     .not('lexeme_id', 'is', null)
@@ -1020,7 +1031,8 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   const partStats = await Promise.all(parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
-      expression_ids:selected.map((item)=>item.expression_id),dry_run:false,audit_rewrite_ai:true}, 40000)})));
+      expression_ids:selected.map((item)=>item.expression_id),dry_run:false,audit_rewrite_ai:true,
+      usage_contexts:usageContextsOf(selected,'expression_id')}, 40000)})));
   const stats = partStats.reduce((sum, s) => ({
     successful: sum.successful + s.successful, failed: sum.failed + s.failed,
     retryable: sum.retryable + s.retryable, permanent: sum.permanent + s.permanent,
@@ -1038,7 +1050,7 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
 async function enqueueAuthoritativeEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
-    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
     .eq('job_id', jobId)
     .eq('current_stage', 'semantic_audit')
     .not('lexeme_id', 'is', null)
@@ -1089,7 +1101,7 @@ async function enqueueAuthoritativeEnrichment(jobId: string, offset: number, lim
 async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
-    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
     .eq('job_id', jobId)
     .eq('current_stage', 'semantic_audit')
     .not('lexeme_id', 'is', null)
@@ -1111,7 +1123,8 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
     identity:(item)=>item.lexeme_id as string,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
       // D10 26.10.2026 (agreed): audit rewrites earlier AI translations/examples
-      lexeme_ids:selected.map((item)=>item.lexeme_id),dry_run:false,audit_rewrite_ai:true})});
+      lexeme_ids:selected.map((item)=>item.lexeme_id),dry_run:false,audit_rewrite_ai:true,
+      usage_contexts:usageContextsOf(selected,'lexeme_id')})});
 
   return buildResult(items.length, stats, count, offset, limit);
 }
@@ -1124,7 +1137,7 @@ const LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS = 40000;
 async function enqueueLexinExampleTranslation(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
-    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
     .eq('job_id', jobId)
     .eq('current_stage', 'semantic_audit')
     .not('lexeme_id', 'is', null)
@@ -1314,7 +1327,7 @@ async function enqueueTranslationCanonicalization(
 async function enqueueFormsEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
-    .select('id, lexeme_id, normalized_lemma, surface_form, match_type', { count: 'exact' })
+    .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
     .eq('job_id', jobId)
     .eq('current_stage', 'semantic_audit')
     .not('lexeme_id', 'is', null)

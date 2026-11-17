@@ -36,6 +36,8 @@ const CHUNK = 150;
 // undefined: not asked yet; null: asked, no rating on the server
 const cache = new Map<string, ServerRating | null>();
 const queued = new Set<string>();
+// C-1116-16: the last read of these ids failed (offline): the popup does not wait for them
+const failed = new Set<string>();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let version = 0;
@@ -67,10 +69,10 @@ async function flush() {
         if (found.has(row.entity_id) && row.entity_type !== 'lexeme') continue;
         found.set(row.entity_id, { stars, rating: (row.rating ?? {}) as ServerRatingDetail });
       }
-      for (const id of chunk) cache.set(id, found.get(id) ?? null);
+      for (const id of chunk) { cache.set(id, found.get(id) ?? null); failed.delete(id); }
     } catch {
       // Unreadable (offline, table missing): keep "not asked", old calculation stays.
-      for (const id of chunk) cache.delete(id);
+      for (const id of chunk) { cache.delete(id); failed.add(id); }
     }
   }
   notify();
@@ -95,6 +97,22 @@ export function getCachedServerRating(id?: string | null): ServerRating | null |
 export function invalidateServerRatings(ids: Array<string | null | undefined>): void {
   for (const id of ids) if (id) cache.delete(String(id));
   prefetchServerRatings(ids);
+}
+
+// C-1116-16: a job changed cards (stage 1 done, job finished): every rating read so far is read again, so the
+// popup and the stars show the new verification without restarting the app
+export function invalidateAllServerRatings(): void {
+  const ids = [...cache.keys()];
+  cache.clear();
+  failed.clear();
+  prefetchServerRatings(ids);
+}
+
+// C-1116-16: true while the rating of this id is being read (not asked yet or re-read), false when it is known
+// (a rating, or "none on the server") or the read failed
+export function isServerRatingLoading(id?: string | null): boolean {
+  const key = String(id ?? '');
+  return UUID.test(key) && !cache.has(key) && !failed.has(key);
 }
 
 export function useServerRating(id?: string | null): ServerRating | null | undefined {

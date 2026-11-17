@@ -2,7 +2,7 @@
 // Norsk Trainer App — verification badge with localized evidence popup
 // Uses services/verification.ts as the single source of truth.
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -27,9 +27,9 @@ import {
 } from '@/services/verification';
 
 import type { AppLanguage } from '@/services/i18n';
-import { useServerRating, type ServerRatingDetail } from '@/services/serverStars';
+import { invalidateServerRatings, isServerRatingLoading, useServerRating, type ServerRatingDetail } from '@/services/serverStars';
 // D10 27.10.2026 (agreed): the dictionary definition at the top of the popup
-import { useDefinitionHint } from '@/services/definitionHint';
+import { useDefinitionBlocks } from '@/services/definitionHint';
 import { CardHelpContext } from '@/components/CardHelpContext';
 
 type Props = {
@@ -173,9 +173,9 @@ const STAR_LEVELS: Record<'ua' | 'en' | 'no', Record<number, { title: string; de
 
 // D10 27.10.2026 (agreed): definition block of the popup
 const DEFINITION_UI = {
-  ua: { title: 'Тлумачення', norwegian: 'норвезькою' },
-  en: { title: 'Definition', norwegian: 'in Norwegian' },
-  no: { title: 'Forklaring', norwegian: '' },
+  ua: { title: 'Тлумачення', norwegian: 'норвезькою', local: 'Українською', loading: 'Завантаження перевірки…' },
+  en: { title: 'Definition', norwegian: 'in Norwegian', local: 'In English', loading: 'Loading verification…' },
+  no: { title: 'Forklaring', norwegian: '', local: '', loading: 'Laster verifisering…' },
 } as const;
 
 const DETAIL_UI = {
@@ -749,8 +749,15 @@ export function VerificationBadge({
   const [showDetails, setShowDetails] = useState(false);
   const safeLang = normalizeLang(lang);
   const server = useServerRating(entityId);
+  // C-1116-16: the popup reads the rating again when it opens (the card may have changed since the list was
+  // shown) and shows "loading" instead of the old local calculation until the server answers
+  useEffect(() => {
+    if (modalVisible && entityId) invalidateServerRatings([entityId]);
+  }, [modalVisible, entityId]);
+  const serverLoading = modalVisible && isServerRatingLoading(entityId);
   // loaded only once the popup is opened (the list stays as fast as before)
-  const definition = useDefinitionHint(entityId, safeLang, modalVisible);
+  // C-1116-16 (variant b): Norwegian definition of the source first, the app-language one under it
+  const definition = useDefinitionBlocks(entityId, safeLang, modalVisible);
   const starLevel = server ? STAR_LEVELS[safeLang][server.stars] : undefined;
   const basisLine = server ? ratingBasisLine(server.rating, evidence, safeLang) : null;
 
@@ -824,16 +831,21 @@ export function VerificationBadge({
         <View style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setModalVisible(false)} />
           <View style={styles.popup}>
-            <View style={[styles.popupHeader, { backgroundColor: verification.bg }]}>
-              <Stars count={verification.stars} color={verification.color} />
-
-              <Text style={[styles.popupTier, { color: verification.color }]}>
-                {starLevel?.title ?? verification.label}
-              </Text>
+            <View style={[styles.popupHeader, { backgroundColor: serverLoading ? '#F1EFE8' : verification.bg }]}>
+              {serverLoading ? (
+                <Text style={[styles.popupTier, { color: '#5F5E5A' }]}>{DEFINITION_UI[safeLang].loading}</Text>
+              ) : (
+                <>
+                  <Stars count={verification.stars} color={verification.color} />
+                  <Text style={[styles.popupTier, { color: verification.color }]}>
+                    {starLevel?.title ?? verification.label}
+                  </Text>
+                </>
+              )}
 
               {lemma ? <Text style={styles.popupLemma}>«{lemma}»</Text> : null}
               {/* C-1114-19: what gave the level, right under the stars */}
-              {basisLine ? <Text style={styles.popupLemma}>{basisLine}</Text> : null}
+              {basisLine && !serverLoading ? <Text style={styles.popupLemma}>{basisLine}</Text> : null}
             </View>
 
             <ScrollView
@@ -847,19 +859,29 @@ export function VerificationBadge({
                 <View style={styles.definitionBox}>
                   <Text style={styles.sectionTitle}>
                     {DEFINITION_UI[safeLang].title}
-                    {definition.isFallback && DEFINITION_UI[safeLang].norwegian ? ` · ${DEFINITION_UI[safeLang].norwegian}` : ''}
+                    {definition.norwegian && DEFINITION_UI[safeLang].norwegian ? ` · ${DEFINITION_UI[safeLang].norwegian}` : ''}
                   </Text>
-                  {definition.items.map((item, index) => (
-                    <Text key={`${index}-${item}`} style={styles.definitionItem}>
-                      {definition.items.length > 1 ? `• ${item}` : item}
+                  {(definition.norwegian ?? definition.local?.items ?? []).map((item, index, all) => (
+                    <Text key={`nb-${index}-${item}`} style={styles.definitionItem}>
+                      {all.length > 1 ? `• ${item}` : item}
                     </Text>
                   ))}
+                  {definition.norwegian && definition.local ? (
+                    <>
+                      <Text style={[styles.sectionTitle, { marginTop: 8 }]}>{DEFINITION_UI[safeLang].local}</Text>
+                      {definition.local.items.map((item, index, all) => (
+                        <Text key={`local-${index}-${item}`} style={styles.definitionItem}>
+                          {all.length > 1 ? `• ${item}` : item}
+                        </Text>
+                      ))}
+                    </>
+                  ) : null}
                 </View>
               ) : null}
 
               <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} />
               {/* C-1114-19: with the basis line under the stars the level text is not repeated here */}
-              {!basisLine ? (
+              {!basisLine && !serverLoading ? (
                 <Text style={styles.popupDescription}>
                   {starLevel?.desc ?? verification.description}
                 </Text>

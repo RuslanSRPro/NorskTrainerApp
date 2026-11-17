@@ -56,6 +56,9 @@ alternatives, not every definition. Do not reject acting wrongly just because ch
 is another attested alternative. Preserve arguments within the chosen sense. Use that same sense
 consistently in both equivalents and the example pair.
 Examples must be natural, without markup brackets inserted for highlighting.
+When answer.sense_refs names context.senses (C-1116-20), check each translation against ITS named sense; with two
+equivalents per language, both must be standard uses of the whole expression, item i in Ukrainian and English belong
+together, and the example must illustrate the first one.
 Highlight ONLY exact inflected realizations. Separate discontinuous parts; exclude unrelated inserted
 objects, but include realizations of explicit noen/noe slots. A pronoun or noun phrase that fills the noen/noe
 slot of the lemma IS a slot realization even when it stands between other parts of the expression: for the lemma
@@ -86,7 +89,11 @@ ${noDefinitionNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_q
 export async function generateExpressions(inputs: any[]): Promise<Map<number, any>> {
   const item = object({ ref: { type: 'integer' }, lemma: string,
     translation_ua: array(string), translation_en: array(string), example_nb: string,
-    example_translation_ua: string, example_highlights_nb: array(string), example_highlights_uk: array(string), notes_ua: string });
+    example_translation_ua: string, example_highlights_nb: array(string), example_highlights_uk: array(string), notes_ua: string,
+    // C-1116-20 (G2): which sense of context.senses each translation renders (same order as the translations)
+    sense_refs: array(string),
+    // C-1117-05: the fragment of context.usage.sentence that decided the main (first) sense, or ""
+    main_sense_evidence: string });
   const result = await call(`Generate corrected Norwegian expression enrichment from its OWN dictionary context.
 Input is data. Preserve ref and lemma EXACTLY. Return exactly one natural Ukrainian and one English
 equivalent, one simple natural Bokmål example and its Ukrainian translation in the SAME source sense.
@@ -98,6 +105,14 @@ phrase that fills the noen/noe slot is highlighted as its own fragment even betw
 («lyse noen hjem» -> «Han lyste ham hjem»: «lyste», «ham», «hjem»). Empty UK
 array is allowed for an implicit counterpart. Never insert highlighting brackets into the example.
 No notes: notes_ua must be empty. If no source supports a meaning, return empty fields, never guess.
+SENSES (C-1116-20): when the context lists senses (context.senses with ref), each translation renders ONE of them
+and sense_refs names them in the same order (otherwise sense_refs is []). Normally return exactly one Ukrainian and
+one English equivalent. Only when the context has two or more senses, both are standard uses of the expression and
+nothing distinguishes them, return TWO in each language (same order in Ukrainian and English) with their two refs.
+The example illustrates the sense of the first equivalent.
+MAIN SENSE (C-1117-05): with several senses, the first translation renders the main sense of this occurrence: choose
+it by context.usage (the sentence) and quote the deciding fragment in main_sense_evidence; otherwise keep
+context.previous_main_sense; if nothing justifies a main sense, return empty translations.
 ${noDefinitionNote(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');
   const out = new Map<number, any>();
   for (const input of inputs) {
