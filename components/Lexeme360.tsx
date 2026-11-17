@@ -123,6 +123,8 @@ const CEFR_COLORS: Record<string, string> = {
 
 type RelatedItem = Lexeme360CarouselItem & {
   expression_subtype?: string;
+  // C-1117-12: the checked category of the expression (expression_catalog.category)
+  expression_category?: string;
   source_system?: 'expression_catalog' | 'authoritative_semantic_relations';
 };
 
@@ -732,6 +734,22 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
 
   relations = dedupeRelationsByIdentity([...relations, ...candidateRelations]);
 
+  // C-1117-12 (agreed 17.11.2026): the category of each expression - a proverb is hidden in the family unless the
+  // setting "show proverbs" is on, and then shown with its own label
+  const categoryIds = [...new Set(relations.map((r) => normalizeText((r as any).expressionId)).filter(Boolean))];
+  if (categoryIds.length) {
+    const { data: categories, error: categoryError } = await supabase.rpc('get_expression_categories_v1', {
+      p_expression_ids: categoryIds.slice(0, 300),
+    });
+    if (categoryError) console.error('Lexeme360 expression categories failed:', categoryError);
+    const categoryById = new Map(((categories ?? []) as any[])
+      .map((row) => [normalizeText(row.expression_id), normalizeText(row.category)]));
+    relations = relations.map((r) => {
+      const category = categoryById.get(normalizeText((r as any).expressionId));
+      return category ? { ...r, expression_category: category } : r;
+    });
+  }
+
   const vf = forms?.verb_forms ?? {};
   const nf = forms?.noun_forms ?? {};
   const af = forms?.adjective_forms ?? {};
@@ -947,9 +965,14 @@ function getGrammarRows(
 function getMeaningExtensions(
   data: Lexeme360Data | null,
   learnedRelationIds: Set<string>,
+  showProverbs = false,
 ) {
-  return (data?.relations ?? []).map((relation) => ({
+  // C-1117-12: proverbs only with the setting on, then labelled as proverbs
+  return (data?.relations ?? [])
+    .filter((relation) => showProverbs || relation.expression_category !== 'proverb')
+    .map((relation) => ({
     ...relation,
+    ...(relation.expression_category === 'proverb' ? { relation_type: 'proverb' } : {}),
     lemma: displayLemmaWithInfinitiveMarker(relation.lemma, relation.pos),
     learned: (relation as any).learned || learnedRelationIds.has(relation.id),
   }));
@@ -1005,9 +1028,10 @@ function Lexeme360Content({
   onAddToLearning?: (id: string) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { show_proverbs } = useSettingsStore();
   const meaningExtensions = useMemo(
-    () => getMeaningExtensions(data, learnedRelationIds),
-    [data, learnedRelationIds],
+    () => getMeaningExtensions(data, learnedRelationIds, show_proverbs),
+    [data, learnedRelationIds, show_proverbs],
   );
 
   const hasContent = Boolean(data && meaningExtensions.length > 0);

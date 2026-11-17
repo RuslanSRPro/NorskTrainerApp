@@ -1047,6 +1047,13 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
 // ----------------------------------------------------------------------------
 // Authoritative verification (lexemes) + AI-fallback
 // ----------------------------------------------------------------------------
+// C-1117-10 (agreed 17.11.2026): for a WORD the authoritative worker only fetched the Ordbokene article again with
+// force_refresh (the "ordbokene" chain of this job has already fetched and processed it), called NAOB without an
+// expression lemma (always refused: "expression_lemma is required") and promoted nothing (promotion is for
+// expressions only); nothing it returned was stored. The call is switched off; every item is recorded as done, so
+// the chain order, the job state and the progress stay as they were. true = the old behaviour.
+const AUTHORITATIVE_LEXEME_CALL_ENABLED = false;
+
 async function enqueueAuthoritativeEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
@@ -1087,7 +1094,10 @@ async function enqueueAuthoritativeEnrichment(jobId: string, offset: number, lim
     }
   }
 
-  const stats = await runChunked(items, CONCURRENCY, (item) => {
+  const stats = await runChunked(items, CONCURRENCY, async (item) => {
+    if (!AUTHORITATIVE_LEXEME_CALL_ENABLED) {
+      return { ok: true, status: 200, data: { skipped_call: 'C-1117-10', reason: 'duplicate of the ordbokene chain' } };
+    }
     const lemma = item.normalized_lemma ?? item.surface_form;
     return callWorkerJson('authoritative-enrichment-pipeline-worker', { item_type: 'lexeme', lemma, lexeme_id: item.lexeme_id,
       pos: posByLexeme.get(item.lexeme_id) ?? undefined,

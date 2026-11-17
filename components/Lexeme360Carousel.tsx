@@ -182,6 +182,10 @@ function relationLabel(type: string, lang: AppLanguage) {
   if (type === 'contextual_synonym') {
     return lang === 'ua' ? 'Синонім у контексті' : lang === 'no' ? 'Synonym i kontekst' : 'Synonym in context';
   }
+  // C-1117-12: a proverb shown in the family (setting on) carries its own label
+  if (type === 'proverb') {
+    return lang === 'ua' ? "Прислів'я" : lang === 'no' ? 'Ordtak' : 'Proverb';
+  }
   if (lang === 'ua') return 'Новий сенс';
   if (lang === 'no') return 'Ny betydning';
   return 'New meaning';

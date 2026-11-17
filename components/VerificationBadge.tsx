@@ -173,9 +173,9 @@ const STAR_LEVELS: Record<'ua' | 'en' | 'no', Record<number, { title: string; de
 
 // D10 27.10.2026 (agreed): definition block of the popup
 const DEFINITION_UI = {
-  ua: { title: 'Тлумачення', norwegian: 'норвезькою', local: 'Українською', loading: 'Завантаження перевірки…' },
-  en: { title: 'Definition', norwegian: 'in Norwegian', local: 'In English', loading: 'Loading verification…' },
-  no: { title: 'Forklaring', norwegian: '', local: '', loading: 'Laster verifisering…' },
+  ua: { title: 'Тлумачення', norwegian: 'норвезькою', local: 'Українською', loading: 'Завантаження перевірки…', none: 'Перевірки ще немає' },
+  en: { title: 'Definition', norwegian: 'in Norwegian', local: 'In English', loading: 'Loading verification…', none: 'Not checked yet' },
+  no: { title: 'Forklaring', norwegian: '', local: '', loading: 'Laster verifisering…', none: 'Ikke sjekket ennå' },
 } as const;
 
 const DETAIL_UI = {
@@ -755,6 +755,12 @@ export function VerificationBadge({
     if (modalVisible && entityId) invalidateServerRatings([entityId]);
   }, [modalVisible, entityId]);
   const serverLoading = modalVisible && isServerRatingLoading(entityId);
+  // C-1117-09 (agreed 17.11.2026): only the server rating is shown. The old in-app calculation from the stored
+  // evidence (an outdated report) is never shown: the badge is grey while the rating loads or when the server has
+  // none, and the popup says "loading" / "not checked yet".
+  const ratingLoading = isServerRatingLoading(entityId);
+  const NEUTRAL = { dot: '#B4B2A9', color: '#5F5E5A', bg: '#F1EFE8' };
+  const neutralLabel = ratingLoading ? DEFINITION_UI[safeLang].loading : DEFINITION_UI[safeLang].none;
   // loaded only once the popup is opened (the list stays as fast as before)
   // C-1116-16 (variant b): Norwegian definition of the source first, the app-language one under it
   const definition = useDefinitionBlocks(entityId, safeLang, modalVisible);
@@ -773,8 +779,6 @@ export function VerificationBadge({
     },
     safeLang
   );
-  const searchSuggestions = normalizeEvidence(evidence)
-    .filter(([, item]) => item.quality === 'search_page_match');
 
   // ФИКС: раньше badge был просто цветной точкой 10px (size='sm') почти
   // без отступов (paddingHorizontal: 0 для badgeSm) — реальная область
@@ -787,6 +791,8 @@ export function VerificationBadge({
   // hitSlop расширяет тач-таргет до Apple HIG-минимума (44×44), не меняя
   // визуальный размер самого бейджа.
   const iconSize = size === 'sm' ? 26 : 32;
+  const shown = server ? { dot: verification.dot, color: verification.color, label: verification.label }
+    : { dot: NEUTRAL.dot, color: NEUTRAL.color, label: neutralLabel };
 
   return (
     <>
@@ -794,7 +800,7 @@ export function VerificationBadge({
         onPress={() => setModalVisible(true)}
         style={styles.badge}
         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        accessibilityLabel={`${tr('accessibilityPrefix', safeLang)}: ${verification.label}. ${tr('accessibilitySuffix', safeLang)}`}
+        accessibilityLabel={`${tr('accessibilityPrefix', safeLang)}: ${shown.label}. ${tr('accessibilitySuffix', safeLang)}`}
         activeOpacity={0.7}
       >
         <View
@@ -804,19 +810,19 @@ export function VerificationBadge({
               width: iconSize,
               height: iconSize,
               borderRadius: iconSize / 2,
-              backgroundColor: `${verification.dot}26`,
-              borderColor: `${verification.dot}55`,
+              backgroundColor: `${shown.dot}26`,
+              borderColor: `${shown.dot}55`,
             },
           ]}
         >
-          <Text style={{ fontSize: iconSize * 0.5, color: verification.dot }}>
+          <Text style={{ fontSize: iconSize * 0.5, color: shown.dot }}>
             💡
           </Text>
         </View>
 
         {size === 'md' ? (
-          <Text style={[styles.badgeLabel, { color: verification.color }]}>
-            {verification.label}
+          <Text style={[styles.badgeLabel, { color: shown.color }]}>
+            {shown.label}
           </Text>
         ) : null}
       </TouchableOpacity>
@@ -831,9 +837,11 @@ export function VerificationBadge({
         <View style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setModalVisible(false)} />
           <View style={styles.popup}>
-            <View style={[styles.popupHeader, { backgroundColor: serverLoading ? '#F1EFE8' : verification.bg }]}>
-              {serverLoading ? (
-                <Text style={[styles.popupTier, { color: '#5F5E5A' }]}>{DEFINITION_UI[safeLang].loading}</Text>
+            <View style={[styles.popupHeader, { backgroundColor: serverLoading || !server ? NEUTRAL.bg : verification.bg }]}>
+              {serverLoading || !server ? (
+                <Text style={[styles.popupTier, { color: NEUTRAL.color }]}>
+                  {serverLoading ? DEFINITION_UI[safeLang].loading : DEFINITION_UI[safeLang].none}
+                </Text>
               ) : (
                 <>
                   <Stars count={verification.stars} color={verification.color} />
@@ -881,9 +889,9 @@ export function VerificationBadge({
 
               <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} />
               {/* C-1114-19: with the basis line under the stars the level text is not repeated here */}
-              {!basisLine && !serverLoading ? (
+              {!basisLine && !serverLoading && starLevel ? (
                 <Text style={styles.popupDescription}>
-                  {starLevel?.desc ?? verification.description}
+                  {starLevel.desc}
                 </Text>
               ) : null}
 
@@ -891,48 +899,8 @@ export function VerificationBadge({
                 <ServerRatingBlock stars={server.stars} rating={server.rating} lang={safeLang} evidence={evidence} />
               ) : null}
 
-              {/* D10 16.10.2026: with a server rating the previous evidence list stays, folded under "Details" */}
-              {/* C-1114-19 (decided 14.11): ONE report. The older evidence list (the second report, folded under
-                  "Details") is shown only for a card that has no server rating yet. */}
-              {!server ? (<>
-
-              {verification.foundSources.length > 0 ? (
-                <>
-                  <Text style={styles.sectionTitle}>
-                    {tr('confirmed_by', safeLang)}
-                  </Text>
-
-                  {verification.foundSources.map(([source, item]) => (
-                    <EvidenceRow
-                      key={source}
-                      source={source}
-                      item={item}
-                      lang={safeLang}
-                    />
-                  ))}
-                </>
-              ) : (
-                <Text style={styles.noEvidence}>
-                  {tr('no_evidence', safeLang)}
-                </Text>
-              )}
-
-              {searchSuggestions.map(([source, item]) => (
-                <EvidenceRow key={`suggestion-${source}`} source={source} item={item} lang={safeLang} />
-              ))}
-
-              {verification.sourceVerified ? (
-                <View style={styles.verifiedSummary}>
-                  <Text style={styles.verifiedLabel}>
-                    {tr('registered_in', safeLang)}
-                  </Text>
-
-                  <Text style={styles.verifiedValue}>
-                    {verification.sourceVerified}
-                  </Text>
-                </View>
-              ) : null}
-              </>) : null}
+              {/* C-1117-09 (agreed 17.11.2026): the old evidence list (in-app calculation, shown without a server
+                  rating) is removed: only the server rating is shown, "loading" / "not checked yet" otherwise. */}
             </ScrollView>
 
             <TouchableOpacity

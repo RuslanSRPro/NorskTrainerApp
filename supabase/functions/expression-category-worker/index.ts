@@ -16,12 +16,16 @@ const TIME_BUDGET_MS = 110_000;
 
 const CATEGORIES = [
   'idiom', 'fixed_expression', 'collocation', 'particle_verb', 'prepositional_verb', 'lexical_reflexive',
-  'reflexive_particle_verb', 'time_expression', 'conversation_phrase', 'discourse_marker', 'unsure',
+  'reflexive_particle_verb', 'time_expression', 'conversation_phrase', 'discourse_marker',
+  // C-1117-11 (agreed 17.11.2026): proverbs are their own category (label "Прислів'я"), never a noun family member
+  'proverb', 'unsure',
 ] as const;
 const CONFIDENCE = ['high', 'medium', 'low'] as const;
 
-type Item = { id: string; lemma: string; reason: string; gloss: string | null; translations: string | null };
-type Answer = { ref: number; category: string; confidence: string };
+// C-1117-11: nouns = the nouns the expression is bound to (lease v2); the AI says for each whether it is the core
+type Item = { id: string; lemma: string; reason: string; gloss: string | null; translations: string | null;
+  nouns?: Array<{ root_lexeme_id: string; lemma: string }> };
+type Answer = { ref: number; category: string; confidence: string; noun_core?: Array<{ noun: string; core: boolean }> };
 type Usage = { tokens_in: number | null; tokens_out: number | null; tokens_thought: number | null };
 
 function json(body: unknown, status = 200): Response {
@@ -33,6 +37,7 @@ export function buildPrompt(items: Item[]): string {
     const parts = [`${i + 1}. "${it.lemma}"`];
     if (it.gloss) parts.push(`dictionary definition: ${it.gloss}`);
     if (it.translations) parts.push(`translations: ${it.translations}`);
+    if (it.nouns?.length) parts.push(`nouns: ${it.nouns.map((n) => n.lemma).join(', ')}`);
     return parts.join(' | ');
   });
   return `You classify Norwegian Bokmål multiword expressions for a vocabulary app for learners.
@@ -47,10 +52,15 @@ For each numbered expression choose exactly ONE category:
 - time_expression: expression of time or frequency (en gang i blant, denne uken)
 - conversation_phrase: a spoken formula used as a whole utterance (god bedring, ingen årsak)
 - discourse_marker: a connector or text-structuring phrase (dessuten, på den ene siden, til og med)
+- proverb: a saying or proverb, usually a complete sentence stating a general truth or advice (brent barn skyr ilden, like barn leker best, kommer tid, kommer råd, øye for øye, tann for tann)
 - unsure: if none fits well or the item is not a real expression
 "noe", "noen", "seg" and [a|b] alternatives are placeholders in dictionary notation.
 Confidence: high / medium / low.
-Answer as JSON {"items":[{"ref":<number>,"category":"...","confidence":"..."}]} with one entry per number, nothing else.
+NOUN CORE: when an item lists "nouns", give noun_core with one entry per listed noun: core true when the
+expression's own meaning is built on that noun (for hånden, holde øye med, grønt lys, ta tiden, ekte vare); core
+false when the noun only occurs inside a proverb or saying, a name or title, or a longer phrase whose meaning is not
+about it (brent barn skyr ilden, Israels barn, bøkenes bok). Items without "nouns" get noun_core [].
+Answer as JSON {"items":[{"ref":<number>,"category":"...","confidence":"...","noun_core":[{"noun":"...","core":true}]}]} with one entry per number, nothing else.
 
 ${lines.join('\n')}`;
 }
@@ -67,6 +77,8 @@ function geminiSchema() {
             ref: { type: 'INTEGER' },
             category: { type: 'STRING', enum: [...CATEGORIES] },
             confidence: { type: 'STRING', enum: [...CONFIDENCE] },
+            noun_core: { type: 'ARRAY', items: { type: 'OBJECT', properties: { noun: { type: 'STRING' }, core: { type: 'BOOLEAN' } },
+              required: ['noun', 'core'] } },
           },
           required: ['ref', 'category', 'confidence'],
         },
@@ -88,8 +100,10 @@ function openaiSchema() {
             ref: { type: 'integer' },
             category: { type: 'string', enum: [...CATEGORIES] },
             confidence: { type: 'string', enum: [...CONFIDENCE] },
+            noun_core: { type: 'array', items: { type: 'object', properties: { noun: { type: 'string' }, core: { type: 'boolean' } },
+              required: ['noun', 'core'], additionalProperties: false } },
           },
-          required: ['ref', 'category', 'confidence'],
+          required: ['ref', 'category', 'confidence', 'noun_core'],
           additionalProperties: false,
         },
       },
@@ -167,7 +181,8 @@ async function run(jobId: string | null): Promise<Record<string, unknown>> {
   let maxBatches = 1;
   for (let b = 0; b < maxBatches; b++) {
     if (Date.now() - started > TIME_BUDGET_MS) break;
-    const { data, error } = await supabase.rpc('d10_expr_category_lease_v1', { p_limit: 25, p_job_id: jobId });
+    // C-1117-11: lease v2 = v1 plus the nouns of each item
+    const { data, error } = await supabase.rpc('d10_expr_category_lease_v2', { p_limit: 25, p_job_id: jobId });
     if (error) { summary.errors.push(`lease: ${error.message}`); break; }
     const lease = (data ?? {}) as Lease;
     const items = Array.isArray(lease.items) ? lease.items : [];
@@ -194,6 +209,20 @@ async function run(jobId: string | null): Promise<Record<string, unknown>> {
     });
     const { data: rec, error: recError } = await supabase.rpc('d10_expr_category_record_v1', { p_results: results, p_model: model });
     if (recError) { summary.errors.push(`record: ${recError.message}`); break; }
+    // C-1117-11: the noun-core answers (matched by the noun's lemma; a noun the AI did not answer stays undecided)
+    const coreResults = items.flatMap((it, i) => {
+      const a = byRef.get(i + 1);
+      if (!a || !it.nouns?.length || !Array.isArray(a.noun_core)) return [];
+      return it.nouns.flatMap((n) => {
+        const hit = a.noun_core!.find((c) => String(c?.noun ?? '').trim().toLowerCase() === n.lemma.trim().toLowerCase());
+        return hit && typeof hit.core === 'boolean'
+          ? [{ id: it.id, root_lexeme_id: n.root_lexeme_id, core: hit.core, confidence: a.confidence }] : [];
+      });
+    });
+    if (coreResults.length) {
+      const { error: coreError } = await supabase.rpc('d10_expr_noun_core_record_v1', { p_results: coreResults, p_model: model });
+      if (coreError) summary.errors.push(`noun_core: ${coreError.message}`);
+    }
     for (const [k, v] of Object.entries((rec?.outcomes ?? {}) as Record<string, number>)) {
       summary.outcomes[k] = (summary.outcomes[k] ?? 0) + Number(v);
     }

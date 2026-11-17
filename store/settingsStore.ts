@@ -21,6 +21,8 @@ import { getCurrentUserId } from '@/store/authStore';
 const TRAINING_LAYOUT_KEY = 'norsk_trainer_training_layout';
 // D10 05.11.2026: show contextual synonyms in the synonym window (local to this device, default off)
 const CONTEXTUAL_SYNONYMS_KEY = 'norsk_trainer_show_contextual_synonyms';
+// C-1117-12 (agreed 17.11.2026): show proverbs in the Lexeme 360 family (local to this device, default off)
+const PROVERBS_KEY = 'norsk_trainer_show_proverbs';
 const AUTO_SAVE_DELAY_MS = 450;
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -32,6 +34,10 @@ type SettingsState = UserSettings & {
   // D10 05.11.2026: clean synonyms are always shown; contextual ones only when this is on
   show_contextual_synonyms: boolean;
   setShowContextualSynonyms: (value: boolean) => void;
+
+  // C-1117-12: proverbs are hidden in the Lexeme 360 family unless this is on
+  show_proverbs: boolean;
+  setShowProverbs: (value: boolean) => void;
 
   loadSettings: () => Promise<void>;
   updateSetting: <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => void;
@@ -155,10 +161,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loading: false,
   saving: false,
   show_contextual_synonyms: false,
+  show_proverbs: false,
 
   setShowContextualSynonyms(value) {
     set({ show_contextual_synonyms: value });
     void AsyncStorage.setItem(CONTEXTUAL_SYNONYMS_KEY, value ? '1' : '0').catch(() => {});
+  },
+
+  setShowProverbs(value) {
+    set({ show_proverbs: value });
+    void AsyncStorage.setItem(PROVERBS_KEY, value ? '1' : '0').catch(() => {});
   },
 
   async loadSettings() {
@@ -183,6 +195,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const normalizedSettings = normalizeSettings(settings, userId);
       const storedLayout = await AsyncStorage.getItem(TRAINING_LAYOUT_KEY);
       const storedContextual = await AsyncStorage.getItem(CONTEXTUAL_SYNONYMS_KEY).catch(() => null);
+      const storedProverbs = await AsyncStorage.getItem(PROVERBS_KEY).catch(() => null);
 
       const trainingLayout: TrainingLayout =
         storedLayout === 'sentence_first'
@@ -194,6 +207,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         preferred_user: userId,
         training_layout: trainingLayout,
         show_contextual_synonyms: storedContextual === '1',
+        show_proverbs: storedProverbs === '1',
         loading: false,
       });
 

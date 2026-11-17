@@ -12,6 +12,7 @@ import { SettingsNotificationsSection } from '@/components/settings/SettingsNoti
 import { SettingsProfileSection } from '@/components/settings/SettingsProfileSection';
 import { SettingsPronunciationSection } from '@/components/settings/SettingsPronunciationSection';
 import { SettingsSynonymsSection } from '@/components/settings/SettingsSynonymsSection';
+import { SettingsExpressionsSection } from '@/components/settings/SettingsExpressionsSection';
 import { SettingsTrainingSection } from '@/components/settings/SettingsTrainingSection';
 import { SettingsWallpaperSection } from '@/components/settings/SettingsWallpaperSection';
 
@@ -54,6 +55,7 @@ export default function SettingsScreen() {
           <SettingsWallpaperSection lang={lang} />
           <SettingsLearningSection lang={lang} />
           <SettingsSynonymsSection lang={lang} />
+          <SettingsExpressionsSection lang={lang} />
           <SettingsTrainingSection lang={lang} />
           <SettingsPronunciationSection lang={lang} />
           <SettingsNotificationsSection lang={lang} />

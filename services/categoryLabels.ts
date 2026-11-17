@@ -38,6 +38,8 @@ const EXPRESSION: Record<string, Record<CategoryLang, string>> = {
   conversation_phrase: { ua: 'Розмовна фраза', en: 'Conversational phrase', no: 'Samtalefrase' },
   discourse_marker: { ua: "Зв'язкове слово", en: 'Discourse marker', no: 'Diskursmarkør' },
   time_expression: { ua: 'Вираз часу', en: 'Time expression', no: 'Tidsuttrykk' },
+  // C-1117-11 (agreed 17.11.2026): a proverb is labelled like an idiom, as a proverb
+  proverb: { ua: "Прислів'я", en: 'Proverb', no: 'Ordtak' },
 };
 
 function norm(value: unknown): string {
