@@ -1,5 +1,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+// C-1117-22: ranks of a group without ties
+import { groupRanks, hasRankTies } from './ranks.ts';
 
 const WORKER_NAME = 'translation-aspect-reorder-worker';
 const RUN_ID = 'aspect-reorder-v2-batched-2026-08-20';
@@ -105,10 +107,17 @@ serve(async (req) => {
   // "СЃРїРµСЂС‚РёСЃСЏ/Т‘СЂСѓРЅС‚СѓРІР°С‚РёСЃСЏ" РґР»СЏ bygge) СЃРјРµС€РёРІР°Р»РёСЃСЊ РІ РѕРґРЅСѓ РіСЂСѓРїРїСѓ, Рё AI
   // Р»РёР±Рѕ РїСѓС‚Р°Р» РёС… РїРѕСЂСЏРґРѕРє, Р»РёР±Рѕ РѕС‚Р±СЂР°СЃС‹РІР°Р» С‡Р°СЃС‚СЊ СЃР»РѕРІ, СЃСЂР°Р±Р°С‚С‹РІР°СЏ РЅР°
   // Р·Р°С‰РёС‚Сѓ РѕС‚ РіР°Р»Р»СЋС†РёРЅР°С†РёР№ (РЅР°Р±РѕСЂ СЃР»РѕРІ РґРѕ/РїРѕСЃР»Рµ РЅРµ СЃРѕРІРїР°РґР°Р»).
+  // C-1117-22 (agreed 17.11.2026): a group is always ranked WHOLE. The candidate rows (not yet processed) may be only a
+  // part of their group (a batch cut, rows added later); ranking that part from 1 gave two rows the same rank in one
+  // entry (trekke: "тягати" and "тягти" both rank 1, both canonical). So the complete group is loaded for every key.
+  const groupKey = (row: TranslationRow) => [row.lexeme_id ?? row.expression_id ?? 'null', row.language_code,
+    row.translation_type, row.source_entry_id ?? 'null', row.sense_rank ?? 1].join('|');
+  const candidateKeys = new Set((rows as TranslationRow[]).map(groupKey));
+  const fullRows = await loadCompleteGroups(supabase, rows as TranslationRow[]);
   const groups = new Map<string, TranslationRow[]>();
-  for (const row of rows as TranslationRow[]) {
-    const entityKey = row.lexeme_id ?? row.expression_id ?? 'null';
-    const key = [entityKey, row.language_code, row.translation_type, row.source_entry_id ?? 'null', row.sense_rank ?? 1].join('|');
+  for (const row of fullRows) {
+    const key = groupKey(row);
+    if (!candidateKeys.has(key)) continue;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(row);
   }
@@ -231,16 +240,28 @@ serve(async (req) => {
             .from('entity_translations')
             .update({ aspect_reorder_run: RUN_ID, aspect_reorder_note: 'synonym_cluster: ' + decision.reasoning })
             .in('id', group.map((r) => r.id));
+          // C-1117-22: the order stays, but two rows with the same rank get distinct ranks (old order, then id)
+          if (hasRankTies(group)) {
+            const fixed = groupRanks(group, []);
+            for (const row of group) {
+              const rank = fixed.get(row.id);
+              if (rank != null && rank !== row.translation_rank) {
+                await supabase.from('entity_translations').update({ translation_rank: rank }).eq('id', row.id);
+              }
+            }
+          }
 
         }
         continue;
       }
 
-      const rankMap = new Map(decision.ordered_variants.map((v, i) => [normalizeText(v), i + 1]));
+      // C-1117-22: one rank per row, never two equal ranks in a group: the AI's order first; a variant the AI did not
+      // return keeps its place AFTER the AI's list (old rank, then id) instead of keeping an old rank that may collide
+      const newRanks = groupRanks(group, decision.ordered_variants);
       let anyChanged = false;
 
       for (const row of group) {
-        const newRank = rankMap.get(normalizeText(row.translation)) ?? row.translation_rank;
+        const newRank = newRanks.get(row.id) ?? row.translation_rank;
         if (newRank !== row.translation_rank) anyChanged = true;
 
         if (!dryRun) {
@@ -280,6 +301,29 @@ serve(async (req) => {
 // РІРјРµСЃС‚Рѕ РѕРґРЅРѕР№ РіСЂСѓРїРїС‹ Р·Р° СЂР°Р· вЂ” С‚РѕС‚ Р¶Рµ РїР°С‚С‚РµСЂРЅ ref-СЃРѕРїРѕСЃС‚Р°РІР»РµРЅРёСЏ, С‡С‚Рѕ Рё РІ
 // ai-enrichment-worker/callGeminiBatch. РљР°Р¶РґР°СЏ РіСЂСѓРїРїР° РїРѕР»СѓС‡Р°РµС‚ СЃРІРѕР№ "ref"
 // РІ РїСЂРѕРјРїС‚Рµ; РјРѕРґРµР»СЊ РѕР±СЏР·Р°РЅР° РІРµСЂРЅСѓС‚СЊ РµРіРѕ Р¶Рµ РІ РѕС‚РІРµС‚Рµ.
+// C-1117-22: all rows of the groups the candidates belong to (also the rows processed before), same filters
+async function loadCompleteGroups(supabase: any, candidates: TranslationRow[]): Promise<TranslationRow[]> {
+  const select = 'id, lexeme_id, expression_id, language_code, translation, translation_type, translation_rank, source_entry_id, sense_rank';
+  const byId = new Map<string, TranslationRow>(candidates.map((r) => [r.id, r]));
+  for (const column of ['lexeme_id', 'expression_id'] as const) {
+    const ids = [...new Set(candidates.map((r) => r[column]).filter((id): id is string => Boolean(id)))];
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await supabase.from('entity_translations').select(select)
+        .in(column, ids.slice(i, i + 100))
+        .in('language_code', ['uk', 'en'])
+        .in('translation_type', ['primary', 'expression_primary'])
+        .not('translation_rank', 'is', null)
+        .limit(5000);
+      if (error) throw new Error(`complete groups: ${error.message}`);
+      for (const r of (data ?? []) as TranslationRow[]) {
+        if (column === 'lexeme_id' && r.expression_id) continue;   // a word's rows only, not its expressions'
+        byId.set(r.id, r);
+      }
+    }
+  }
+  return [...byId.values()];
+}
+
 async function callAiReorderBatch(
   apiKey: string,
   model: string,

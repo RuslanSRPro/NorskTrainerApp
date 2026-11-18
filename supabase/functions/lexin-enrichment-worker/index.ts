@@ -4,6 +4,8 @@ import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { parseLexinMorphology, cardFormWords, lexinEntryFitsCard } from '../_shared/d10-lexin-homograph-forms.ts';
+// C-1117-34: Lexin expressions inside an entry paired with their own translations
+import { pairLexinIdioms } from '../_shared/lexin-idiom-pairs.ts';
 import { selectR9Entries, type R9Entry } from '../_shared/d10-lexin-r9.ts';
 import { cleanTranslationSenseGroups, cleanTranslationText } from '../_shared/lexin-translation-text.ts';
 import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
@@ -373,7 +375,27 @@ serve(async (req) => {
 
     const queryWord = lemma;
 
-    const lexin = await fetchLexin(queryWord);
+    // C-1117-17 (agreed 17.11.2026): within a job (fresh_since = job start) the answer the source check saved in the
+    // Lexin response cache is used instead of asking Lexin again; a fresh answer is kept there too
+    const freshSince = typeof body.fresh_since === 'string' && Number.isFinite(Date.parse(body.fresh_since))
+      ? body.fresh_since : null;
+    let lexin: { ok: boolean; data: unknown; url: string; cached?: boolean } | null = null;
+    if (freshSince) {
+      const { data: cached, error: cacheError } = await supabase.rpc('d10_lexin_cache_get_v1', {
+        p_query: queryWord, p_lang: LEXIN_UK_LANG, p_include_eng: true, p_fresh_since: freshSince,
+      });
+      if (cacheError) console.warn('lexin-enrichment-worker: Lexin cache read failed', queryWord, cacheError.message);
+      else if (cached) lexin = { ok: true, data: cached, url: lexinUrl(LEXIN_BASE_URL, queryWord, LEXIN_UK_LANG, true), cached: true };
+    }
+    if (!lexin) {
+      lexin = await fetchLexin(queryWord);
+      if (lexin.ok && lexin.data) {
+        const { error: putError } = await supabase.rpc('d10_lexin_cache_put_v1', {
+          p_query: queryWord, p_lang: LEXIN_UK_LANG, p_include_eng: true, p_response: lexin.data,
+        });
+        if (putError) console.warn('lexin-enrichment-worker: Lexin cache write failed', queryWord, putError.message);
+      }
+    }
     // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): the Ukrainian Lexin
     // gave nothing -> the Russian Lexin may still give English (below). Only
     // when that gives nothing either is the old "no results" answer returned.
@@ -414,6 +436,15 @@ serve(async (req) => {
 
     const entryBuckets = groupEntriesById(flatEntries);
     const normalizedLemma = normalizeKey(lemma);
+    // C-1117-18 (main sense of the card, agreed 17.11.2026): Lexin's own labels of an entry - hom-N = which homograph
+    // (another word with the same spelling), pol-N = which sense of that word - kept on every row of the entry
+    const entryLabels = new Map<number, { hom: number | null; pol: number | null }>();
+    for (const [id, bucket] of entryBuckets) {
+      const kom = entriesOfType(bucket, 'E-kom', 'N-kom').map((e) => String(e.text ?? '')).join(' ');
+      const hom = kom.match(/\bhom-(\d+)/);
+      const pol = kom.match(/\bpol-(\d+)/);
+      entryLabels.set(Number(id), { hom: hom ? Number(hom[1]) : null, pol: pol ? Number(pol[1]) : null });
+    }
 
     const entryOrderFromLexin = extractEntryOrderFromResArray(data);
     let fallbackOrderCounter = 100000;
@@ -451,8 +482,9 @@ serve(async (req) => {
         const lemOk = entriesOfType(bucket, 'E-lem', 'N-lem').some((e) => lexinLemmaKey(e.text) === lexinLemmaKey(normalizedLemma));
         const cat = entriesOfType(bucket, 'E-kat', 'N-kat', 'B-kat').find((e) => e.text?.trim())?.text ?? null;
         if (!lemOk || normalizePos(cat) !== requestedPos) continue;
+        // C-1117-14: new-format entries carry their inflection in N-mor (as N-lem / N-kat / N-def)
         candidates.push({ id: entryId, forms: parseLexinMorphology(
-          entriesOfType(bucket, 'E-mor').map((e) => String(e.text ?? '')).join(' ')) });
+          entriesOfType(bucket, 'E-mor', 'N-mor').map((e) => String(e.text ?? '')).join(' ')) });
       }
       const selection = selectR9Entries(candidates, homographCardForms, siblingForms);
       r9Info = { status: selection.status, review: selection.review, entries: selection.detail };
@@ -490,7 +522,8 @@ serve(async (req) => {
       const hasLemMatch = lemEntries.some((e) => lexinLemmaKey(e.text) === lexinLemmaKey(normalizedLemma));
 
       // ── ПОПЫТКА 2: выражение внутри этой статьи (E-idi === lemma) ────
-      const eIdiList = entriesOfType(bucket, 'E-idi');
+      // C-1117-16: new-format entries give their idioms in N-idi (paired with Ukr-idi / B-idi as E-idi)
+      const eIdiList = entriesOfType(bucket, 'E-idi', 'N-idi');
       const matchingIdiEntries = eIdiList.filter((e) => {
         if (!e.text?.trim()) return false;
         const parsed = parseIdiomText(e.text);
@@ -536,7 +569,7 @@ serve(async (req) => {
 
         if (!posBlocked && homographCardForms) {
           const lexinForms = parseLexinMorphology(
-            entriesOfType(bucket, 'E-mor').map((e) => String(e.text ?? '')).join(' '),
+            entriesOfType(bucket, 'E-mor', 'N-mor').map((e) => String(e.text ?? '')).join(' '), // C-1117-14
           );
           if (!lexinEntryFitsCard(lexinForms, homographCardForms)) {
             entriesSkippedHomographForms++;
@@ -688,11 +721,11 @@ serve(async (req) => {
 
       // ── Ветка E-idi: выражение найдено внутри статьи ──────────────────
       if (hasIdiMatch) {
-        const ukrIdiEntries = entriesOfType(bucket, 'Ukr-idi');
-        const bIdiEntries = entriesOfType(bucket, 'B-idi');
-
-        for (let idiIdx = 0; idiIdx < eIdiList.length; idiIdx++) {
-          const e = eIdiList[idiIdx];
+        // C-1117-34 (agreed 18.11.2026): each expression of the entry with ITS translations (B-idi by sub_id right
+        // after the expression, Ukr-idi by its place among the expressions). Before: index === index with both null
+        // took the first B-idi of the entry («lyse opp» got «be conspicuous by one's absence»).
+        for (const pair of pairLexinIdioms(bucket)) {
+          const e = pair.idiom;
           if (!e.text?.trim()) continue;
 
           const parsed = parseIdiomText(e.text);
@@ -701,15 +734,8 @@ serve(async (req) => {
           idiomMatches++;
           matchedEntryIds.push(entryId);
 
-          const ukrIdi =
-            ukrIdiEntries.find((u) => u.index === e.index) ??
-            ukrIdiEntries.find((u) => u.index === idiIdx) ??
-            ukrIdiEntries[idiIdx] ??
-            null;
-          const bIdi =
-            bIdiEntries.find((b) => b.index === e.index) ??
-            bIdiEntries[idiIdx] ??
-            null;
+          const ukrIdi = pair.uk;
+          const bIdi = pair.en;
 
           sourceEvidence.push({
             lexeme_id: lexemeId,
@@ -871,6 +897,9 @@ serve(async (req) => {
       .filter((t) => t.translation_rank !== -1)
       .map((t) => ({
         ...t,
+        // C-1117-18: the entry's homograph / sense number (null = Lexin gives none)
+        source_homograph: entryLabels.get(Number(t.source_entry_id))?.hom ?? null,
+        source_polysemy: entryLabels.get(Number(t.source_entry_id))?.pol ?? null,
         // Every Lexin refresh establishes a new raw ordering. Clear derived
         // state so reorder and canonicalization run again on that ordering.
         aspect_reorder_run: null,
@@ -1018,11 +1047,48 @@ serve(async (req) => {
       (r) => [r.lexeme_id ?? '', r.expression_id ?? '', r.language_code ?? '', normalizeKey(r.example_text ?? '')].join('|'),
     );
 
+    // C-1117-18: the card's main Lexin sense - the first entry in Lexin's order (resArray) with a Ukrainian translation;
+    // pinned once, kept while that entry is still in Lexin's answer (otherwise re-pinned to the new first entry)
+    let mainSense: unknown = null;
+    if (!results['entity_translations']?.errors?.length && (lexemeId || expressionId)) {
+      const ukRows = dedupedTranslations.filter((t: any) => t.language_code === 'uk' && t.source_entry_id != null)
+        .sort((a: any, b: any) => (a.entry_order ?? 999999) - (b.entry_order ?? 999999));
+      if (ukRows.length) {
+        let first: any = ukRows[0];
+        // which Lexin homograph the card is: decided only when the card's forms fit the entries of exactly one hom-N
+        // (bok "book" / bok "beech"); otherwise undecided (null) and nothing is filtered on the card
+        let decidedHom: number | null = null;
+        const homs = [...new Set(ukRows.map((t: any) => t.source_homograph).filter((h: unknown) => h != null))] as number[];
+        if (homs.length >= 2 && lexemeId && !expressionId) {
+          let cardForms = homographCardForms;
+          if (!cardForms) {
+            const { data: formValues } = await supabase.rpc('d10_homograph_main_forms_v1', { p_lexeme_id: lexemeId });
+            cardForms = cardFormWords((formValues as string[] | null) ?? []);
+          }
+          const fitting = homs.filter((h) => [...entryBuckets].some(([id, bucket]) =>
+            entryLabels.get(Number(id))?.hom === h && ukRows.some((t: any) => Number(t.source_entry_id) === Number(id)) &&
+            lexinEntryFitsCard(parseLexinMorphology(entriesOfType(bucket, 'E-mor', 'N-mor')
+              .map((e) => String(e.text ?? '')).join(' ')), cardForms!)));
+          if (fitting.length === 1) {
+            decidedHom = fitting[0];
+            first = ukRows.find((t: any) => t.source_homograph === decidedHom) ?? first;
+          }
+        }
+        const { data: pinned, error: pinError } = await supabase.rpc('d10_card_main_sense_pin_v1', {
+          p_lexeme_id: expressionId ? null : lexemeId, p_expression_id: expressionId ?? null, p_source: 'lexin',
+          p_entry_id: String(first.source_entry_id), p_homograph: decidedHom,
+          p_current_entry_ids: [...new Set(ukRows.map((t: any) => String(t.source_entry_id)))],
+        });
+        mainSense = pinError ? { error: pinError.message } : pinned;
+      }
+    }
+
     const totalErrors = Object.values(results).flatMap((r) => r.errors);
 
     return jsonResponse({
       ok: totalErrors.length === 0,
       dry_run: false,
+      main_sense: mainSense,   // C-1117-18
       lemma,
       lexeme_id: lexemeId,
       expression_id: expressionId,

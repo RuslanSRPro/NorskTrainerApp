@@ -3,7 +3,8 @@
 // the E-mor entry, e.g. "ei (en) bok boka (boken) bøker bøkene". The entry
 // belongs to the card when every inflected word of it is a form of the card.
 
-const FUNCTION_WORDS = new Set(['en', 'ei', 'et', 'å', 'har', 'hadde', 'er', 'var', 'blir', 'ble']);
+// C-1117-16: "el" (eller) joins variant forms ("merket (el merka)") - a connector, not a form of the word
+const FUNCTION_WORDS = new Set(['en', 'ei', 'et', 'å', 'har', 'hadde', 'er', 'var', 'blir', 'ble', 'el']);
 
 function words(text: string): string[] {
   return text

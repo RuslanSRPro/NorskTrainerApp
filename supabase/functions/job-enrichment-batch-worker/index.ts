@@ -544,6 +544,9 @@ function aiItemOutcomeCode(data: any, identity: string, itemId: string): string 
   return null;
 }
 
+// C-1117-28: the most items d10_claim_enrichment_residue_v1 accepts in one claim
+const RESIDUE_CLAIM_MAX = 30;
+
 async function runAggregateResidue<T extends { id: string }>(params: {
   jobId: string; chain: Chain; items: T[];
   identity: (item: T) => string;
@@ -557,7 +560,10 @@ async function runAggregateResidue<T extends { id: string }>(params: {
   // whole residue -> half -> single items on the last attempt, highest
   // attempt first, so a poisonous item fails alone (plan §2.3, §6).
   const ledger = await residueAttempts(params.jobId, params.chain, params.items.map((i)=>i.id));
-  const batch = selectAggregateBatch(params.items, ledger);
+  // C-1117-28 (17.11.2026): one claim takes at most 30 items (d10_claim_enrichment_residue_v1 refuses more:
+  // INVALID_ENRICHMENT_RESIDUE_CLAIM). translation_reorder takes ALL token words of the job as one page; a stage-2
+  // job had 32 open words -> every page was refused 3 times and skipped. The rest stays residue for the next call.
+  const batch = selectAggregateBatch(params.items, ledger).slice(0, RESIDUE_CLAIM_MAX);
   const claimed = await claimBatchResidue(params.jobId,params.chain,batch);
   if (!claimed.length) {
     const residue=await residueCounts(params.jobId,params.chain,params.items.map((i)=>i.id));
@@ -942,10 +948,13 @@ async function enqueueLexemeTranslationEnrichment(jobId: string, offset: number,
     }
   }
   const items = [...uniqueByLexemeId.values()];
+  // C-1117-17: Lexin answers saved since the job start (the source check) are reused by the translation worker
+  const freshSince = await jobStartedAt(jobId);
 
   const stats = await runChunked(items, CONCURRENCY, (item) => {
     const lemma = item.normalized_lemma ?? item.surface_form;
-    return callWorkerJson('lexin-enrichment-worker', { lexeme_id: item.lexeme_id, lemma, dry_run: false });
+    return callWorkerJson('lexin-enrichment-worker', { lexeme_id: item.lexeme_id, lemma, dry_run: false,
+      ...(freshSince ? { fresh_since: freshSince } : {}) });
   }, { jobId, chain: 'lexeme_translation', itemId: (item) => item.id });
 
   return buildResult(items.length, stats, count, offset, limit);
@@ -979,10 +988,12 @@ async function enqueueExpressionTranslationEnrichment(jobId: string, offset: num
     }
   }
   const items = [...uniqueByExpressionId.values()];
+  const freshSince = await jobStartedAt(jobId);   // C-1117-17
 
   const stats = await runChunked(items, CONCURRENCY, (item) => {
     const expressionLemma = item.normalized_lemma ?? item.surface_form;
-    return callWorkerJson('lexin-enrichment-worker', { expression_id: item.expression_id, lemma: expressionLemma, dry_run: false });
+    return callWorkerJson('lexin-enrichment-worker', { expression_id: item.expression_id, lemma: expressionLemma, dry_run: false,
+      ...(freshSince ? { fresh_since: freshSince } : {}) });
   }, { jobId, chain: 'expression_translation', itemId: (item) => item.id });
 
   return buildResult(items.length, stats, count, offset, limit);

@@ -43,6 +43,18 @@ export function splitIdiom(text: string): { text: string; gloss: string } {
   return m ? { text: m[1].trim(), gloss: m[2].trim() } : { text: t, gloss: '' };
 }
 
+// C-1117-18: Lexin returns its nodes in a different order on every request; the entries are put in Lexin's own order
+// (resArray = the order of the site: pol-1, pol-2 ...), so the senses and the cut of the list are stable
+function lexinOrder(data: any): Map<string, number> {
+  const order = new Map<string, number>();
+  for (const [key, value] of Object.entries(data?.resArray ?? {})) {
+    const id = String((value as any)?.id ?? '');
+    const idx = Number(key);
+    if (id && Number.isFinite(idx) && (!order.has(id) || idx < order.get(id)!)) order.set(id, idx);
+  }
+  return order;
+}
+
 export function parseLexinSenses(data: any, query: string): SourceSense[] {
   const nodes = flatten(data?.result ?? data, []);
   const byId = new Map<string, any[]>();
@@ -79,7 +91,11 @@ export function parseLexinSenses(data: any, query: string): SourceSense[] {
           position: Number.isFinite(Number(idi.sub_id)) ? Number(idi.sub_id) : null } });
     }
   }
-  return out;
+  // C-1117-18: Lexin's order (stable sort: entries outside resArray keep their place after the ordered ones)
+  const order = lexinOrder(data);
+  if (!order.size) return out;
+  return out.map((s, i) => ({ s, i, o: order.get(s.entry_id) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => a.o - b.o || a.i - b.i).map((x) => x.s);
 }
 
 const htmlText = (h: string) => clean(h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&')

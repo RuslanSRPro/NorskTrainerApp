@@ -97,6 +97,8 @@ const STAGE_UI={
   words:{ua:"слова",en:"words",no:"ord"},
   expressions:{ua:"вирази",en:"expressions",no:"uttrykk"},
   homonyms:{ua:"омоніми",en:"homonyms",no:"homonymer"},
+  // C-1117-20: proverbs counted on their own line (stage 1: of the text, stage 2: of a noun's 360 family)
+  proverbs:{ua:"прислів'я",en:"proverbs",no:"ordtak"},
   family:{ua:"сімейство 360",en:"360 family",no:"360-familie"},
   synonyms:{ua:"синоніми",en:"synonyms",no:"synonymer"},
 } as any;
@@ -1703,7 +1705,7 @@ export default function ReadingScreen() {
                       {[1,2].map(n=>{
                         const st=n===1?jobStage.stage1:jobStage.stage2;
                         const items=st?.items??{};
-                        const kinds=n===1?["words","expressions","homonyms"]:["family","synonyms"];
+                        const kinds=n===1?["words","expressions","proverbs","homonyms"]:["family","proverbs","synonyms"];
                         const counts=kinds.filter(k=>Number(items?.[k]?.total??0)>0)
                           .map(k=>`${(STAGE_UI as any)[k][lang]} ${items[k].checked}/${items[k].total}`).join(" · ");
                         const current=jobStage.job_stage===n&&st?.state==="running";

@@ -139,6 +139,10 @@ function normalizeRootLemma(value: unknown): string {
     .trim();
 }
 
+// C-1117-13 (17.11.2026, update of this note): this list only marks root candidates in the text plan; the 360 family
+// itself is built by the database. Since C-1117-11 a NOUN root gets its family in stage 2 too: an expression with an
+// own explanation whose semantic core is the noun and that is not a proverb (checked by the expression classifier).
+// The note below describes the earlier verb-only rule.
 // ФИКС: root-кандидатом для Lexeme360 может быть ТОЛЬКО verb или expression.
 // Lexeme360 по дизайну — про семейства "глагол + частица/предлог/возвратное
 // местоимение меняет значение" (ta → ta opp, ta seg av, ...), а не про

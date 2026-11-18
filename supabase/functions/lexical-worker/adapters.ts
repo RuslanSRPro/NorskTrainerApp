@@ -11,11 +11,13 @@ import { checkNAOBLive } from '../verification/adapters/naob.ts';
 import { checkOrdbokeneLive } from '../verification/adapters/ordbokene.ts';
 import { checkWiktionaryLive } from '../verification/adapters/wiktionary.ts';
 import { checkSpraakradetLive } from '../verification/adapters/sprakradet.ts';
-import { checkLexinLive } from '../verification/adapters/lexin.ts';
+import { checkLexinLive, type LexinCheckOptions } from '../verification/adapters/lexin.ts';
 import { posScope, type PosScopedLookup } from '../verification/adapters/pos-scope.ts';
 
 export async function lookupSource(
   check: SourceCheck,
+  // C-1117-17: where the Lexin check hands its full Ukrainian answer (the Lexin response cache)
+  lexinOptions: LexinCheckOptions = {},
 ): Promise<LookupResult> {
   if (check.stage !== 'lemma') {
     return {
@@ -69,6 +71,7 @@ export async function lookupSource(
                     query,
                     query,
                     check.pos,
+                    lexinOptions,
                   )
                 : null;
 

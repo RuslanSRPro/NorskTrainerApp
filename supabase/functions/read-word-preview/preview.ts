@@ -288,7 +288,8 @@ export async function lexinEntries(lemma: string, fetchImpl: FetchLike = fetch):
       const enGroups = senseGroups(bucket, 'B-lem');
       const uk = ukGroups.flat();
       const en = enGroups.flat();
-      const forms = parseLexinMorphology(bucket.filter((e) => e.type === 'E-mor').map((e) => String(e.text ?? '')).join(' '));
+      // C-1117-14: new-format entries carry their inflection in N-mor
+      const forms = parseLexinMorphology(bucket.filter((e) => e.type === 'E-mor' || e.type === 'N-mor').map((e) => String(e.text ?? '')).join(' '));
       if (uk.length || en.length) entries.push({ id, pos, uk: [...new Set(uk)], en: [...new Set(en)], forms,
         firstUk: ukGroups[0]?.[0] ?? null, firstEn: enGroups[0]?.[0] ?? null, order: lexinOrder.get(id) ?? 100000 + entries.length });
     }

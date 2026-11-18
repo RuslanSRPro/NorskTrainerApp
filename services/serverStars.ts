@@ -97,6 +97,9 @@ export function getCachedServerRating(id?: string | null): ServerRating | null |
 export function invalidateServerRatings(ids: Array<string | null | undefined>): void {
   for (const id of ids) if (id) cache.delete(String(id));
   prefetchServerRatings(ids);
+  // C-1117-33 (agreed 18.11.2026): the old copy is dropped NOW - the open popup re-renders at once and says
+  // "loading" until the fresh answer comes (before, it kept showing the old report until the answer arrived)
+  notify();
 }
 
 // C-1116-16: a job changed cards (stage 1 done, job finished): every rating read so far is read again, so the

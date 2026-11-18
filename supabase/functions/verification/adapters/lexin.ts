@@ -11,18 +11,39 @@ import { posScope, type PosScopedLookup } from './pos-scope.ts';
 import { isLexinLemmaType, lexinLemmaKey } from '../../_shared/lexin-lemma.ts';
 import { parseLexinSenses, type SourceSense } from '../../_shared/source-senses.ts';
 
+// C-1117-17 (agreed 17.11.2026): the bokmål-ukrainsk answer is asked WITH English (the request of the Lexin
+// translation worker) and handed to onUkrainianResponse (the caller keeps it in the Lexin response cache, so the
+// translation worker of the same job reads it instead of asking Lexin again). This check itself reads the answer
+// without the English (B-*) nodes - exactly what it read before (compared on ta / lys / vare / merke / ta vare på:
+// the same nodes, only the B-* ones added).
+export type LexinCheckOptions = { onUkrainianResponse?: (data: unknown) => Promise<void> };
+
+function withoutEnglish(text: string): string {
+  try {
+    const data = JSON.parse(text);
+    if (!data || typeof data !== 'object' || !Array.isArray((data as any).result)) return text;
+    const result = (data as any).result.map((section: unknown) => Array.isArray(section)
+      ? section.filter((n: any) => !String(n?.type ?? '').startsWith('B-')) : section);
+    return JSON.stringify({ ...(data as any), result });
+  } catch {
+    return text;
+  }
+}
+
 export async function checkLexinLive(
   lemma: string,
   displayForm: string,
   // D10 15.10.2026 (step B): card part of speech; optional, additive.
   pos?: string | null,
+  options: LexinCheckOptions = {},
 ): Promise<PosScopedLookup> {
   const query = lemma || displayForm;
   const encoded = encodeURIComponent(query);
   const tokens = getTokens(query);
   const isSingleToken = tokens.length === 1;
 
-  const uaUrl = `https://editorportal.oslomet.no/api/v1/findwords?searchWord=${encoded}&lang=bokm%C3%A5l-ukrainsk&page=1&selectLang=bokm%C3%A5l-ukrainsk&includeEngLang=0`;
+  // C-1117-17: with English (includeEngLang=1), as the translation worker asks; read below without the B-* nodes
+  const uaUrl = `https://editorportal.oslomet.no/api/v1/findwords?searchWord=${encoded}&lang=bokm%C3%A5l-ukrainsk&page=1&selectLang=bokm%C3%A5l-ukrainsk&includeEngLang=1`;
 
   const noUrl = `https://editorportal.oslomet.no/api/v1/findwords?searchWord=${encoded}&lang=bokm%C3%A5l-bokm%C3%A5l&page=1&selectLang=bokm%C3%A5l-bokm%C3%A5l&includeEngLang=0`;
 
@@ -40,10 +61,18 @@ export async function checkLexinLive(
     [noUrl, 'nob-nob'],
   ] as [string, string][]) {
     try {
-      const text = await fetchLexinText(url);
+      const fetched = await fetchLexinText(url);
 
-      if (!text || text.length < 5 || text === '[]' || text === '{}') {
+      if (!fetched || fetched.length < 5 || fetched === '[]' || fetched === '{}') {
         continue;
+      }
+      // C-1117-17: the full Ukrainian answer goes to the cache; this check reads it without the English nodes
+      let text = fetched;
+      if (label === 'nob-ukr') {
+        if (options.onUkrainianResponse) {
+          try { await options.onUkrainianResponse(JSON.parse(fetched)); } catch { /* the cache never breaks the check */ }
+        }
+        text = withoutEnglish(fetched);
       }
 
       let hasExactLemmaEntry = false;

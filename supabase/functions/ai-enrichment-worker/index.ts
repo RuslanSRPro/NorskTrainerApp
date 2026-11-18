@@ -4,6 +4,8 @@ import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions } from './expression-ai.ts';
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
 import { generateWordsOpenAI } from './openai-json.ts';
+// C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
+import { boundNaobSource, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput } from './pos-sense-guard.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
@@ -17,7 +19,9 @@ import { norwegianExample, createAiExampleBinding } from '../_shared/example-evi
 import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
-  blockingUndecidedLabels } from './pos-sense-guard.ts';
+  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer } from './pos-sense-guard.ts';
+// C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
+import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 // D10 26.10.2026: source cascade for an article without an explanation
 import { basePos as sharedBasePos } from '../_shared/part-of-speech.ts';
 import { NORWEGIAN_POS, lexinPosExcerpt, selectNaobSenses, wiktionaryPosExcerpt,
@@ -369,14 +373,19 @@ async function loadLexemeContext(
     // The homograph-group blockers do not apply: the article tells the cards
     // apart. Translations only (no example, no notes), as for any no-article word.
     const naob = await naobBindingOf(supabase, candidate);
-    if (naob?.definition) {
+    // C-1117-27 (agreed 17.11.2026): a card bound to its own NAOB article but without that article's explanation is
+    // not translated from other NAOB articles or sources: it goes for review (never another article of the group)
+    let naobSource: string | null;
+    try { naobSource = boundNaobSource(naob, candidate.lemma, candidate.pos); }
+    catch (error) { throw new Error(`${message}; NAOB-bound path: ${String(error)}`); }
+    if (naobSource) {
       const naobBlocker = noArticleBlocker(candidate.verificationEvidence, candidate.pos, null, false);
       if (naobBlocker) throw new Error(`${message}; NAOB-bound path: ${naobBlocker}`);
       // D10 11.11.2026 (agreed): every "≈" card gets translation + example (+ its translation), low reliability
       const requestedNaob = missing.filter((field) => field === 'translation_ua' || field === 'translation_en' || field === 'example');
       if (!requestedNaob.length) throw new Error(`${message}; NAOB-bound path: NO_ARTICLE_NOTHING_TO_TRANSLATE`);
       candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, {
-        NAOB: `NAOB ${naob.slug} (${candidate.lemma}, ${candidate.pos}): ${naob.definition}`,
+        NAOB: naobSource,
       });
       return requestedNaob;
     }
@@ -408,7 +417,10 @@ async function loadLexemeContext(
     try {
       // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): + the Russian Lexin
       // entry of this headword and POS as a hint (Lexin_ru); "≈" stays.
-      const lexinRu = await lexinRuHintOf(candidate);
+      // C-1117-26: the Lexin entries bound to this card (R8/R9) before any source text is read; with a homograph card
+      // the Russian Lexin hint is not used (its entries cannot be bound to one lexeme_id)
+      await loadLexinOwnEntries(supabase, candidate);
+      const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(candidate);
       // C-1116-03 (decided 16.11.2026): only sources of the card's own part of speech; a page that merely mentions
       // the word (search hit, mention) is no basis - such a word gets no translation and goes for review
       const own = posScopedSources(candidate);
@@ -476,9 +488,12 @@ function posScopedSources(candidate: EntityCandidate): Record<string, string | n
     }
   }
   // C-1116-19 (step 4): the sense records of the verification when it stored them; otherwise the old excerpts
-  const wiki = sourceSensesText(candidate, 'Wiktionary')?.text ?? wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
+  // C-1117-26 (R8/R9): with a homograph card only sources bound to the card: Wiktionary (one section for both words)
+  // and the raw Lexin excerpt (all entries) are not used
+  const homographScoped = !!candidate.lexinOwnEntries;
+  const wiki = homographScoped ? null : sourceSensesText(candidate, 'Wiktionary')?.text ?? wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
   if (wiki) out.Wiktionary = wiki;
-  const lexin = sourceSensesText(candidate, 'Lexin')?.text ?? lexinPosExcerpt(candidate.lexinContext, candidate.pos);
+  const lexin = sourceSensesText(candidate, 'Lexin')?.text ?? (homographScoped ? null : lexinPosExcerpt(candidate.lexinContext, candidate.pos));
   if (lexin) out.Lexin = lexin;
   return out;
 }
@@ -508,8 +523,11 @@ function sourceSensesText(candidate: EntityCandidate, source: 'Lexin' | 'Wiktion
   // C-1117-02: only a confirmed check of the card's part of speech (and for Wiktionary the Norwegian domain)
   if (ev?.status !== 'done' || ev?.found !== true || ev?.evidence?.pos_match !== 'match') return null;
   if (source === 'Wiktionary' && !/\(no\. domain\)/.test(String(ev?.evidence?.evidence_label ?? ''))) return null;
-  const matching = senses.filter((s: any) => s?.kind === 'entry' && s?.pos === pos && s?.entry_id &&
+  const posMatching = senses.filter((s: any) => s?.kind === 'entry' && s?.pos === pos && s?.entry_id &&
     (String(s?.definition ?? '').trim() || String(s?.definition_uk ?? '').trim()));
+  // C-1117-26 (R8/R9): with a homograph card, only the Lexin entries bound to THIS card; the other card's and the
+  // unbound ones are left out of the context (never a basis, never a hint)
+  const matching = source === 'Lexin' ? ownLexinEntries(posMatching, candidate.lexinOwnEntries ?? null) : posMatching;
   const own = matching.slice(0, WORD_SENSES_MAX);
   if (!own.length) return null;
   const parts = own.map((s: any) => {
@@ -564,8 +582,17 @@ function oldSenseRef(row: any): string | null {
   return typeof ref === 'string' && ref.trim() ? ref.trim() : null;
 }
 
+// C-1117-19: the saved answer of this translation named its main sense by a fragment of the sentence
+function chosenBySentence(row: any): boolean {
+  const answer = row?.enrichment_evidence?.review?.approved_proposal?.answer ?? {};
+  return typeof answer.main_sense_evidence === 'string' && answer.main_sense_evidence.trim().length >= 2;
+}
+
+// C-1117-25: kept only if valid for today's basis (previousMainSenseSkip in pos-sense-guard.ts)
 // C-1117-05: the main sense chosen before (rank-1 Ukrainian AI translation of this card) goes into the context: it is
 // kept unless the sentence of this occurrence gives a concrete reason to change it
+// C-1117-19: with the sentence path off, a choice that was made BY a sentence (its saved answer quotes a fragment in
+// main_sense_evidence) is not kept: the card's own main sense is decided again
 async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
   if (!candidate.selectedContext) return;
   let parsed: any;
@@ -577,6 +604,15 @@ async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmen
   if (error || !data?.length) return;
   const ref = oldSenseRef(data[0]);
   if (!ref) return;
+  if (!MAIN_SENSE_BY_SENTENCE_ENABLED && chosenBySentence(data[0])) return;
+  // C-1117-25: kept only when that sense is valid for today's basis and was a real choice; otherwise not used (the
+  // reason goes into the context and into a refusal's diagnostic; the old translation itself is not touched)
+  const skip = previousMainSenseSkip(parsed, ref, data[0]?.enrichment_evidence);
+  if (skip) {
+    parsed.previous_main_sense_skipped = { ref, reason: skip };
+    candidate.selectedContext = JSON.stringify(parsed);
+    return;
+  }
   parsed.previous_main_sense = ref;
   candidate.selectedContext = JSON.stringify(parsed);
 }
@@ -636,9 +672,21 @@ async function definitionMissingContext(
 
   let step: CascadeStep = 'none';
   const sources: Record<string, string | null> = {};
+  // C-1117-26 (R8/R9): the Lexin entries bound to this card, before the Lexin step reads them
+  await loadLexinOwnEntries(supabase, candidate);
+  // C-1117-26: a card bound to its own NAOB article gets ONLY that article (never another article of the group)
+  const boundNaob = await naobBindingOf(supabase, candidate);
+  // C-1117-27: bound but without the article's explanation -> review, no choice from the group of NAOB articles
+  let boundSource: string | null;
+  try { boundSource = boundNaobSource(boundNaob, candidate.lemma, candidate.pos); }
+  catch (error) { throw refuse(String(error)); }
+  if (boundSource) {
+    sources.NAOB = boundSource;
+    step = 'naob';
+  }
   // 2. NAOB, the articles of the same part of speech (read from naob.no)
   const naobPos = NORWEGIAN_POS[candidate.pos];
-  try {
+  if (step === 'none') try {
     const loaded = await loadNaobArticles(String(candidate.lemma ?? '').toLowerCase(), naobPos, fetch);
     if (loaded.status === 'ok') {
       // D10 27.10.2026 (agreed, variant B): an R8 group gives ONE article,
@@ -665,19 +713,21 @@ async function definitionMissingContext(
   }
   // 3. Wiktionary, only a Norwegian section with this part of speech alone
   if (step === 'none') {
-    const wiki = sourceSensesText(candidate, 'Wiktionary')?.text ?? wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
+    // C-1117-26 (R8/R9): with a homograph card no Wiktionary section (it describes both words)
+    const wiki = candidate.lexinOwnEntries ? null : sourceSensesText(candidate, 'Wiktionary')?.text ?? wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
     if (wiki) { sources.Wiktionary = wiki; step = 'wiktionary'; }
   }
   // 4. Lexin, only the entries of this word class
   if (step === 'none') {
     const lexinSenses = sourceSensesText(candidate, 'Lexin');
-    const lexin = lexinSenses?.text ?? lexinPosExcerpt(candidate.lexinContext, candidate.pos);
+    const lexin = lexinSenses?.text ?? (candidate.lexinOwnEntries ? null : lexinPosExcerpt(candidate.lexinContext, candidate.pos));
     if (lexin) { sources.Lexin = lexin; step = 'lexin'; if ((lexinSenses?.homonyms ?? 0) > 1) senseChoiceRequired = true; }
   }
   // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): the Russian Lexin entry
   // of this headword and POS is added as a hint whatever step gave the sources
   // (step 'lexin_ru' when it is the only one); "≈" stays.
-  const lexinRu = await lexinRuHintOf(candidate);
+  // C-1117-26: not for a homograph card (the Russian entries cannot be bound to one lexeme_id)
+  const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(candidate);
   if (lexinRu) sources.Lexin_ru = lexinRu;
   const evidenceStep: string = step === 'none' && lexinRu ? 'lexin_ru' : step;
   // 5. the sentence of the text: not used yet. 6. nothing: AI from lemma + POS.
@@ -722,6 +772,26 @@ async function lexinRuHintOf(candidate: EntityCandidate): Promise<string | null>
       (error instanceof Error ? error.message : String(error)).slice(0, 200));
   }
   return candidate.lexinRuHint;
+}
+
+// C-1117-26 (R8/R9, agreed 17.11.2026): the Lexin entries bound to this card when the word has a homograph card of the
+// same part of speech (second card key, or another lexeme of the same lemma and POS). Read once per candidate. A read
+// error leaves an empty set: then no Lexin entry is used (never one of the other card).
+async function loadLexinOwnEntries(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
+  if (candidate.lexinOwnEntries !== undefined) return;
+  candidate.lexinOwnEntries = null;
+  if (candidate.kind !== 'lexeme') return;
+  let homograph = !!candidate.homographKey;
+  if (!homograph) {
+    const { data: siblings, error: siblingError } = await supabase.from('lexemes').select('id')
+      .eq('lemma', candidate.lemma).eq('pos', candidate.pos ?? '').neq('id', candidate.id).limit(1);
+    homograph = !!siblingError || (siblings ?? []).length > 0;
+  }
+  if (!homograph) return;
+  const { data, error } = await supabase.from('entity_translations').select('source_entry_id')
+    .eq('lexeme_id', candidate.id).is('expression_id', null).eq('source', 'lexin').eq('translation_type', 'primary')
+    .not('source_entry_id', 'is', null).limit(200);
+  candidate.lexinOwnEntries = new Set(error ? [] : (data ?? []).map((r: any) => String(r.source_entry_id)));
 }
 
 // D10 24.10.2026: the NAOB article a card is bound to (division of a noun
@@ -1006,7 +1076,7 @@ No authoritative dictionary context is available for this lemma — rely on
 your own knowledge, but stay conservative (see accuracy note above).
 `;
 
-  const prompt = `For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). MAIN SENSE (C-1117-05): when the card's own basis (context.senses of its article, or the records of context.basis_source) has several senses, sense_refs[0] is the MAIN sense of this card and the first translation renders it. Choose it by context.usage (the sentence of THIS occurrence) when that sentence distinguishes the senses, and quote the deciding fragment of that sentence in main_sense_evidence; otherwise keep context.previous_main_sense if given; otherwise, for a numbered Ordbokene / NAOB article, take its first ordinary sense (skip senses marked obsolete, dialectal, specialist and the like). Records of other sources are hints only: never name them in sense_refs. If nothing justifies a main sense, return empty translations. SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+  const prompt = `For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. ${HIGHLIGHT_RULE} For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD} SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 
 You are enriching a Norwegian learning dictionary. Accuracy matters more than
 coverage: it is better to return one confident meaning than two where the
@@ -1049,7 +1119,7 @@ Rules:
 - AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
-For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). MAIN SENSE (C-1117-05): when the card's own basis (context.senses of its article, or the records of context.basis_source) has several senses, sense_refs[0] is the MAIN sense of this card and the first translation renders it. Choose it by context.usage (the sentence of THIS occurrence) when that sentence distinguishes the senses, and quote the deciding fragment of that sentence in main_sense_evidence; otherwise keep context.previous_main_sense if given; otherwise, for a numbered Ordbokene / NAOB article, take its first ordinary sense (skip senses marked obsolete, dialectal, specialist and the like). Records of other sources are hints only: never name them in sense_refs. If nothing justifies a main sense, return empty translations. SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. ${HIGHLIGHT_RULE} For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD} SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 - Norwegian example: simple, correct Bokmål.
 - Notes in Ukrainian: one short practical sentence.
 - If a field is not missing, still include it as null or [].
@@ -1205,7 +1275,7 @@ Rules:
 - AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
-For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). MAIN SENSE (C-1117-05): when the card's own basis (context.senses of its article, or the records of context.basis_source) has several senses, sense_refs[0] is the MAIN sense of this card and the first translation renders it. Choose it by context.usage (the sentence of THIS occurrence) when that sentence distinguishes the senses, and quote the deciding fragment of that sentence in main_sense_evidence; otherwise keep context.previous_main_sense if given; otherwise, for a numbered Ordbokene / NAOB article, take its first ordinary sense (skip senses marked obsolete, dialectal, specialist and the like). Records of other sources are hints only: never name them in sense_refs. If nothing justifies a main sense, return empty translations. SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
+For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. ${HIGHLIGHT_RULE} For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD} SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
 - Norwegian example: simple, correct Bokmål.
 - Notes in Ukrainian: one short practical sentence.
 - If a field was not in that item's "missing" list, still include it as null or [].
@@ -1292,6 +1362,8 @@ type EntityCandidate = {
   wiktionaryContext?: string | null;
   // D10 24.10.2026: own NAOB article (undefined = not read yet)
   naobBinding?: { slug: string; definition: string | null } | null;
+  // C-1117-26: the Lexin entry ids bound to THIS card (its own rows) when it has a homograph card; null = no such card
+  lexinOwnEntries?: Set<string> | null;
   // D10 07.11.2026: Lexin bokmål-russisk hint (undefined = not read yet)
   lexinRuHint?: string | null;
   selectedContext?: string;
@@ -1603,6 +1675,24 @@ async function writeAiResult(
     }
   }
   if (candidate.kind === 'expression') {
+    // C-1117-29 (agreed 17.11.2026): the translations were kept by the review of old translations (G7) and only the
+    // example was asked: the example is published ALONE (d10_publish_expression_example_v1), bound to its review; the
+    // kept translations are not touched. Before, the answer's translation fields were published too and refused
+    // (AI_EXPRESSION_TRANSLATION_NOT_REVIEWED: that review did not cover translations), so no example was written.
+    if (!missing.includes('translation_ua') && !missing.includes('translation_en')) {
+      if (!missing.includes('example')) throw new Error('AI_EXPRESSION_NOTHING_TO_PUBLISH');
+      const example_text = String(ai.example_nb ?? '').trim();
+      const translation_uk = String(ai.example_translation_ua ?? '').trim();
+      const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
+        candidate.id, { example_text, translation_uk }), example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) };
+      const { error } = await supabase.rpc('d10_publish_expression_example_v1', {
+        p_expression_id: candidate.id, p_example: { example_text, translation_uk, enrichment_evidence },
+      });
+      if (error) throw new Error('EXPRESSION_EXAMPLE_PUBLISH_FAILED: ' + error.message);
+      return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
+        translations_written:0,example_written:true,translations_kept:true,quality_version:QUALITY_VERSION,
+        quality_reviewer:'gpt-6-luna',updated_expression_fields:['example']};
+    }
     // C-1116-20 (G2): one translation per language, or two (one per named sense, rank 1 and 2)
     // C-1117-02: built by expressionTranslationsPayload (tested): each row bound to its review and sense address
     const pairs = Math.min((ai.translation_ua as string[]).length, (ai.translation_en as string[]).length);
@@ -2011,6 +2101,11 @@ async function processCandidatesBatch(
       for (let ref = 0; ref < chunk.length; ref++) {
         const fixed = withGenderConvention(chunk[ref].candidate, chunk[ref].missing, byRef.get(ref));
         if (fixed) byRef.set(ref, fixed);
+        // C-1117-31 (b, c): a failed second translation is dropped, a missing main-sense reference is named
+        const current = byRef.get(ref);
+        if (current && chunk[ref].candidate.selectedContext) {
+          byRef.set(ref, normalizeSenseAnswer(chunk[ref].candidate.selectedContext!, chunk[ref].missing, current));
+        }
       }
     } catch (batchError) {
       for (const p of chunk) {
@@ -2133,7 +2228,10 @@ async function processCandidatesBatch(
         const labelBlock = labelBlockOf(p.candidate, rejection);
         errors.push({ id: p.candidate.id, error: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
           ...(labelBlock ? { label_block: labelBlock } : {}),
-          ...(qd ? { review_reason: String(qd.reason ?? '').slice(0, 500), review_checks: qd.checks ?? null,
+          // C-1117-30: an expression has no refusal record of its own - the diagnostic goes into the reviewer's reason line
+          ...(qd ? { review_reason: (p.candidate.kind === 'expression' && qd.sense_diagnostic
+              ? senseDiagnosticLine(String(qd.reason ?? ''), qd.sense_diagnostic) : String(qd.reason ?? '')).slice(0, 500),
+            ...(qd.sense_diagnostic ? { sense_diagnostic: qd.sense_diagnostic } : {}), review_checks: qd.checks ?? null,
             proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
               example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}) });
         // D10 15.10.2026: rejected after the retry -> the word is marked
@@ -2259,13 +2357,33 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
   return { uk, en };
 }
 
+// C-1117-36 (agreed 18.11.2026): the card's old AI example with its reviewed highlights (null = none usable). It is
+// reviewed together with the old translation (one review call, cheaper than a new generation); kept when approved.
+async function existingAiExample(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate):
+  Promise<{ example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[] } | null> {
+  const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
+  const { data, error } = await supabase.from('entity_examples')
+    .select('example_text, translation_uk, enrichment_evidence')
+    .eq(column, candidate.id).eq('language_code', 'nb').eq('source', AI_SOURCE).limit(2);
+  if (error || !data || data.length !== 1) return null;
+  const row: any = data[0];
+  const nb = String(row.example_text ?? '').trim();
+  const uk = String(row.translation_uk ?? '').trim();
+  const h = row.enrichment_evidence?.example_highlights;
+  if (!nb || !uk || h?.version !== 1 || h?.nb?.text !== nb || h?.uk?.text !== uk ||
+      !Array.isArray(h?.nb?.fragments) || !Array.isArray(h?.uk?.fragments)) return null;
+  return { example_nb: nb, example_translation_ua: uk,
+    example_highlights_nb: h.nb.fragments.map(String), example_highlights_uk: h.uk.fragments.map(String) };
+}
+
 async function reviewExistingTranslations(
   supabase: ReturnType<typeof createEnrichmentClient>,
   pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
   processed: Record<string, unknown>[],
   errors: Record<string, unknown>[],
 ): Promise<void> {
-  const eligible: Array<{ p: typeof pending[number]; old: { uk: any[]; en: any[] }; answer: Record<string, unknown> }> = [];
+  const eligible: Array<{ p: typeof pending[number]; old: { uk: any[]; en: any[] }; answer: Record<string, unknown>;
+    reviewed: string[] }> = [];
   for (const p of pending) {
     const c = p.candidate;
     if (!c.revalidateAi || c.diagnoseOnly || !c.selectedContext) continue;
@@ -2273,10 +2391,14 @@ async function reviewExistingTranslations(
     try {
       const old = await existingAiTranslations(supabase, c);
       if (!old) continue;
-      eligible.push({ p, old, answer: { lemma: c.lemma, kept_translation: true,
+      // C-1117-36: the old example goes into the same review when an example is asked
+      const oldExample = p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
+      eligible.push({ p, old, reviewed: oldExample ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
+        answer: { lemma: c.lemma, kept_translation: true,
         sense_refs: old.uk.map((r: any) => oldSenseRef(r)).filter(Boolean),
         translation_ua: old.uk.map((r: any) => r.translation.trim()),
-        translation_en: old.en.map((r: any) => r.translation.trim()) } });
+        translation_en: old.en.map((r: any) => r.translation.trim()),
+        ...(oldExample ? { kept_example: true, ...oldExample } : {}) } });
     } catch (e) {
       errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
     }
@@ -2285,25 +2407,42 @@ async function reviewExistingTranslations(
   let decisions = new Map<number, string | null>();
   try {
     decisions = await reviewAll(eligible.map((x, ref) => ({ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
-        context: x.p.candidate.selectedContext!, missing: ['translation_ua', 'translation_en'], answer: x.answer })),
+        context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
       (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; });
+    // C-1117-36: the old example failed but the translation may still be good -> the translation alone is reviewed
+    // again (as before C-1117-36); the example is then made new
+    const again = eligible.map((x, ref) => ({ x, ref })).filter(({ x, ref }) => x.reviewed.includes('example') &&
+      EXAMPLE_ONLY_REASONS.has(String(decisions.get(ref) ?? '')));
+    if (again.length) {
+      for (const { x } of again) {
+        x.reviewed = ['translation_ua', 'translation_en'];
+        for (const k of ['kept_example', 'example_nb', 'example_translation_ua', 'example_highlights_nb', 'example_highlights_uk']) delete (x.answer as any)[k];
+        x.p.candidate.qualityReview = undefined; x.p.candidate.qualityDiagnostic = undefined;
+      }
+      const second = await reviewAll(again.map(({ x }, i) => ({ ref: i, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
+          context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
+        (i, evidence) => { again[i].x.p.candidate.qualityReview = evidence; },
+        (i, evidence) => { again[i].x.p.candidate.qualityDiagnostic = evidence; });
+      again.forEach(({ ref }, i) => decisions.set(ref, second.get(i) ?? 'AI_POS_SENSE_REVIEW_MISSING'));
+    }
   } catch (e) {
     // the review itself failed: nothing is decided about the old translation, generation goes on as before
     errors.push({ error: `G7_REVIEW_FAILED: ${safeStringify(e)}` });
     return;
   }
   for (let ref = 0; ref < eligible.length; ref++) {
-    const { p, old, answer } = eligible[ref];
+    const { p, old, answer, reviewed } = eligible[ref];
     const c = p.candidate;
     if (decisions.get(ref) === null) {
       try {
         // the same values with today's review (binding to the current context)
         c.g7KeepingNow = true;
-        const entry = await writeAiResult(supabase, c, ['translation_ua', 'translation_en'], p.needsReview,
+        // C-1117-36: with the old example when it was reviewed and approved together with the translation
+        const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
           p.existingEnglishTranslation, answer as any).finally(() => { c.g7KeepingNow = false; });
-        processed.push({ ...entry, kept_existing_translation: true });
-        p.missing = p.missing.filter((f) => f !== 'translation_ua' && f !== 'translation_en');
+        processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
+        p.missing = p.missing.filter((f) => !reviewed.includes(f));
         if (c.kind === 'lexeme') {
           const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: c.id });
           if (clearError) console.error('ai-enrichment-worker: review mark clear failed', c.id, safeStringify(clearError));
@@ -2436,6 +2575,8 @@ async function processSingleCandidate(
   });
   // D10 27.10.2026: two-gender nouns, before the review
   let ai = withGenderConvention(candidate, missing, generated) ?? generated;
+  // C-1117-31 (b, c): as in the batch path
+  ai = normalizeSenseAnswer(candidate.selectedContext!, missing, ai);
 
   {
     let decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
@@ -2445,8 +2586,8 @@ async function processSingleCandidate(
       (_ref, evidence) => { candidate.qualityReview = evidence; });
     if (candidate.kind === 'expression' && decisions.get(0) !== null && REVIEW_RETRY_REASONS.has(decisions.get(0) ?? '')) {
       candidate.qualityReview = undefined;
-      ai = (await generateExpressions([{ ref: 0, lemma: candidate.lemma, missing,
-        authoritative_dictionary_context: candidate.selectedContext }])).get(0);
+      ai = normalizeSenseAnswer(candidate.selectedContext!, missing, (await generateExpressions([{ ref: 0, lemma: candidate.lemma, missing,
+        authoritative_dictionary_context: candidate.selectedContext }])).get(0));
       decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
         context: candidate.selectedContext!, missing, answer: ai }],
         (_ref, evidence) => { candidate.qualityReview = evidence; });

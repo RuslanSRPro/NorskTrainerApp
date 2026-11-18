@@ -4,6 +4,8 @@ import { supabase } from '@/services/supabase';
 
 type HelpContext={analysis?:{started_at:string;kind:string}|null;
   expression_source?:'NAOB'|'Ordbøkene'|null;
+  // C-1117-32: every source that confirmed the expression (server rating), not only the catalog type
+  expression_sources?:string[]|null;
   alternatives?:Array<{uk?:string;en?:string;definition_nb:string;article_id:number;sense_path?:string}>};
 export function CardHelpContext({entityId,lang,enabled,styles}:{
   entityId?:string|null;lang:string;enabled:boolean;styles:any;
@@ -30,9 +32,14 @@ export function CardHelpContext({entityId,lang,enabled,styles}:{
         :failed?tr('Не вдалося завантажити','Could not load','Kunne ikke laste'):tr('Немає збереженої дати','No recorded date','Ingen lagret dato')}
         {value?.analysis?.kind==='synonym_candidate'?tr(' · фоновий аналіз',' · background analysis',' · bakgrunnsanalyse'):''}</Text>
     </View>
-    {value?.expression_source ? <View style={styles.definitionBox}>
-      <Text style={styles.sectionTitle}>{tr('Джерело виразу','Expression source','Uttrykkets kilde')}</Text>
-      <Text style={styles.definitionItem}>{value.expression_source}</Text>
-    </View> : null}
+    {(()=>{
+      // C-1117-32: all confirming sources when the server gives them, else the catalog type as before
+      const list=Array.isArray(value?.expression_sources)&&value!.expression_sources!.length
+        ?value!.expression_sources!:value?.expression_source?[value.expression_source]:[];
+      return list.length?<View style={styles.definitionBox}>
+        <Text style={styles.sectionTitle}>{list.length>1?tr('Джерела виразу','Expression sources','Uttrykkets kilder'):tr('Джерело виразу','Expression source','Uttrykkets kilde')}</Text>
+        <Text style={styles.definitionItem}>{list.join(', ')}</Text>
+      </View>:null;
+    })()}
   </>;
 }

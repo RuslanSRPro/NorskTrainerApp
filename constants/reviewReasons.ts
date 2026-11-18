@@ -32,6 +32,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   senses_truncated: { ua: 'ШІ розглянув не всі значення (частину списку не показано)', en: 'AI did not see all senses (part of the list not shown)', no: 'KI så ikke alle betydningene (en del av listen ble ikke vist)' },
   // C-1117-07: an Ordbokene label unknown to the snapshot or not classified (the sense is not chosen automatically)
   ordbokene_label_unclassified: { ua: 'невідома або некласифікована позначка Ordbøkene (значення не вибирається автоматично)', en: 'unknown or unclassified Ordbøkene label (the sense is not chosen automatically)', no: 'ukjent eller uklassifisert merke i Ordbøkene (betydningen velges ikke automatisk)' },
+  // C-1117-27: no justified main sense of the card / a sense outside its basis (detail: what the AI named and what was allowed)
+  ai_main_sense_undetermined: { ua: 'не вдалося обґрунтувати головне значення картки', en: 'the main sense of the card could not be justified', no: 'kortets hovedbetydning kunne ikke begrunnes' },
   ai_example_rejected: { ua: 'приклад ШІ відхилено перевіркою (переклад збережено)', en: 'AI example rejected by the review (translation kept)', no: 'KI-eksempel avvist av kontrollen (oversettelsen beholdt)' },
   no_unique_article: { ua: 'кілька статей або жодної — не можна вибрати значення', en: 'several articles or none - no sense can be chosen', no: 'flere artikler eller ingen - kan ikke velge betydning' },
   not_confirmed: { ua: 'не підтверджено словником (сіра картка)', en: 'not confirmed by a dictionary (grey card)', no: 'ikke bekreftet av ordbok (grått kort)' },
@@ -76,6 +78,11 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
     return d;
   }
   if (String(reason) === 'enrichment_error') return d;
+  // C-1117-27: what the AI named, the previous choice, the allowed senses and the default (the part in braces)
+  if (String(reason) === 'ai_main_sense_undetermined') {
+    const m = d.match(/\{([^}]*)\}/);
+    return m ? m[1].trim() || null : null;
+  }
   // C-1116-05: the reviewer's own words (after " - "), so the job shows WHY the AI result was refused
   if (String(reason) === 'ai_rejected' || String(reason) === 'ai_example_rejected') {
     const at = d.indexOf(' - ');

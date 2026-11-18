@@ -3,6 +3,8 @@ import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type Publicati
 import { proposalHighlights } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
 import { conceptLabel, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
+// C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
+import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').toLowerCase().trim();
 
@@ -342,13 +344,16 @@ export function secondTranslationPossible(source: any): boolean {
 // no-article context (NAOB "sense <id> (<no>) [usage]", Lexin "sense lexin:<id> (pol-n)"). Other sources are hints.
 // C-1117-07: an Ordbokene sense carries the decision of the concept snapshot (restrictive / undecided); NAOB and Lexin
 // usage labels are text, checked by RESTRICTIVE_USAGE
-export type BasisSense = { ref: string; usage: string | null; restrictive?: boolean; undecided?: boolean };
+export type BasisSense = { ref: string; usage: string | null; restrictive?: boolean; undecided?: boolean; hasUk?: boolean };
 const RESTRICTIVE_USAGE = /foreld|dialekt|sjeld|eldre|gammeld|fagspr|spesial|histor|nedsett|vulg|litter|poet|bibel/i;
 
 export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'none'; senses: BasisSense[] } {
   if (source?.basis === 'expression') {
     const senses = (Array.isArray(source.senses) ? source.senses : []).filter((s: any) => s?.ref)
       .map((s: any) => ({ ref: String(s.ref), usage: null }));
+    // C-1117-19: the expression's senses come in a fixed order (Lexin in Lexin's own order, then Wiktionary in its
+    // numbering), so the first one is the default main sense now that the sentence no longer decides it
+    if (!MAIN_SENSE_BY_SENTENCE_ENABLED) return { kind: senses.length ? 'ordered' : 'none', senses };
     return { kind: senses.length ? 'unordered' : 'none', senses };
   }
   if (Array.isArray(source?.senses) && source.senses.length) {
@@ -361,14 +366,18 @@ export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'non
   if (!basis || !text) return { kind: 'none', senses: [] };
   const senses: BasisSense[] = [];
   for (const m of text.matchAll(/sense ([0-9A-Za-z:_-]+)(?: \(([^)]*)\))?(?: \[([^\]]*)\])?:/g)) {
-    senses.push({ ref: m[1], usage: m[3] ?? null });
+    // C-1117-19: a Lexin record with its own Ukrainian translation (the card's main Lexin entry is the first such one)
+    const record = basis === 'Lexin' ? text.slice(m.index ?? 0).split(' | ')[0] : '';
+    senses.push({ ref: m[1], usage: m[3] ?? null, ...(basis === 'Lexin' ? { hasUk: /; Lexin uk translation: \S/.test(record) } : {}) });
   }
   if (!senses.length && basis === 'NAOB') {
     for (const m of text.matchAll(/NAOB ([^\s"|:()]+) \(/g)) senses.push({ ref: m[1], usage: null });
   }
   // NAOB numbering is editorial (ordered) - but several NAOB articles of one part of speech are not one article;
   // Lexin entries (pol-) and their API order are unordered
-  const ordered = basis === 'NAOB' && (text.match(/NAOB [^\s"|:()]+ \(/g) ?? []).length <= 1;
+  // C-1117-19: Lexin records now come in Lexin's own order (resArray, C-1117-18) -> ordered once the sentence is off
+  const ordered = (basis === 'NAOB' && (text.match(/NAOB [^\s"|:()]+ \(/g) ?? []).length <= 1) ||
+    (basis === 'Lexin' && !MAIN_SENSE_BY_SENTENCE_ENABLED);
   return { kind: ordered ? 'ordered' : 'unordered', senses };
 }
 
@@ -394,20 +403,130 @@ export function senseBlocked(s: BasisSense): boolean {
 export function defaultMainSense(source: any): string | null {
   const b = basisSenses(source);
   if (b.kind !== 'ordered') return null;
+  // C-1117-19: for Lexin the first ordinary record that has its own Ukrainian translation (the card's main entry,
+  // C-1117-18); none such -> the first ordinary record
+  if (source?.basis !== 'expression' && source?.basis_source === 'Lexin' && !(Array.isArray(source?.senses) && source.senses.length)) {
+    const withUk = b.senses.find((s) => !senseBlocked(s) && s.hasUk === true);
+    if (withUk) return withUk.ref;
+  }
   return (b.senses.find((s) => !senseBlocked(s)) ?? null)?.ref ?? null;
 }
 
 // C-1117-05: why the named main sense is justified; null = not justified (AI_MAIN_SENSE_UNDETERMINED)
+// C-1117-19: the sentence path is off (MAIN_SENSE_BY_SENTENCE_ENABLED) - the sentence no longer changes the card's main
+// sense; the code stays for the texts feature (translation of one occurrence)
 export function mainSenseJustification(source: any, answer: any): string | null {
   const main = answerSenseRefs(answer)[0];
   if (!main) return null;
   const usage = source?.usage;
   const fragment = typeof answer?.main_sense_evidence === 'string' ? answer.main_sense_evidence.trim() : '';
-  if (usage?.status === 'sentence' && fragment.length >= 2 &&
+  if (MAIN_SENSE_BY_SENTENCE_ENABLED && usage?.status === 'sentence' && fragment.length >= 2 &&
       String(usage.sentence ?? '').toLocaleLowerCase('nb-NO').includes(fragment.toLocaleLowerCase('nb-NO'))) return 'sentence';
   const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
   if (previous) return main === previous ? 'previous_choice' : null;
   return main === defaultMainSense(source) ? 'first_ordinary_sense' : null;
+}
+
+// C-1117-25 (agreed 17.11.2026): whether the main sense saved with the card's old AI translation may be kept as the
+// previous choice. null = keep it; otherwise the reason it is not used (the old translation itself stays; the existing
+// review of old translations on a new analysis is unchanged):
+//   previous_not_accepted            - the saved review of that translation was not accepted;
+//   previous_answer_duplicate_senses - the saved answer named one sense for two translations (not a main-sense choice
+//                                      by today's rules, bok II: ["106786:3", "106786:3"]);
+//   previous_not_in_basis            - the sense is not one of the card's current basis senses (an exact match would
+//                                      then be impossible and every answer refused);
+//   previous_restrictive_label       - C-1117-26: the sense has a restrictive / unclassified label (never chosen
+//                                      automatically, as for the default main sense).
+export function previousMainSenseSkip(source: any, ref: string, evidence: any): string | null {
+  if (evidence?.review?.status !== 'accepted') return 'previous_not_accepted';
+  const refs = evidence?.review?.approved_proposal?.answer?.sense_refs;
+  if (Array.isArray(refs) && new Set(refs.map(String)).size !== refs.length) return 'previous_answer_duplicate_senses';
+  const sense = basisSenses(source).senses.find((s) => s.ref === ref);
+  if (!sense) return 'previous_not_in_basis';
+  // C-1117-26: a sense with a restrictive usage label (or an unclassified Ordbokene label) is not kept automatically
+  if (senseBlocked(sense)) return 'previous_restrictive_label';
+  return null;
+}
+
+// C-1117-25: what stood behind a main-sense / sense-reference refusal, kept with the refusal of the card (lexeme_id)
+export function senseRefusalDiagnostic(input: ReviewInput): Record<string, unknown> {
+  let source: any = {};
+  try { source = JSON.parse(input.context); } catch { /* invalid context is its own reason */ }
+  const basis = basisSenses(source);
+  return {
+    proposed_sense_refs: answerSenseRefs(input.answer),
+    previous_main_sense: typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null,
+    previous_main_sense_skipped: source?.previous_main_sense_skipped ?? null,
+    default_main_sense: defaultMainSense(source),
+    allowed_refs: basis.senses.length ? basis.senses.map((x) => x.ref) : [...contextSenseRefs(source)].slice(0, 30),
+    basis_kind: basis.kind,
+    basis_source: source?.basis_source ?? (Array.isArray(source?.senses) && source.senses.length ? 'article' : null),
+    article_id: source?.article_id ?? null,
+    translations: { uk: Array.isArray(input.answer?.translation_ua) ? input.answer.translation_ua.slice(0, 2) : null,
+      en: Array.isArray(input.answer?.translation_en) ? input.answer.translation_en.slice(0, 2) : null },
+    // C-1117-30: how many translations the AI returned (AI_SINGLE_TRANSLATION_REQUIRED: none, or more than allowed)
+    translation_counts: { uk: Array.isArray(input.answer?.translation_ua) ? input.answer.translation_ua.length : null,
+      en: Array.isArray(input.answer?.translation_en) ? input.answer.translation_en.length : null },
+    two_translations_allowed: twoTranslationsAllowed(source, input.answer),
+  };
+}
+
+// C-1117-30: the refusal codes that get the diagnostic above (words and expressions)
+export const SENSE_DIAGNOSTIC_REASONS = new Set(['AI_MAIN_SENSE_UNDETERMINED', 'AI_SENSE_REF_UNKNOWN', 'AI_SENSE_AMBIGUOUS',
+  'AI_SINGLE_TRANSLATION_REQUIRED']);
+
+// C-1117-30: one line for the job journal / problem list (an expression has no refusal record of its own)
+export function senseDiagnosticLine(reason: string, d: any): string {
+  if (!d || typeof d !== 'object') return reason;
+  const list = (x: unknown) => Array.isArray(x) && x.length ? x.map(String).join(', ') : '-';
+  const quoted = (x: unknown) => Array.isArray(x) && x.length ? x.map((v) => `«${String(v)}»`).join(', ') : '-';
+  return `${reason}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
+    `; default ${d.default_main_sense ?? '-'}; uk ${d.translation_counts?.uk ?? '-'} ${quoted(d.translations?.uk)}` +
+    `; en ${d.translation_counts?.en ?? '-'}; two allowed ${d.two_translations_allowed === true ? 'yes' : 'no'}`;
+}
+
+// C-1117-31 (agreed 18.11.2026): the AI answer put into today's rules BEFORE the code check and the review (nothing
+// is invented; only something is dropped or a known sense is named):
+//  (b) two translations that may not stay (second sense not allowed, the counts per language differ, or not one named
+//      sense per translation) -> only the FIRST translation of each language with the first named sense is kept
+//      (the rule is "a second one only when it fits"; the main one is not refused because of a failed second one);
+//      more than two -> the first one;
+//  (c) translations without any named sense while the card's basis has several senses -> the previous main sense,
+//      else the default main sense is named; the review then checks the translation against exactly that sense.
+// Returns the answer to use (a copy when changed, with normalized_by: [...]) or the answer itself.
+export function normalizeSenseAnswer(context: string, missing: string[], answer: any): any {
+  if (!answer || typeof answer !== 'object') return answer;
+  if (!missing.includes('translation_ua') && !missing.includes('translation_en')) return answer;
+  let source: any;
+  try { source = JSON.parse(context); } catch { return answer; }
+  const out: any = { ...answer };
+  const notes: string[] = [];
+  const uk = Array.isArray(out.translation_ua) ? out.translation_ua : null;
+  const en = Array.isArray(out.translation_en) ? out.translation_en : null;
+  const refs = answerSenseRefs(out);
+  const many = (uk?.length ?? 0) > 1 || (en?.length ?? 0) > 1;
+  if (many) {
+    const keepTwo = (uk?.length ?? 0) === 2 && (en?.length ?? 0) === 2 && refs.length === 2 && refs[0] !== refs[1] &&
+      twoTranslationsAllowed(source, out);
+    if (!keepTwo) {
+      if (uk && uk.length > 1) out.translation_ua = uk.slice(0, 1);
+      if (en && en.length > 1) out.translation_en = en.slice(0, 1);
+      if (refs.length > 1) { out.sense_refs = refs.slice(0, 1); if (typeof out.sense_ref === 'string') out.sense_ref = refs[0]; }
+      notes.push('second_translation_dropped');
+    }
+  }
+  const hasTranslation = (Array.isArray(out.translation_ua) && out.translation_ua.length > 0) ||
+    (Array.isArray(out.translation_en) && out.translation_en.length > 0);
+  if (hasTranslation && !answerSenseRefs(out).length && out.kept_translation !== true) {
+    const basis = basisSenses(source);
+    const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
+    const named = basis.senses.length >= 2
+      ? (previous && basis.senses.some((x) => x.ref === previous) ? previous : defaultMainSense(source)) : null;
+    if (named) { out.sense_refs = [named]; out.sense_ref = named; notes.push('main_sense_named_by_code'); }
+  }
+  if (!notes.length) return answer;
+  out.normalized_by = [...(Array.isArray(answer.normalized_by) ? answer.normalized_by : []), ...notes];
+  return out;
 }
 
 export function sourceSenseError(input: ReviewInput): string | null {
@@ -421,8 +540,10 @@ export function sourceSenseError(input: ReviewInput): string | null {
       const list = input.answer?.[field];
       // C-1116-20 (G2): an expression with two or more own senses may get TWO translations, one per named sense
       const max = twoTranslationsAllowed(source, input.answer) ? 2 : 1;
+      // C-1117-31 (a, agreed 18.11.2026): one translation is one meaning - several meanings listed in one line with ";"
+      // («встановити; збудувати; підняти (ціни); …», kept by G7 for «å sette opp») count as several translations
       if (!Array.isArray(list) || list.length < 1 || list.length > max ||
-          list.some((x: any) => typeof x !== 'string' || !x.trim())) {
+          list.some((x: any) => typeof x !== 'string' || !x.trim() || x.includes(';'))) {
         return 'AI_SINGLE_TRANSLATION_REQUIRED';
       }
     }
@@ -561,6 +682,8 @@ export async function reviewGenerated(inputs: ReviewInput[],
     const reason = sourceSenseError(input);
     // C-1116-13: the proposed example is kept with the mark (it was lost: 581 showed only the code)
     if (reason) onRejected?.(input.ref, { status: 'rejected', stage: 'source_constraint', reason,
+      // C-1117-25: what the AI named, the previous choice and the allowed senses (with the card's refusal)
+      ...(SENSE_DIAGNOSTIC_REASONS.has(reason) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}),
       ...(input.missing.includes('example') ? { proposed_example: {
         example_nb: String(input.answer?.example_nb ?? '').slice(0, 300),
         example_translation_ua: String(input.answer?.example_translation_ua ?? '').slice(0, 300),
@@ -611,6 +734,7 @@ expression in that sentence. Inflected words and pronoun slots are valid. Discon
 need separate fragments; a target word repeated right next to itself (an intensifying «lyse lyse»)
 is validly highlighted as ONE fragment covering the repetition; do not include unrelated intervening objects or highlight an entire sentence
 when only a smaller expression is the target. Reject wrong, incomplete or unsupported highlights.
+${HIGHLIGHT_RULE}
 An empty Ukrainian array is valid ONLY when the natural translation has no overt counterpart
 (for example a present-tense copula omitted in Ukrainian). Do not force an unnatural translation
 to make a highlight possible; do not highlight a different word instead.
@@ -632,9 +756,7 @@ Check a Norwegian example ONLY if an example was requested or proposed in answer
 it must use the lemma with the requested POS and match an attested sense.
 When answer.sense_ref names a sense or source record of the context (C-1116-18), check the translations and the
 example against exactly THAT record; a translation of another record of the context is wrong.
-MAIN SENSE (C-1117-05): sense_refs[0] is the card's main sense and the first translation renders it. When
-answer.main_sense_evidence quotes a fragment of context.usage.sentence, check that this fragment really selects that
-sense in THIS sentence; if the sentence does not distinguish the senses, the fragment is no proof.
+${MAIN_SENSE_RULE_REVIEW}
 SECOND TRANSLATION (C-1117-06): a second translation (sense_refs[1]) is supported only if it renders a DIFFERENT
 ordinary sense of the card's own basis, clearly distinct from the main sense (not a synonym or a shade of the first
 translation) and a standard use of the word; otherwise set supported false and say so in the reason.

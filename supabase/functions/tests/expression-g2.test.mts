@@ -10,7 +10,7 @@ const idiom = (gloss: string, position: number) => ({ source: 'Lexin', kind: 'id
   lemma: 'ta vare på', definition: gloss, examples: [], address: { parent_entry_id: '5356', idiom_text: 'ta vare på', gloss, position } });
 const row = (lexin: any, wikt?: any) => ({ id: 'ex-1', lemma: 'ta vare på', pos: 'expression', raw_sources: {},
   verification_evidence: { Lexin: lexin, ...(wikt ? { Wiktionary: wikt } : {}) } });
-// C-1117-05: the sentence of the occurrence (context.usage) decides the main sense of an unordered basis
+// C-1117-05: the sentence of the occurrence (context.usage); C-1117-19: it no longer decides the main sense
 const withUsage = (context: string) => JSON.stringify({ ...JSON.parse(context), usage: { status: 'sentence',
   sentence: 'Du må ta vare på kvitteringen.', target: 'ta vare på', token_index: 2, token_count: 3, occurrence: 't2' } });
 const lexinOk = { status: 'done', found: true, usage_match: true,
@@ -43,11 +43,17 @@ test('end to end: two translations, each row keeps its own sense address', () =>
   assert.equal(rows.filter((r) => r.translation_rank === 1).every((r) => r.enrichment_evidence.sense_ref === c.senses[0].ref), true);
 });
 
-test('one translation stays the normal case', () => {
+// C-1117-19: the expression's main sense is its first sense in the given order; the sentence no longer changes it
+test('one translation stays the normal case: it renders the first sense, the sentence does not choose another', () => {
   const context = withUsage(expressionContext(row(lexinOk)));
   const c = JSON.parse(context);
-  const answer = { translation_ua: ['зберігати'], translation_en: ['keep'], sense_refs: [c.senses[1].ref], main_sense_evidence: 'kvitteringen' };
-  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context, missing: ['translation_ua', 'translation_en'], answer }), null);
+  const missing = ['translation_ua', 'translation_en'];
+  const first = { translation_ua: ['піклуватися про'], translation_en: ['take care of'], sense_refs: [c.senses[0].ref] };
+  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context, missing, answer: first }), null);
+  const bySentence = { translation_ua: ['зберігати'], translation_en: ['keep'], sense_refs: [c.senses[1].ref], main_sense_evidence: 'kvitteringen' };
+  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context, missing, answer: bySentence }), 'AI_MAIN_SENSE_UNDETERMINED');
+  const kept = JSON.stringify({ ...c, previous_main_sense: c.senses[1].ref });
+  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context: kept, missing, answer: bySentence }), null);
 });
 
 test('records of an unconfirmed check are not used', () => {
@@ -63,4 +69,23 @@ test('a longer list is reported, not silently cut', () => {
   const c = JSON.parse(expressionContext(row({ ...lexinOk, evidence: { senses: many } })));
   assert.equal(c.senses.length, 12);
   assert.deepEqual(c.senses_truncated, { offered: 12, total: 14 });
+});
+
+// C-1117-30: an expression refused for its sense / translation count keeps what the AI returned (problem list line)
+import { senseRefusalDiagnostic, senseDiagnosticLine, SENSE_DIAGNOSTIC_REASONS } from '../ai-enrichment-worker/pos-sense-guard.ts';
+test('expression refusal diagnostic: translation counts, named and allowed senses in one line', () => {
+  const context = expressionContext(row(lexinOk));
+  const c = JSON.parse(context);
+  const input = { ref: 0, lemma: 'ta vare på', pos: 'expression', context, missing: ['translation_ua', 'translation_en'],
+    answer: { translation_ua: ['піклуватися', 'зберігати', 'дбати'], translation_en: ['take care of'], sense_refs: [c.senses[0].ref] } };
+  const reason = sourceSenseError(input)!;
+  assert.equal(reason, 'AI_SINGLE_TRANSLATION_REQUIRED');
+  assert.equal(SENSE_DIAGNOSTIC_REASONS.has(reason), true);
+  const d = senseRefusalDiagnostic(input) as any;
+  assert.deepEqual(d.translation_counts, { uk: 3, en: 1 });
+  assert.equal(d.allowed_refs.length, 2);
+  const line = senseDiagnosticLine(reason, d);
+  assert.match(line, /^AI_SINGLE_TRANSLATION_REQUIRED: named lexin-idiom:5356:[0-9a-f]{8}; allowed /);
+  assert.match(line, /uk 3 «піклуватися», «зберігати»; en 1; two allowed no/);
+  assert.equal(line.includes('"') || line.includes('\\'), false);   // the problem list reads up to a quote / backslash
 });

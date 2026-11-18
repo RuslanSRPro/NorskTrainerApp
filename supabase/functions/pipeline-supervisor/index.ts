@@ -810,6 +810,18 @@ async function updateJobStatus(
     } catch (categoryThrow) {
       console.warn('[expression-category] wake threw', jobId, categoryThrow instanceof Error ? categoryThrow.message : String(categoryThrow));
     }
+    // C-1117-21 (agreed 17.11.2026): the AI check of the main Lexin sense of the job's words (most common entry).
+    // Same pattern: wake the worker when its queue is not empty; pg_cron picks up the rest.
+    try {
+      const { data: pendingMainSense, error: mainSensePendingError } = await supabase.rpc('d10_main_sense_ai_pending_v1');
+      if (mainSensePendingError) console.warn('[main-sense-ai] pending check failed', jobId, safeStringify(mainSensePendingError));
+      else if (Number(pendingMainSense ?? 0) > 0) {
+        const woke = await callWorker('main-sense-ai-worker', { reason: 'after_job', job_id: jobId }, 15_000);
+        if (!woke.ok) console.warn('[main-sense-ai] wake failed', jobId, safeStringify(woke.data));
+      }
+    } catch (mainSenseThrow) {
+      console.warn('[main-sense-ai] wake threw', jobId, mainSenseThrow instanceof Error ? mainSenseThrow.message : String(mainSenseThrow));
+    }
   }
 
   return true;

@@ -91,7 +91,8 @@ export function headwordEntries(nodes: LexinNode[], lemma: string, pos: string |
     if (pos && !entryPos && !filter.allowUnknownPos) continue;
     if (pos && entryPos && entryPos !== pos) continue;
     if (filter.cardForms) {
-      const forms = parseLexinMorphology(of(bucket, 'E-mor').map((n) => String(n.text ?? '')).join(' '));
+      // C-1117-14: new-format entries carry their inflection in N-mor
+      const forms = parseLexinMorphology(of(bucket, 'E-mor', 'N-mor').map((n) => String(n.text ?? '')).join(' '));
       if (!lexinEntryFitsCard(forms, filter.cardForms)) continue;
     }
     out.push({ id, bucket });

@@ -1,4 +1,7 @@
 import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense-guard.ts';
+// C-1117-30: what stood behind a sense / translation-count refusal of an expression
+import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
+import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE } from './main-sense-rules.ts';   // C-1117-19
 export const EXPRESSION_POLICY = 'd10_expression_quality_v2';
 const model = 'gpt-6-luna';
 async function call(prompt: string, schema: Record<string, unknown>, name: string): Promise<any> {
@@ -37,7 +40,8 @@ export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: 
   const decisions = new Map<number, string | null>();
   const eligible = inputs.filter(input => {
     const error = sourceSenseError(input);
-    if (error) { decisions.set(input.ref, error); rejected?.(input.ref, { status: 'rejected', reason: error }); }
+    if (error) { decisions.set(input.ref, error); rejected?.(input.ref, { status: 'rejected', reason: error,
+      ...(SENSE_DIAGNOSTIC_REASONS.has(error) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}) }); }
     return !error;
   });
   if (!eligible.length) return decisions;
@@ -56,6 +60,7 @@ alternatives, not every definition. Do not reject acting wrongly just because ch
 is another attested alternative. Preserve arguments within the chosen sense. Use that same sense
 consistently in both equivalents and the example pair.
 Examples must be natural, without markup brackets inserted for highlighting.
+${HIGHLIGHT_RULE}
 When answer.sense_refs names context.senses (C-1116-20), check each translation against ITS named sense; with two
 equivalents per language, both must be standard uses of the whole expression, item i in Ukrainian and English belong
 together, and the example must illustrate the first one.
@@ -104,15 +109,14 @@ fragments around unrelated inserted words. Include explicit noen/noe slot realiz
 phrase that fills the noen/noe slot is highlighted as its own fragment even between other parts
 («lyse noen hjem» -> «Han lyste ham hjem»: «lyste», «ham», «hjem»). Empty UK
 array is allowed for an implicit counterpart. Never insert highlighting brackets into the example.
+${HIGHLIGHT_RULE}
 No notes: notes_ua must be empty. If no source supports a meaning, return empty fields, never guess.
 SENSES (C-1116-20): when the context lists senses (context.senses with ref), each translation renders ONE of them
 and sense_refs names them in the same order (otherwise sense_refs is []). Normally return exactly one Ukrainian and
 one English equivalent. Only when the context has two or more senses, both are standard uses of the expression and
 nothing distinguishes them, return TWO in each language (same order in Ukrainian and English) with their two refs.
 The example illustrates the sense of the first equivalent.
-MAIN SENSE (C-1117-05): with several senses, the first translation renders the main sense of this occurrence: choose
-it by context.usage (the sentence) and quote the deciding fragment in main_sense_evidence; otherwise keep
-context.previous_main_sense; if nothing justifies a main sense, return empty translations.
+${MAIN_SENSE_RULE_EXPRESSION}
 ${noDefinitionNote(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');
   const out = new Map<number, any>();
   for (const input of inputs) {

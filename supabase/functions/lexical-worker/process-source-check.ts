@@ -137,7 +137,16 @@ export async function processSourceCheck(
   // Current production mode is audit: always ask the source again. The
   // cache receives fresh evidence for later read-mode use, but is never
   // treated as a completed audit check.
-  const result: LookupResult = await lookupSource(check);
+  // C-1117-17: the Lexin check keeps its full Ukrainian answer in the Lexin response cache (read by the translation
+  // worker of the same job instead of a second request); a failed write never stops the check
+  const result: LookupResult = await lookupSource(check, {
+    onUkrainianResponse: async (data: unknown) => {
+      const { error } = await supabase.rpc('d10_lexin_cache_put_v1', {
+        p_query: check.query, p_lang: 'bokmål-ukrainsk', p_include_eng: true, p_response: data,
+      });
+      if (error) console.warn('lexical-worker: Lexin cache write failed', check.query, error.message);
+    },
+  });
   // D10 15.10.2026: a failed lookup (source down) and an outage-fallback
   // result (articles fetched by known numbers, not a real search) no longer
   // overwrite the last good cached search; that search is the cache level of

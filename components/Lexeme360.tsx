@@ -67,6 +67,9 @@ const LEXEME360_ALLOWED_TYPES = [
   'verb_expression',
   'idiom',
 
+  // C-1117-13 (17.11.2026, update of the notes below): noun roots have a 360 family too now. The server adds a noun's
+  // expression in stage 2 only with an own explanation, when the expression classifier says the noun is its semantic
+  // core and the expression is not a proverb (C-1117-11). The analyze-text root list below no longer decides that.
   // Most verb-particle/prepositional/reflexive expressions sourced from
   // Ordbokene sub-articles carry this subtype (e.g. "ta opp", "ta imot",
   // "ta seg av"). NOTE: this subtype alone does NOT distinguish verb-based
@@ -738,11 +741,17 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
   // setting "show proverbs" is on, and then shown with its own label
   const categoryIds = [...new Set(relations.map((r) => normalizeText((r as any).expressionId)).filter(Boolean))];
   if (categoryIds.length) {
-    const { data: categories, error: categoryError } = await supabase.rpc('get_expression_categories_v1', {
-      p_expression_ids: categoryIds.slice(0, 300),
-    });
-    if (categoryError) console.error('Lexeme360 expression categories failed:', categoryError);
-    const categoryById = new Map(((categories ?? []) as any[])
+    // C-1117-13: every expression gets its category (pages of 300, the limit of the read function), in parallel
+    const pages: string[][] = [];
+    for (let offset = 0; offset < categoryIds.length; offset += 300) pages.push(categoryIds.slice(offset, offset + 300));
+    const answers = await Promise.all(pages.map((ids) =>
+      supabase.rpc('get_expression_categories_v1', { p_expression_ids: ids })));
+    const categories: any[] = [];
+    for (const { data, error: categoryError } of answers) {
+      if (categoryError) console.error('Lexeme360 expression categories failed:', categoryError);
+      categories.push(...((data ?? []) as any[]));
+    }
+    const categoryById = new Map(categories
       .map((row) => [normalizeText(row.expression_id), normalizeText(row.category)]));
     relations = relations.map((r) => {
       const category = categoryById.get(normalizeText((r as any).expressionId));
