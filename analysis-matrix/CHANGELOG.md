@@ -1062,3 +1062,54 @@
   проверки дополнены. Тест `tests/main-sense.test.mts` (lyse 36320: по умолчанию 36320:2; предложение выбирает
   36320:4 только с настоящим фрагментом; прежний выбор держится; подсказка не ссылка; пометы NAOB; Lexin без
   порядка; одно значение; G7) + G2 и выражения — 20/20. Второй перевод у слов — этап B2.
+- **C-1117-06** (ai-enrichment-worker, `_shared/ai-review-binding.ts`, Lexeme360): второй перевод никогда не обязателен;
+  разрешён, только если основание карточки даёт второе, другое значение (`sense_refs[1]`). Тест second-translation.
+- **C-1117-07 / -08** (pos-sense-guard, `_shared/ordbokene-concepts.ts`, ordbokene-expression-extractor,
+  read-word-preview, d10-ordbokene-examples; миграции 20261117120000, 20261117130000): метки Ordbøkene читаются по
+  справочнику понятий, а не выбрасываются вместе с толкованием; толкование из одних ссылок («jf.») — `see_also`, не
+  значение; у выражения — его собственное первое толкование. Причины «Проблемні» по меткам.
+- **C-1117-09** (VerificationBadge.tsx): показывается только серверная оценка; старый расчёт в приложении убран с экрана.
+- **C-1117-10** (job-enrichment-batch-worker): для слова цепочка authoritative не вызывает Ordbøkene повторно
+  (дубль цепочки ordbokene) — `skipped_call`.
+- **C-1117-11** (expression-category-worker, categoryLabels.ts, миграция 20261117150000): пословицы — своя категория
+  «Прислів'я», не член семейства существительного; ИИ отмечает для каждого привязанного существительного, ядро ли оно.
+- **C-1117-12 / -13** (приложение): настройка «Показувати прислів'я»; категории в Lexeme 360 страницами по 300, заметки.
+- **C-1117-14 / -16** (lexin-enrichment-worker): новый формат статей Lexin — формы N-mor, «el» между вариантами, идиомы N-idi.
+- **C-1117-17** (проверка Lexin, lexin-enrichment-worker; миграция 20261117190000): ответ bokmål-ukrainsk берётся вместе с
+  английским и кладётся в кэш (`d10_lexin_cache_put_v1` / `_get_v1`); цепочка 3 читает из кэша.
+- **C-1117-18** (миграция 20261117200000): записи Lexin в порядке Lexin (`resArray`), метки hom-N / pol-N в
+  `entity_translations.source_homograph / source_polysemy`; закреплённое главное значение карточки
+  (`private.d10_card_main_sense_v1`, `d10_card_main_sense_pin_v1`); `get_canonical_lexeme_translations_v1` — главная запись первой.
+- **C-1117-19** (ai-enrichment-worker: новый `main-sense-rules.ts`, pos-sense-guard, index.ts): предложение не выбирает
+  главное значение (`MAIN_SENSE_BY_SENTENCE_ENABLED = false`); основы Lexin и выражения — упорядоченные; по умолчанию
+  первая запись Lexin с украинским переводом; прежний выбор, сделанный предложением, не держится. Применено, развёрнуто.
+- **C-1117-20** (миграция 20261117210000, reading.tsx): прогресс задачи — «прислів'я» отдельной строкой.
+- **C-1117-21** (новая функция `main-sense-ai-worker`; миграция 20261117220000): проверка частотности ИИ — очередь
+  `private.d10_main_sense_ai_queue_v1`, триггер на закрепление, cron `d10-main-sense-ai-tick`, вызов из
+  pipeline-supervisor после задачи. Проверено: sette → «ставити», vare (сущ.) → «товар». Тест main-sense-ai.
+- **C-1117-22** (translation-aspect-reorder-worker, `ranks.ts`): группа ранжируется целиком 1..n без одинаковых рангов.
+- **C-1117-23 / -24** — отозваны (небезопасно для R8/R9; неверная гипотеза об основе bok). Номера не использовать.
+- **C-1117-25** (ai-enrichment-worker): прежнее главное значение держится только при принятой проверке, без двух
+  переводов одного значения и в пределах основы (`previousMainSenseSkip`); подробности отказа `sense_diagnostic`.
+- **C-1117-26** (`homograph-scope.ts`, `loadLexinOwnEntries`): карточка-омоним получает только свои строки Lexin и
+  привязанную статью NAOB; без Wiktionary, Lexin_ru и сырого фрагмента Lexin; прежний выбор с ограничительной меткой не держится.
+- **C-1117-27** (миграция 20261117230000, reviewReasons.ts, AnalysisHistory.tsx): привязанная NAOB без толкования →
+  `NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION`; причина «Проблемні» `ai_main_sense_undetermined` с подробностями.
+  18.11 пользователь вынес проверку в `boundNaobSource` (homograph-scope.ts) — оставлено, решение позже.
+- **C-1117-28** (job-enrichment-batch-worker): забор остатка цепочки ≤ 30 пунктов (`RESIDUE_CLAIM_MAX`); 32 пункта
+  давали `INVALID_ENRICHMENT_RESIDUE_CLAIM` и простой цепочки 8. Развёрнуто.
+- **C-1117-29** (миграция 20261117240000): `d10_publish_expression_example_v1` — пример выражения публикуется отдельно,
+  если G7 сохранила переводы (было 17 `AI_EXPRESSION_TRANSLATION_NOT_REVIEWED` на задачу).
+- **C-1117-30 … -33** (в файле C-1117-31; миграция 20261117250000): ответ ИИ приводится к правилам (`normalizeSenseAnswer`:
+  неудачный второй перевод отбрасывается, неназванное главное значение = прежнее или по умолчанию); «;» в переводе →
+  `AI_SINGLE_TRANSLATION_REQUIRED` (и для сохранённых G7); подробности отказов выражений; справка показывает
+  `expression_sources`; `invalidateServerRatings` вызывает `notify()`.
+- **C-1117-34** (`_shared/lexin-idiom-pairs.ts`, lexin-enrichment-worker): идиомы Lexin сопоставляются с переводами по
+  sub_id (`pairLexinIdioms`); раньше «lyse opp» получал чужой английский перевод. Тест lexin-idiom-pairs.
+- **C-1117-35 / -36** (в файле C-1117-35; main-sense-rules.ts и 5 промптов, ai-enrichment-worker): единое `HIGHLIGHT_RULE`;
+  G7 проверяет старый перевод и старый пример одним вызовом и сохраняет оба (`existingAiExample`), не прошёл только
+  пример — перевод остаётся. Применено; деплой не подтверждён.
+- Коммиты: `7383919` (v26 — всё выше), `e8d546f` (v27 — по ошибке `20261112120000_…queue_narrow_v1.sql`, см. RULES Q13;
+  переносится в `_disabled` коммитом v28).
+- **C-1118-01** (документы): сводка `sessions/D10_handoff_2026-11-18.md`, верх HANDOFF, CHANGELOG C-1117-06…36,
+  matrix M002/M016/M017/M018/M026/M062/M068 + M069…M076, RULES Q13–Q15 и D16–D20, README.
