@@ -822,6 +822,20 @@ async function updateJobStatus(
     } catch (mainSenseThrow) {
       console.warn('[main-sense-ai] wake threw', jobId, mainSenseThrow instanceof Error ? mainSenseThrow.message : String(mainSenseThrow));
     }
+    // C-1119-05 (agreed 19.11.2026): frequency and display level of the job's words and expressions (NB N-gram API,
+    // Språkbanken parts in Storage, subtitles). Put the job's units in the queue, then wake the worker (it answers at
+    // once and works page by page in the background); pg_cron picks up the rest.
+    try {
+      const { data: queued, error: frequencyQueueError } = await supabase.rpc('d10_frequency_enqueue_job_v1', { p_job_id: jobId });
+      if (frequencyQueueError) console.warn('[frequency-level] enqueue failed', jobId, safeStringify(frequencyQueueError));
+      const { data: pendingFrequency } = await supabase.rpc('d10_frequency_pending_v1');
+      if (Number(queued ?? 0) > 0 || Number(pendingFrequency ?? 0) > 0) {
+        const woke = await callWorker('frequency-level-worker', { reason: 'after_job', job_id: jobId }, 15_000);
+        if (!woke.ok) console.warn('[frequency-level] wake failed', jobId, safeStringify(woke.data));
+      }
+    } catch (frequencyThrow) {
+      console.warn('[frequency-level] wake threw', jobId, frequencyThrow instanceof Error ? frequencyThrow.message : String(frequencyThrow));
+    }
   }
 
   return true;
