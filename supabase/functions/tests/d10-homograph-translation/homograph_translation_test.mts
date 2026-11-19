@@ -52,8 +52,19 @@ test('main «бар (заклад)» next to III «бар (одиниця тис
     [{ id: 'B3', label: 'card III', uk: ['бар (одиниця тиску)'], en: ['bar (unit of pressure)'] }]), []));
 test('identical with clarification is still identical', () =>
   assert.equal(sameAsSibling({ uk: ['бар (заклад)'], en: [] }, [main])[0].kind, 'identical'));
-test('different base words -> fine (хвоя next to бар)', () =>
-  assert.deepEqual(sameAsSibling({ uk: ['хвоя'], en: ['needles'] }, [main, iii]), []));
+// C-1118-03: was "different base words -> fine"; now every value needs its clarification
+test('different base words without clarification -> missing_clarification (бук next to книжка)', () =>
+  assert.deepEqual(sameAsSibling({ uk: ['бук'], en: ['beech'] },
+    [{ id: 'K1', label: 'main card', uk: ['книжка'], en: ['book'] }]).map((c) => `${c.lang}:${c.kind}`),
+  ['uk:missing_clarification', 'en:missing_clarification']));
+test('different base words with clarification -> fine (бук (дерево) next to книжка)', () =>
+  assert.deepEqual(sameAsSibling({ uk: ['бук (дерево)'], en: ['beech (tree)'] },
+    [{ id: 'K1', label: 'main card', uk: ['книжка'], en: ['book'] }]), []));
+test('no siblings -> no clash, no clarification needed', () =>
+  assert.deepEqual(sameAsSibling({ uk: ['бук'], en: ['beech'] }, []), []));
+test('the constraint asks for a clarification of every translation', () =>
+  assert.ok(homographConstraint('bok', 'noun', [{ id: 'K1', label: 'main card', uk: ['книжка'], en: ['book'] }])!
+    .includes('EVERY translation of THIS card')));
 test('base and clarification helpers', () => {
   assert.equal(translationBase('Бар (одиниця тиску)'), 'бар');
   assert.equal(translationBase('бар'), 'бар');

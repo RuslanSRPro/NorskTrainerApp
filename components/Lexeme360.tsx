@@ -1192,10 +1192,14 @@ function Lexeme360Content({
 // adjectives stay in the database as ordinary expressions. Display only:
 // bindings and data are not changed. A card without a part of speech keeps
 // the previous behaviour.
+// C-1118-06 (18.11.2026): NOUNS too. Since C-1117-11 (17.11) / C-1118-05 (18.11) the server builds the 360 family of a
+// noun (expressions of its own dictionary article; proverbs are their own category, shown only with the setting
+// "show proverbs"), and the icon follows lexeme360_available / lexeme360_display_relation_count from the server.
+// This check hid the family of every noun in reading and training (hånd: 103 ready expressions, no icon).
 export function isLexeme360RootPos(pos?: string | null): boolean {
   const value = String(pos ?? '').trim().toLowerCase();
   if (!value) return true;
-  return value === 'verb' || value === 'expression' || /^verb([_\s-]|$)/.test(value);
+  return value === 'verb' || value === 'noun' || value === 'expression' || /^verb([_\s-]|$)/.test(value);
 }
 
 type Props = {

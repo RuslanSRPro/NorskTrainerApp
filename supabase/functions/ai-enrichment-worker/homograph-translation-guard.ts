@@ -18,6 +18,13 @@
 // тиску)), THIS translation must carry its own clarification in parentheses
 // too: main «бар» -> «бар (заклад)». Identical translations stay forbidden.
 //
+// C-1118-03 (18.11.2026, agreed): a card that HAS homograph cards (same lemma
+// and part of speech) gets EVERY AI translation with a short clarification of
+// its own meaning in parentheses, also when the base words differ: bok II
+// «бук» -> «бук (дерево)» next to bok «книжка». Before, only the same base word
+// required it, so «бук» lost its «(дерево)» on the rewrite of 17.11.
+// A value without a clarification -> 'missing_clarification' (one more
+// generation, then "for review", as for the other clashes).
 // Only AI translations are checked: Lexin translations are the dictionary's
 // own and are never touched (brenne verb: «burn» for two cards from Lexin).
 // Pure functions, no network, no database.
@@ -51,7 +58,10 @@ export function homographConstraint(lemma: string, pos: string | null, siblings:
     `to a translation of another card. If the same base word is the right translation, or another card's ` +
     `translation has the same base word (with or without a clarification), add a short clarification of THIS ` +
     `meaning in parentheses, 1-4 words, in the language of the translation: «бар (заклад)», «бар (одиниця тиску)», ` +
-    `«bar (pub)», «bar (unit of pressure)». It stays ONE translation.`;
+    `«bar (pub)», «bar (unit of pressure)». It stays ONE translation. ` +
+    // C-1118-03: always, also when the base words differ
+    `EVERY translation of THIS card (uk and en) ends with such a clarification, even when its base word differs ` +
+    `from the other cards: «бук (дерево)», «beech (tree)».`;
 }
 
 // The source context with the homograph constraint (a previous one replaced).
@@ -80,9 +90,11 @@ export function mergeSiblings(siblings: SiblingCard[], written: Map<string, { uk
 // Values of the answer that clash with another card (same language):
 //   identical                        - the same translation;
 //   same_base_without_clarification  - the same base word, and this value has
-//                                      no clarification of its own.
+//                                      no clarification of its own;
+//   missing_clarification            - C-1118-03: another base word, but no
+//                                      clarification (required for every value).
 export type HomographClash = { lang: 'uk' | 'en'; value: string; card: string;
-  kind: 'identical' | 'same_base_without_clarification' };
+  kind: 'identical' | 'same_base_without_clarification' | 'missing_clarification' };
 export function sameAsSibling(values: { uk: string[]; en: string[] }, siblings: SiblingCard[]): HomographClash[] {
   const out: HomographClash[] = [];
   for (const lang of ['uk', 'en'] as const) {
@@ -95,6 +107,8 @@ export function sameAsSibling(values: { uk: string[]; en: string[] }, siblings: 
       const base = translationBase(value);
       const sameBase = siblings.find((s) => s[lang].some((v) => translationBase(v) === base));
       if (sameBase) out.push({ lang, value, card: sameBase.label, kind: 'same_base_without_clarification' });
+      // C-1118-03: a clarification is required even when no sibling shares the base word
+      else if (siblings.length) out.push({ lang, value, card: siblings[0].label, kind: 'missing_clarification' });
     }
   }
   return out;

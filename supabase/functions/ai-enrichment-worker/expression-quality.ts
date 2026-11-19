@@ -210,6 +210,26 @@ export function expressionTranslationsPayload(context: string, review: any, id: 
   })).flat();
 }
 
+// C-1118-03 (18.11.2026): the rows of ONE language, when the other language of the expression is covered by a
+// Lexin / manual row (translation-paths E5). Same evidence and sense address as expressionTranslationsPayload;
+// published by d10_publish_expression_enrichment_v5, which replaces only this language's AI rows.
+export function expressionOneLanguagePayload(context: string, review: any, id: string, language_code: 'uk' | 'en',
+  ai: { translation_ua?: unknown; translation_en?: unknown; sense_refs?: unknown; sense_ref?: unknown }) {
+  const source = JSON.parse(context);
+  const raw = language_code === 'uk' ? ai.translation_ua : ai.translation_en;
+  const list = (Array.isArray(raw) ? raw as unknown[] : []).map((x) => String(x ?? '').trim()).filter(Boolean);
+  const refs = (Array.isArray(ai.sense_refs) ? ai.sense_refs : typeof ai.sense_ref === 'string' ? [ai.sense_ref] : [])
+    .map((x: unknown) => String(x ?? '').trim()).filter(Boolean);
+  const senses = Array.isArray(source.senses) ? source.senses : [];
+  return list.map((translation, i) => {
+    const sense = refs[i] ? senses.find((s: any) => s?.ref === refs[i]) : null;
+    return { language_code, translation, translation_rank: i + 1, enrichment_evidence: {
+      ...expressionEvidence(context, review, id, { language_code, translation }),
+      ...(refs[i] ? { sense_ref: refs[i] } : {}),
+      ...(sense?.address ? { sense_address: sense.address } : {}) } };
+  });
+}
+
 export function currentExpressionEvidence(row: any, id: string, currentContext?: string | null): boolean {
   const e = row?.enrichment_evidence;
   if (e?.expression_review_version !== EXPRESSION_REVIEW_VERSION || e?.expression_binding?.expression_id !== id) return false;

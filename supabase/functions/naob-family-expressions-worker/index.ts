@@ -1,5 +1,9 @@
 // supabase/functions/naob-family-expressions-worker/index.ts
 // D10 07.11.2026 (agreed, D10_naob_family_v1): family 360 of a verb from NAOB.
+// C-1118-05 (agreed 18.11.2026): of a NOUN too - the NAOB articles of the card's own part of speech (verb ->
+// "verb" as before, noun -> "substantiv"); for a noun every «uttrykk» of its article
+// is bound (d10_naob_family_bind_v3), not only expressions starting with the lemma; a «se ...» reference of
+// any of its expressions is followed. NAOB label «ordtak» -> category proverb (v3). Binding via v4 (= v2 over v3).
 // Called by job-orchestrator at the start of the job (dictionary step), once per verb:
 //   1. NAOB search -> the articles "verb" with exactly this headword (fare -> the verb, not
 //      the noun fare_2; the same rule as naob-forms-worker);
@@ -171,11 +175,20 @@ Deno.serve(async (request: Request) => {
   });
 
   try {
-    // 1. verb articles of this headword
+    // C-1118-05: the card's part of speech decides which NAOB articles are taken (a card that is not a noun is
+    // handled as a verb, as before 18.11)
+    const { data: rootCard, error: rootCardError } = await supabase.from('lexemes').select('pos').eq('id', lexemeId).single();
+    if (rootCardError) throw new Error(`ROOT_CARD_READ_FAILED:${rootCardError.message}`);
+    const rootPos: 'verb' | 'noun' = rootCard?.pos === 'noun' ? 'noun' : 'verb';
+    const naobPosOk = (pos: string | null | undefined): boolean => {
+      const p = String(pos ?? '').toLowerCase();
+      return rootPos === 'verb' ? p.startsWith('verb') : p === 'substantiv' || p.startsWith('substantiv ');
+    };
+    // 1. articles of this headword and part of speech
     const searchHtml = await fetchText(`${NAOB}/s%C3%B8k?q=${encodeURIComponent(lemma)}`);
     const listing = parseNaobSearch(searchHtml);
     let slugs = listing.entries
-      .filter((e) => e.headword === lemma && e.pos.startsWith('verb'))
+      .filter((e) => e.headword === lemma && naobPosOk(e.pos))
       .map((e) => decodeSlug(e.slug))
       .slice(0, MAX_ARTICLES);
     let found = 'search';
@@ -186,12 +199,12 @@ Deno.serve(async (request: Request) => {
         const html = await articleHtml(supabase, slug, freshSince);
         if (!html) continue;
         const article = parseNaobArticle(html);
-        if (article.headword === lemma && (article.pos ?? '').startsWith('verb')) slugs.push(slug);
+        if (article.headword === lemma && naobPosOk(article.pos)) slugs.push(slug);
         if (slugs.length >= MAX_ARTICLES) break;
       }
     }
     if (!slugs.length) {
-      return json({ ok: true, status: 'no_naob_verb_article', slugs: [],
+      return json({ ok: true, status: rootPos === 'verb' ? 'no_naob_verb_article' : 'no_naob_noun_article', slugs: [],
         search_entries: listing.entries.slice(0, 10) });
     }
 
@@ -206,7 +219,7 @@ Deno.serve(async (request: Request) => {
         // C-1113-13: within an Audit the fresh pages show no NAOB article of THIS card -> its old NAOB bindings go
         let bind: unknown = null;
         if (freshSince) {
-          const { data: pruneBind, error: pruneBindError } = await supabase.rpc('d10_naob_family_bind_v2', {
+          const { data: pruneBind, error: pruneBindError } = await supabase.rpc('d10_naob_family_bind_v4', {
             p_root_lexeme_id: lexemeId, p_slugs: [], p_prune: true,
           });
           if (pruneBindError) throw new Error(`BIND_FAILED:${pruneBindError.message}`);
@@ -247,7 +260,8 @@ Deno.serve(async (request: Request) => {
     const targets = new Set<string>();
     for (const r of refs ?? []) {
       const expr = normalizeWord(String(r.expression_lemma ?? ''));
-      if (!expr.startsWith(lemma + ' ')) continue;
+      // C-1118-05: a noun's expression need not start with the noun («ha blod på hendene»)
+      if (rootPos === 'verb' && !expr.startsWith(lemma + ' ')) continue;
       const m = String(r.gloss_text ?? '').match(/^\s*se\s+([^,;()]+)/i);
       if (!m) continue;
       const words = m[1].trim().toLowerCase().split(/\s+/).filter((w) => /^[a-zæøåé-]+$/.test(w));
@@ -298,7 +312,7 @@ Deno.serve(async (request: Request) => {
     // 4. catalog + bindings
     // C-1113-13 (M010): v2 = v1 + within an Audit (fresh_since) the card's NAOB bindings this call did not confirm
     // are removed (Ordbøkene bindings untouched). Only on a complete pass: a partial pass (references left) does not prune.
-    const { data: bind, error: bindError } = await supabase.rpc('d10_naob_family_bind_v2', {
+    const { data: bind, error: bindError } = await supabase.rpc('d10_naob_family_bind_v4', {
       p_root_lexeme_id: lexemeId,
       p_slugs: slugs.map((s) => s.toLowerCase()),
       p_prune: Boolean(freshSince) && remaining === 0,

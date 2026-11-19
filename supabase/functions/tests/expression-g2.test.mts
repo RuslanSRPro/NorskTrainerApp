@@ -3,7 +3,7 @@
 //   node --experimental-strip-types --test supabase/functions/tests/expression-g2.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expressionContext, expressionTranslationsPayload, sourceConfirmed } from '../ai-enrichment-worker/expression-quality.ts';
+import { expressionContext, expressionTranslationsPayload, expressionOneLanguagePayload, sourceConfirmed } from '../ai-enrichment-worker/expression-quality.ts';
 import { QUALITY_VERSION, sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
 
 const idiom = (gloss: string, position: number) => ({ source: 'Lexin', kind: 'idiom', entry_id: '5356', sense_id: null,
@@ -88,4 +88,18 @@ test('expression refusal diagnostic: translation counts, named and allowed sense
   assert.match(line, /^AI_SINGLE_TRANSLATION_REQUIRED: named lexin-idiom:5356:[0-9a-f]{8}; allowed /);
   assert.match(line, /uk 3 «піклуватися», «зберігати»; en 1; two allowed no/);
   assert.equal(line.includes('"') || line.includes('\\'), false);   // the problem list reads up to a quote / backslash
+});
+
+// C-1118-03: Lexin gave uk -> AI publishes en only; the rows carry the same binding and sense address
+test('one language: only en rows, bound to the review and the sense', () => {
+  const context = withUsage(expressionContext(row(lexinOk)));
+  const c = JSON.parse(context);
+  const answer = { translation_en: ['take care of'], sense_refs: [c.senses[0].ref] };
+  const review = { version: QUALITY_VERSION, status: 'accepted', approved_proposal: { context: c, missing: ['translation_en'], answer } };
+  const rows = expressionOneLanguagePayload(context, review, 'ex-1', 'en', answer);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows.map((r) => [r.language_code, r.translation, r.translation_rank]), [['en', 'take care of', 1]]);
+  assert.equal(rows[0].enrichment_evidence.sense_ref, c.senses[0].ref);
+  assert.equal(rows[0].enrichment_evidence.sense_address.idiom_text, 'ta vare på');
+  assert.deepEqual(expressionOneLanguagePayload(context, review, 'ex-1', 'uk', answer), []);
 });

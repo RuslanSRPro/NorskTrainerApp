@@ -1,5 +1,6 @@
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
-import { expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload } from './expression-quality.ts';
+import { expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
+  expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions } from './expression-ai.ts';
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
@@ -29,7 +30,7 @@ import { NORWEGIAN_POS, lexinPosExcerpt, selectNaobSenses, wiktionaryPosExcerpt,
 import { loadNaobArticles } from '../naob-forms-worker/index.ts';
 // D10 27.10.2026 (agreed): homograph cards must not share an AI translation
 import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsSibling,
-  withHomographConstraint, type SiblingCard } from './homograph-translation-guard.ts';
+  withHomographConstraint, hasClarification, type SiblingCard } from './homograph-translation-guard.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
@@ -1558,17 +1559,18 @@ async function checkCandidateMissing(
   missing: string[];
   needsReview: string[];
   existingEnglishTranslation: string | null;
+  aiCoveredByLexin?: ('uk' | 'en')[];
 }> {
   const readFilter = buildEntityOrFilter(candidate);
   // D10 09.11.2026: the expression's current context decides whether an earlier "≈" result is redone
   if (candidate.kind === 'expression' && !candidate.revalidateAi && !candidate.selectedContext) {
     try { await loadExpressionContext(supabase, candidate); } catch { /* reported by the generation step */ }
   }
-  // Full expression refresh is explicit in the analysis chain; completion checks do not force it.
-  if (candidate.kind === 'expression' && candidate.revalidateAi) {
-    return { missing: ['translation_ua', 'translation_en', 'example'],
-      needsReview: ['translation_ua', 'translation_en', 'example'], existingEnglishTranslation: null };
-  }
+  // C-1118-03 (18.11.2026, agreed): an expression is counted like a word. A language that has a Lexin / manual row
+  // gets no AI translation (translation-paths E5; user rule of 13.11: Lexin present -> AI not needed, Lexin comes ->
+  // the AI row goes). In the analysis (revalidateAi) earlier AI rows still do not count as present (full rewrite).
+  // Was (10.11, 36faadf): every expression of the analysis asked uk + en + example and Lexin was ignored, so
+  // «sitte med hendene i fanget» got the Lexin «сидіти склавши руки» and the same text from AI a minute later.
 
   const { data: allTranslations, error: translationsReadError } = await supabase
     .from('entity_translations')
@@ -1632,8 +1634,32 @@ async function checkCandidateMissing(
   if (!hasAuthoritativeEn) needsReview.push('translation_en');
   if (!hasAuthoritativeExample) needsReview.push('example');
 
-  if (candidate.kind === 'expression' && missing.length) return { missing: ['translation_ua','translation_en','example'], needsReview, existingEnglishTranslation: null };
-  return { missing, needsReview, existingEnglishTranslation };
+  // C-1118-03: was "any field missing -> all three" for expressions (the publish function took both languages only;
+  // d10_publish_expression_enrichment_v5 takes one). The AI rows of a language that a Lexin / manual row covers are
+  // reported, and the caller removes them (never in a dry run or a diagnosis).
+  const aiCoveredByLexin = candidate.kind === 'expression'
+    ? (['uk', 'en'] as const).filter((lang) =>
+      (allTranslations ?? []).some((t: any) => t.language_code === lang &&
+        String(t.source).toLowerCase() !== AI_SOURCE && isUsableForCompleteness(t)) &&
+      (allTranslations ?? []).some((t: any) => t.language_code === lang && String(t.source).toLowerCase() === AI_SOURCE))
+    : [];
+  return { missing, needsReview, existingEnglishTranslation, aiCoveredByLexin };
+}
+
+// C-1118-03: the AI translations of an expression in the languages that Lexin / manual rows cover are removed
+// (rule of 13.11). Returns an error text or null.
+async function dropAiTranslationsCoveredByLexin(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  candidate: EntityCandidate,
+  langs: readonly ('uk' | 'en')[],
+): Promise<string | null> {
+  if (!langs.length || candidate.diagnoseOnly) return null;
+  const { error } = await applyOwnKeyEq(
+    supabase.from('entity_translations').delete().eq('source', AI_SOURCE)
+      .in('language_code', [...langs]).in('translation_type', ['primary', 'expression_primary']),
+    candidate,
+  );
+  return error ? `AI_COVERED_BY_LEXIN_DELETE_FAILED: ${error.message}` : null;
 }
 
 async function writeAiResult(
@@ -1692,6 +1718,29 @@ async function writeAiResult(
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
         translations_written:0,example_written:true,translations_kept:true,quality_version:QUALITY_VERSION,
         quality_reviewer:'gpt-6-luna',updated_expression_fields:['example']};
+    }
+    // C-1118-03 (18.11.2026): ONE language asked (the other is covered by a Lexin / manual row): its rows (and the
+    // example, if asked) go to d10_publish_expression_enrichment_v5, which replaces only this language's AI rows.
+    if (missing.includes('translation_ua') !== missing.includes('translation_en')) {
+      const language_code = missing.includes('translation_ua') ? 'uk' : 'en';
+      const oneLanguage = expressionOneLanguagePayload(candidate.selectedContext!, candidate.qualityReview, candidate.id,
+        language_code, ai as any);
+      const example = missing.includes('example') ? (() => {
+        const example_text = String(ai.example_nb ?? '').trim();
+        const translation_uk = String(ai.example_translation_ua ?? '').trim();
+        return { example_text, translation_uk, enrichment_evidence: { ...expressionEvidence(candidate.selectedContext!,
+          candidate.qualityReview, candidate.id, { example_text, translation_uk }),
+          example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
+      })() : null;
+      const { error } = await supabase.rpc('d10_publish_expression_enrichment_v5', {
+        p_expression_id: candidate.id, p_translations: oneLanguage, p_example: example,
+      });
+      if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: ' + error.message);
+      const field = language_code === 'uk' ? 'translation_ua' : 'translation_en';
+      return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
+        translations_written:oneLanguage.length,example_written:example!==null,one_language:language_code,
+        sense_refs:answerSenseRefs(ai),quality_version:QUALITY_VERSION,quality_reviewer:'gpt-6-luna',
+        updated_expression_fields:example?[field,'example']:[field]};
     }
     // C-1116-20 (G2): one translation per language, or two (one per named sense, rank 1 and 2)
     // C-1117-02: built by expressionTranslationsPayload (tested): each row bound to its review and sense address
@@ -1973,6 +2022,11 @@ async function processCandidatesBatch(
   for (const candidate of candidates) {
     try {
       const checked = await checkCandidateMissing(supabase, candidate);
+      // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
+      if (!dryRun && checked.aiCoveredByLexin?.length) {
+        const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checked.aiCoveredByLexin);
+        if (dropError) errors.push({ id: candidate.id, lemma: candidate.lemma, error: dropError });
+      }
       const { needsReview, existingEnglishTranslation } = checked;
       const missing = await scopeMissingForNoArticle(supabase, candidate, checked.missing);
 
@@ -2391,6 +2445,10 @@ async function reviewExistingTranslations(
     try {
       const old = await existingAiTranslations(supabase, c);
       if (!old) continue;
+      // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
+      // parentheses (rule: always); otherwise a new translation is made (bok II «бук» -> «бук (дерево)»)
+      if (c.kind === 'lexeme' && (await loadHomographSiblings(supabase, c)).length &&
+          [...old.uk, ...old.en].some((r: any) => !hasClarification(r?.translation))) continue;
       // C-1117-36: the old example goes into the same review when an example is asked
       const oldExample = p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
       eligible.push({ p, old, reviewed: oldExample ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
@@ -2513,7 +2571,13 @@ async function processSingleCandidate(
   candidate: EntityCandidate,
   dryRun: boolean,
 ): Promise<Record<string, unknown>> {
-  let { missing, needsReview, existingEnglishTranslation } = await checkCandidateMissing(supabase, candidate);
+  const checkedAll = await checkCandidateMissing(supabase, candidate);
+  let { missing, needsReview, existingEnglishTranslation } = checkedAll;
+  // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
+  if (!dryRun && checkedAll.aiCoveredByLexin?.length) {
+    const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checkedAll.aiCoveredByLexin);
+    if (dropError) console.warn('ai-enrichment-worker:', candidate.id, dropError);
+  }
   const checkedMissing = missing;
   missing = await scopeMissingForNoArticle(supabase, candidate, missing);
 

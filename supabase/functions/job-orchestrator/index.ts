@@ -128,7 +128,11 @@ async function resolveSurfaceProbes(jobId: string): Promise<{
 // ВАЖНО: это порог для ОТДЕЛЬНОГО лок-ресурса
 // (lexeme_processing_jobs.orchestrator_locked_at), см. комментарий ниже
 // в основном цикле — не путать с pipeline_supervisor_state.locked_at.
-const LOCK_STALE_SECONDS = 900; // 15 минут (было 60с)
+// C-1118-02 (18.11.2026, agreed): 900 -> 420 s. A run is cut by the platform
+// after 400 s (Pro wall-clock limit), so a live run never holds the lock
+// longer than that; 420 s keeps a margin. After a cut run (finally not
+// reached, lock not released) the job now waits 7 min instead of 15.
+const LOCK_STALE_SECONDS = 420; // 7 минут (было 900 с, до того 60 с)
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
