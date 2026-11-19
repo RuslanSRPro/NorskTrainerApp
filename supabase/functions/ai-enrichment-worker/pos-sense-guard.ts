@@ -480,7 +480,11 @@ export function senseDiagnosticLine(reason: string, d: any): string {
   if (!d || typeof d !== 'object') return reason;
   const list = (x: unknown) => Array.isArray(x) && x.length ? x.map(String).join(', ') : '-';
   const quoted = (x: unknown) => Array.isArray(x) && x.length ? x.map((v) => `«${String(v)}»`).join(', ') : '-';
-  return `${reason}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
+  // C-1119-02: an empty answer is the AI saying it does not know the meaning (the "≈" path allows it), not a count problem
+  const empty = (c: unknown) => c === 0 || c === null || c === undefined;
+  const none = reason === 'AI_SINGLE_TRANSLATION_REQUIRED' && empty(d.translation_counts?.uk) && empty(d.translation_counts?.en)
+    ? ' (no translation returned: the AI does not know the meaning)' : '';
+  return `${reason}${none}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
     `; default ${d.default_main_sense ?? '-'}; uk ${d.translation_counts?.uk ?? '-'} ${quoted(d.translations?.uk)}` +
     `; en ${d.translation_counts?.en ?? '-'}; two allowed ${d.two_translations_allowed === true ? 'yes' : 'no'}`;
 }
@@ -724,7 +728,8 @@ to an English look-alike, and reject when you are not sure.
     ? `Some inputs have gender_alternatives: that noun has two grammatical genders. Its Norwegian
 example intentionally shows the preferred form followed by the other gender's form in parentheses,
 for example "boken (boka)" or "en bok (ei bok)". This parenthesis is a required learner convention,
-not an error: do not reject an example because of it.
+not an error: do not reject an example because of it. Its highlight covers the form together with that
+parenthesis («bok (ei bok)», «boken (boka)», C-1119-02); that is not an extra highlighted word.
 `
     : '';
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.

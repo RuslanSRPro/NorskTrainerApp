@@ -163,6 +163,9 @@ async function callOpenAI(prompt: string, model: string, effort: string | null):
   };
 }
 
+// C-1119-04: the noun-core question of C-1117-11 is off (see run()).
+const NOUN_CORE_ENABLED = false;
+
 type Lease = {
   ok?: boolean; items?: Item[]; enabled?: boolean; daily_left?: number; model?: string; model_thinking?: string | null;
   fallback_model?: string; fallback_thinking?: string | null; batch_size?: number; batches_per_call?: number;
@@ -188,15 +191,19 @@ async function run(jobId: string | null): Promise<Record<string, unknown>> {
     const items = Array.isArray(lease.items) ? lease.items : [];
     maxBatches = Math.max(1, Number(lease.batches_per_call ?? 8));
     if (!items.length) break;
+    // C-1119-04 (agreed 19.11.2026): the noun-core question is no longer asked. Since C-1118-05 a noun family takes its
+    // bound expressions like a verb family (d10_family_member_ok_v1), so the answers in d10_expr_noun_core_v1 are unused.
+    // Without nouns the prompt asks nothing about them (noun_core []), nothing is recorded; the table stays.
+    const askItems = NOUN_CORE_ENABLED ? items : items.map((it) => ({ ...it, nouns: [] }));
     let model = lease.model ?? 'gemini-2.5-flash';
     let answers: Answer[] = [];
     try {
-      answers = (await ask(model, lease.model_thinking ?? null, items)).answers;
+      answers = (await ask(model, lease.model_thinking ?? null, askItems)).answers;
     } catch (primaryError) {
       summary.errors.push(`${model}: ${(primaryError instanceof Error ? primaryError.message : String(primaryError)).slice(0, 200)}`);
       model = lease.fallback_model ?? 'gpt-6-luna';
       try {
-        answers = (await ask(model, lease.fallback_thinking ?? null, items)).answers;
+        answers = (await ask(model, lease.fallback_thinking ?? null, askItems)).answers;
         summary.fallback_used++;
       } catch (fallbackError) {
         summary.errors.push(`${model}: ${(fallbackError instanceof Error ? fallbackError.message : String(fallbackError)).slice(0, 200)}`);

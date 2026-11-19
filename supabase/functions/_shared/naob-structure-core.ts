@@ -7,6 +7,7 @@
 // Moved verbatim from naob-structure-extractor/index.ts (12.11.2026); additions are
 // marked "tempo 3": loadNaobArticle (per-call page memo) and coreResult.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { decodeHtmlEntities as decodeSharedHtmlEntities } from './html-entities.ts';
 
 export type NaobStatus = 'uttrykk' | 'example' | 'not_found';
 export type NormalizedNaobStatus = 'uttrykk' | 'example' | 'not_listed';
@@ -39,26 +40,9 @@ export function isSearchPage(finalUrl: string): boolean {
   return finalUrl.includes('/søk') || finalUrl.includes('/sok');
 }
 
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    // D10 12.11.2026 (agreed): NAOB writes the Norwegian letters as named
-    // entities (p&aring;, f&oslash;lge). Without these lines no expression with
-    // å/ø/æ was ever found (ta: 23 of 24 not found). Same six lines as in
-    // naob-synonym-extractor and naob-jf-relation-worker.
-    .replace(/&aring;/g, 'å')
-    .replace(/&Aring;/g, 'Å')
-    .replace(/&oslash;/g, 'ø')
-    .replace(/&Oslash;/g, 'Ø')
-    .replace(/&aelig;/g, 'æ')
-    .replace(/&AElig;/g, 'Æ');
-}
+// C-1118-08 (19.11.2026): the one shared decoder (all named and numeric entities; before only å/ø/æ and a few
+// signs, so «&eacute;n fugl ...», «&ndash;», «&laquo;» stayed in the stored texts)
+const decodeHtmlEntities = decodeSharedHtmlEntities;
 
 export function stripHtml(value: string): string {
   return decodeHtmlEntities(

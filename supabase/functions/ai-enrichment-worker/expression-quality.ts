@@ -62,6 +62,34 @@ export function expressionSourceSenses(evidence: any, lemma: string): Array<{ re
   return limited;
 }
 
+// C-1119-03: whether the worker should read NAOB explanations of this expression from other articles: the catalog
+// record has no explanation of its own (no Ordbokene preview, no direct NAOB gloss of exactly this expression).
+export function needsNaobReferenceGlosses(row: any): boolean {
+  const raw = row?.raw_sources ?? {};
+  if (typeof raw.definition_preview === 'string' && raw.definition_preview.trim()) return false;
+  const glosses = Array.isArray(raw.glosses) ? raw.glosses : [];
+  return !glosses.some((g: any) => g?.type === 'direct' && norm(g.naob_form) === norm(row?.lemma) &&
+    typeof g.gloss === 'string' && g.gloss.trim() && !/^\s*se\s/i.test(g.gloss));
+}
+
+// C-1119-03: the usable explanations among row.naob_reference_glosses (rows of naob_expression_glosses:
+// naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label): direct, exactly this expression,
+// not itself a «se …» reference, duplicates once; unlabelled first; at most 4.
+export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> {
+  const list = Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [];
+  const seen = new Set<string>();
+  const out: Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> = [];
+  for (const g of list) {
+    const gloss = typeof g?.gloss_text === 'string' ? g.gloss_text.trim() : '';
+    if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || norm(g.expression_lemma) !== norm(row?.lemma) ||
+        typeof g.naob_slug !== 'string' || !g.naob_slug.trim() || seen.has(norm(gloss))) continue;
+    seen.add(norm(gloss));
+    out.push({ slug: g.naob_slug, anchor_id: g.anchor_id ?? null, gloss,
+      context: typeof g.context_label === 'string' && g.context_label.trim() ? g.context_label.trim() : null });
+  }
+  return out.sort((a, b) => Number(!!a.context) - Number(!!b.context)).slice(0, 4);
+}
+
 // Only definitions belonging to this catalog entry; never the parent word's preview.
 export function expressionContext(row: any): string {
   const raw = row.raw_sources ?? {};
@@ -80,13 +108,27 @@ export function expressionContext(row: any): string {
     examples.push(...(Array.isArray(raw.examples) ? raw.examples : []).filter((x: unknown) => typeof x === 'string' && x.trim()));
   }
   const naob = evidence.NAOB;
-  if (raw.source === 'NAOB' && raw.source_type === 'uttrykk' && naob?.status === 'done' &&
-      naob?.whole_unit_match === true && Array.isArray(raw.glosses)) {
+  // C-1119-03 (agreed 19.11.2026): the unit is confirmed by NAOB itself or by Ordbokene as a whole unit. NAOB's own
+  // explanation of exactly this expression (naob_form = lemma) is then usable even when NAOB's verification only
+  // found a candidate («vare og rekke»: Ordbokene confirms it, NAOB explains it «vare lenge», AI got no basis).
+  const unitConfirmed = (naob?.status === 'done' && naob?.whole_unit_match === true) ||
+    (ob?.status === 'done' && ob?.whole_unit_match === true);
+  if (raw.source === 'NAOB' && raw.source_type === 'uttrykk' && unitConfirmed && Array.isArray(raw.glosses)) {
     for (const g of raw.glosses) {
       if (g?.type !== 'direct' || norm(g.naob_form) !== norm(row.lemma) ||
-          typeof g.gloss !== 'string' || !g.gloss.trim() || typeof g.slug !== 'string' || !g.slug.trim()) continue;
+          typeof g.gloss !== 'string' || !g.gloss.trim() || typeof g.slug !== 'string' || !g.slug.trim() ||
+          /^\s*se\s/i.test(g.gloss)) continue;   // C-1119-03: «se …» is a reference, not an explanation
       definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss.trim());
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null });
+    }
+  }
+  // C-1119-03: the record only points elsewhere («se glid», «se mote»): NAOB's explanation of the SAME expression on
+  // the article it points to (naob_expression_glosses, loaded by the worker as naob_reference_glosses) is its basis.
+  // Only with a confirmed unit, only the exact expression, never another reference; unlabelled senses first.
+  if (!definitions.length && unitConfirmed) {
+    for (const g of naobReferenceDefinitions(row)) {
+      definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss);
+      sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' });
     }
   }
   // C-1116-20 (G2): no Ordbokene / NAOB explanation, but Lexin / Wiktionary give the expression its own senses:

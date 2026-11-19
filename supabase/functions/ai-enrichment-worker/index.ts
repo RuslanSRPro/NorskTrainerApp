@@ -1,5 +1,5 @@
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
-import { expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
+import { needsNaobReferenceGlosses, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions } from './expression-ai.ts';
@@ -37,7 +37,7 @@ import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
 // D10 27.10.2026 (agreed): two-gender nouns in AI examples
-import { applyGenderAlternatives, genderAlternativeLabels, genderRuleFromForms,
+import { applyGenderAlternatives, genderHighlights, genderAlternativeLabels, genderRuleFromForms,
   type GenderRule, type V2FormRow } from '../_shared/d10-example-gender.ts';
 
 // ============================================================================
@@ -1411,7 +1411,17 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
       gloss: ((syn ?? []).find((x: any) => String(x.source_entity_id) === String(r.id))?.naob_gloss ?? null) }))
       .sort((a, b) => (a.lemma + (a.pos ?? '')).localeCompare(b.lemma + (b.pos ?? '')));
   }
-  candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos, naob_synonym_roots: naobSynonymRoots });
+  // C-1119-03: no own explanation in the record (only «se X») -> NAOB's explanation of the same expression elsewhere
+  let naobReferenceGlosses: unknown[] = [];
+  if (needsNaobReferenceGlosses(data)) {
+    const { data: refs, error: refError } = await supabase.from('naob_expression_glosses')
+      .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
+      .ilike('expression_lemma', likeLemma).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
+    if (refError) throw new Error(`AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ${refError.message}`);
+    naobReferenceGlosses = refs ?? [];
+  }
+  candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos, naob_synonym_roots: naobSynonymRoots,
+    naob_reference_glosses: naobReferenceGlosses });
 }
 
 function buildEntityOrFilter(candidate: EntityCandidate): string {
@@ -1942,7 +1952,11 @@ async function attachGenderRules(
 // The AI example with the two-gender convention (before the review).
 function withGenderConvention<T extends { example_nb?: unknown }>(candidate: EntityCandidate, missing: string[], ai: T | undefined): T | undefined {
   if (!ai || !missing.includes('example') || !candidate.genderRule || typeof ai.example_nb !== 'string') return ai;
-  return { ...ai, example_nb: applyGenderAlternatives(ai.example_nb, candidate.genderRule) };
+  const example_nb = applyGenderAlternatives(ai.example_nb, candidate.genderRule);
+  // C-1119-02: the highlights follow the inserted parenthesis («bok» -> «bok (ei bok)»)
+  const highlights = (ai as any).example_highlights_nb;
+  return { ...ai, example_nb, ...(Array.isArray(highlights)
+    ? { example_highlights_nb: genderHighlights(ai.example_nb, example_nb, highlights) } : {}) };
 }
 
 // D10 27.10.2026 (agreed): the other (not excluded) cards of the same lemma

@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { decodeHtmlEntities as decodeSharedHtmlEntities } from '../_shared/html-entities.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -48,25 +49,9 @@ function normalizeKey(value: string): string {
   return value.toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&aring;/g, 'å')
-    .replace(/&Aring;/g, 'Å')
-    .replace(/&oslash;/g, 'ø')
-    .replace(/&Oslash;/g, 'Ø')
-    .replace(/&aelig;/g, 'æ')
-    .replace(/&AElig;/g, 'Æ')
-    .replace(/&eacute;/g, 'é')
-    .replace(/&egrave;/g, 'è')
-    .replace(/&#160;/g, ' ');
-}
+// C-1118-08 (19.11.2026): the one shared decoder (all named and numeric entities; before only å/ø/æ and a few
+// signs, so «&eacute;n fugl ...», «&ndash;», «&laquo;» stayed in the stored texts)
+const decodeHtmlEntities = decodeSharedHtmlEntities;
 
 type JfLink = {
   naob_slug: string;

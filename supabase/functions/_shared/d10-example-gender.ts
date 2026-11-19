@@ -96,6 +96,28 @@ export function applyGenderAlternatives(text: string, rule: GenderRule | null): 
   return out;
 }
 
+// C-1119-02 (agreed 19.11.2026): the AI highlights of an example the convention above changed. The AI marked
+// «bok» in «Jeg leser en bok.»; after «en bok (ei bok)» the fragment «bok» occurs twice and the whole example was
+// refused (AI_EXAMPLE_HIGHLIGHTS_INVALID). A fragment directly followed by an inserted parenthesis now covers it
+// («bok (ei bok)», «en bok (ei bok)», «boken (boka)»); a fragment that is only inside a parenthesis (the AI wrote
+// «boka», the code made «boken (boka)») covers the whole «boken (boka)». Anything else is left as it is.
+const countOf = (text: string, part: string) => {
+  let n = 0;
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) n++;
+  return n;
+};
+export function genderHighlights(before: string, after: string, fragments: unknown): unknown {
+  if (before === after || !Array.isArray(fragments)) return fragments;
+  return fragments.map((f) => {
+    if (typeof f !== 'string' || !f.trim()) return f;
+    const withParen = [...after.matchAll(new RegExp(`${word(f)}\\s*\\([^)]*\\)`, 'gu'))];
+    if (withParen.length === 1) return withParen[0][0];
+    if (countOf(after, f) === 1 && !new RegExp(`\\([^)]*${word(f)}[^)]*\\)`, 'u').test(after)) return f;
+    const insideParen = [...after.matchAll(new RegExp(`(?<![\\p{L}])\\p{L}+\\s*\\([^)]*${word(f)}[^)]*\\)`, 'gu'))];
+    return insideParen.length === 1 ? insideParen[0][0] : f;
+  });
+}
+
 // Short labels for the review ("boken (boka)", "en bok (ei bok)").
 export function genderAlternativeLabels(rule: GenderRule | null): string[] {
   if (!rule) return [];
