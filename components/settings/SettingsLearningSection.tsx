@@ -8,7 +8,7 @@ import { GlassBottomSheet } from './GlassBottomSheet';
 import { GlassSettingsRow } from './GlassSettingsRow';
 import { GlassSettingsSection } from './GlassSettingsSection';
 
-type SheetType = 'studySet' | 'category' | 'dailyLimit' | null;
+type SheetType = 'studySet' | 'category' | 'dailyLimit' | 'myLevel' | null;
 
 type Props = {
   lang: AppLanguage;
@@ -20,6 +20,8 @@ export function SettingsLearningSection({ lang }: Props) {
     category_filters,
     daily_limit,
     updateSetting,
+    my_level,
+    setMyLevel,
   } = useSettingsStore();
 
   const [sheet, setSheet] = useState<SheetType>(null);
@@ -29,6 +31,19 @@ export function SettingsLearningSection({ lang }: Props) {
   const studyTitle = lang === 'ua' ? 'Набір слів' : lang === 'no' ? 'Studiesett' : 'Study set';
   const categoryTitle = lang === 'ua' ? 'Категорії' : lang === 'no' ? 'Kategorier' : 'Categories';
   const dailyTitle = lang === 'ua' ? 'Денна ціль' : lang === 'no' ? 'Dagsmål' : 'Daily goal';
+  // C-1119-10 (agreed 20.11.2026): my level filters what the app offers (Lexeme 360, synonyms); added cards stay
+  const levelTitle = lang === 'ua' ? 'Мій рівень' : lang === 'no' ? 'Mitt nivå' : 'My level';
+  const levelOptions = useMemo(
+    () => [
+      { id: 'A1', title: 'A1' },
+      { id: 'A2', title: lang === 'ua' ? 'A2 (A1–A2)' : 'A2 (A1–A2)' },
+      { id: 'B1', title: 'B1 (A1–B1)' },
+      { id: 'B2', title: 'B2 (A1–B2)' },
+      { id: 'C1', title: 'C1 (A1–C1)' },
+      { id: 'all', title: lang === 'ua' ? 'Усі рівні' : lang === 'no' ? 'Alle nivåer' : 'All levels' },
+    ],
+    [lang],
+  );
 
   const studyOptions = useMemo(
     () => [
@@ -119,8 +134,15 @@ export function SettingsLearningSection({ lang }: Props) {
           icon="🎯"
           title={dailyTitle}
           value={String(daily_limit)}
-          isLast
           onPress={() => setSheet('dailyLimit')}
+        />
+
+        <GlassSettingsRow
+          icon="📶"
+          title={levelTitle}
+          value={label(levelOptions, my_level)}
+          isLast
+          onPress={() => setSheet('myLevel')}
         />
       </GlassSettingsSection>
 
@@ -150,6 +172,15 @@ export function SettingsLearningSection({ lang }: Props) {
         options={dailyOptions}
         onClose={() => setSheet(null)}
         onSelect={(id) => updateSetting('daily_limit', Number(id) as DailyLimit)}
+      />
+
+      <GlassBottomSheet
+        visible={sheet === 'myLevel'}
+        title={levelTitle}
+        selected={my_level}
+        options={levelOptions}
+        onClose={() => setSheet(null)}
+        onSelect={(id) => setMyLevel(id as typeof my_level)}
       />
     </>
   );

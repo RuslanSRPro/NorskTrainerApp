@@ -23,6 +23,11 @@ const TRAINING_LAYOUT_KEY = 'norsk_trainer_training_layout';
 const CONTEXTUAL_SYNONYMS_KEY = 'norsk_trainer_show_contextual_synonyms';
 // C-1117-12 (agreed 17.11.2026): show proverbs in the Lexeme 360 family (local to this device, default off)
 const PROVERBS_KEY = 'norsk_trainer_show_proverbs';
+// C-1119-10 (agreed 20.11.2026): "my level" - what the app offers (Lexeme 360, synonyms) is filtered by it; cards the
+// user added are always trained (local to this device, default all = no filter)
+const MY_LEVEL_KEY = 'norsk_trainer_my_level';
+const MY_LEVEL_VALUES = ['A1', 'A2', 'B1', 'B2', 'C1', 'all'] as const;
+export type MyLevelSetting = typeof MY_LEVEL_VALUES[number];
 const AUTO_SAVE_DELAY_MS = 450;
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -38,6 +43,10 @@ type SettingsState = UserSettings & {
   // C-1117-12: proverbs are hidden in the Lexeme 360 family unless this is on
   show_proverbs: boolean;
   setShowProverbs: (value: boolean) => void;
+
+  // C-1119-10: my level (A1 ... C1, all)
+  my_level: MyLevelSetting;
+  setMyLevel: (value: MyLevelSetting) => void;
 
   loadSettings: () => Promise<void>;
   updateSetting: <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => void;
@@ -162,6 +171,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   saving: false,
   show_contextual_synonyms: false,
   show_proverbs: false,
+  my_level: 'all',
+
+  setMyLevel(value) {
+    set({ my_level: value });
+    void AsyncStorage.setItem(MY_LEVEL_KEY, value).catch(() => {});
+  },
 
   setShowContextualSynonyms(value) {
     set({ show_contextual_synonyms: value });
@@ -196,6 +211,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const storedLayout = await AsyncStorage.getItem(TRAINING_LAYOUT_KEY);
       const storedContextual = await AsyncStorage.getItem(CONTEXTUAL_SYNONYMS_KEY).catch(() => null);
       const storedProverbs = await AsyncStorage.getItem(PROVERBS_KEY).catch(() => null);
+      const storedLevel = await AsyncStorage.getItem(MY_LEVEL_KEY).catch(() => null);
 
       const trainingLayout: TrainingLayout =
         storedLayout === 'sentence_first'
@@ -208,6 +224,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         training_layout: trainingLayout,
         show_contextual_synonyms: storedContextual === '1',
         show_proverbs: storedProverbs === '1',
+        my_level: (MY_LEVEL_VALUES as readonly string[]).includes(storedLevel ?? '') ? storedLevel as MyLevelSetting : 'all',
         loading: false,
       });
 

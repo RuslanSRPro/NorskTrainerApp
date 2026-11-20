@@ -22,6 +22,8 @@ import type { AppLanguage } from '@/services/i18n';
 import { t } from '@/services/i18n';
 import { cardPos } from '@/services/partOfSpeech';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
+import { LevelBadge, levelRank, levelState, useEntityLevels } from '@/components/LevelBadge';
+import { useSettingsStore } from '@/store/settingsStore';
 
 export type Lexeme360CarouselItem = {
   id: string;
@@ -78,6 +80,8 @@ type Props = {
   lang: AppLanguage;
   onSelect?: (id: string, lemma: string) => void;
   onAdd?: (id: string) => void;
+  // C-1119-10: position of the card in view and the number of cards shown (after the level filter)
+  onPositionChange?: (index: number, total: number) => void;
   // ФИКС: id элемента, к которому нужно автоскроллить и подсветить при
   // открытии — используется, когда 360° открыт напрямую с конкретной
   // expression (например, из превью в analyze-text), а не с корня.
@@ -291,6 +295,8 @@ function importanceRank(level?: string) {
   return 5;
 }
 
+// kept: no longer called (C-1119-07, 20.11.2026): the fixed importance text ("useful ... often heard") is not a measured
+// value; the line under an expression card stays empty, the frequency is in the card help
 function importanceDescription(level?: string, lang?: AppLanguage) {
   const safeLevel = level || 'important';
 
@@ -356,6 +362,7 @@ export function Lexeme360Carousel({
   compactFooter = false,
   highlightExamples = false,
   hideTitle = false,
+  onPositionChange,
 }: Props) {
   const window = useWindowDimensions();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -376,7 +383,7 @@ export function Lexeme360Carousel({
     return () => cancelAnimationFrame(frame);
   }, [SNAP]);
 
-  const visibleItems = useMemo(
+  const sortedItems = useMemo(
     () =>
       items
         .filter((item) => item.id && item.lemma)
@@ -398,6 +405,39 @@ export function Lexeme360Carousel({
         }),
     [items]
   );
+
+  // C-1119-07: display level of each card (expression: its expression_catalog id; word: its lexeme id)
+  const levelKey = (item: Lexeme360CarouselItem) => item.expressionId || item.cardId || item.id;
+  const levels = useEntityLevels(sortedItems.map(levelKey));
+  // C-1119-10 (agreed 20.11.2026): "my level" - cards above it are hidden behind "show N more"; cards without a level
+  // go last; the opened card and the cards the user is learning are always shown; no filtering until levels arrive
+  const myLevel = useSettingsStore((state) => state.my_level);
+  const [showAbove, setShowAbove] = useState(false);
+  const { visibleItems, hiddenAbove } = useMemo(() => {
+    if (sortedItems.some((item) => levels[levelKey(item)] === undefined && /^[0-9a-f-]{36}$/i.test(levelKey(item))))
+      return { visibleItems: sortedItems, hiddenAbove: 0 };
+    // C-1119-10 (20.11.2026): order A1 ... C2, then proverbs, then cards without a level (the order inside a level stays)
+    const rank = (item: Lexeme360CarouselItem) => {
+      const r = levelRank(levels[levelKey(item)]);
+      return r < 9 ? r : item.relation_type === 'proverb' ? 8 : 9;
+    };
+    const ordered = sortedItems.map((item, i) => ({ item, i, r: rank(item) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.item);
+    if (myLevel === 'all') return { visibleItems: ordered, hiddenAbove: 0 };
+    const shown: Lexeme360CarouselItem[] = [];
+    const above: Lexeme360CarouselItem[] = [];
+    const unknown: Lexeme360CarouselItem[] = [];
+    for (const item of ordered) {
+      const state = levelState(levels[levelKey(item)], myLevel);
+      if (item.id === highlightId || item.learned || state === 'in') shown.push(item);
+      else if (state === 'above') above.push(item);
+      else unknown.push(item);
+    }
+    return showAbove
+      ? { visibleItems: [...shown, ...unknown, ...above], hiddenAbove: -above.length }
+      : { visibleItems: [...shown, ...unknown], hiddenAbove: above.length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedItems, levels, myLevel, showAbove, highlightId]);
 
   // ФИКС: автоскролл к highlightId при первом появлении данных.
   // getItemLayout уже есть в FlatList ниже, поэтому scrollToIndex надёжен
@@ -432,7 +472,22 @@ export function Lexeme360Carousel({
     listRef.current?.scrollToOffset({ offset: target * SNAP, animated: true });
   }, [scrollRequest, SNAP, visibleItems]);
 
-  if (!visibleItems.length) return <EmptyState lang={lang} />;
+  useEffect(() => {
+    onPositionChange?.(Math.min(index, Math.max(0, visibleItems.length - 1)), visibleItems.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, visibleItems.length]);
+  // hiddenAbove > 0: N cards above my level are hidden; < 0: they are shown (button hides them again)
+  const levelToggle = hiddenAbove !== 0 ? (
+    <Pressable accessibilityRole="button" onPress={() => { setShowAbove((v) => !v); setIndex(0);
+      listRef.current?.scrollToOffset({ offset: 0, animated: false }); }} style={{ alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 12 }}>
+      <Text style={{ fontSize: 12, fontWeight: '800', color: '#0EA5E9', textAlign: 'center' }}>
+        {hiddenAbove > 0
+          ? (lang === 'ua' ? `Показати ще ${hiddenAbove} (вищий рівень)` : lang === 'no' ? `Vis ${hiddenAbove} til (høyere nivå)` : `Show ${hiddenAbove} more (higher level)`)
+          : (lang === 'ua' ? 'Лише мій рівень' : lang === 'no' ? 'Bare mitt nivå' : 'Only my level')}
+      </Text>
+    </Pressable>
+  ) : null;
+  if (!visibleItems.length) return hiddenAbove > 0 ? <View style={styles.wrapper}>{levelToggle}</View> : <EmptyState lang={lang} />;
   const synonymDetails = visibleItems.find(item => item.id === detailsId && item.accentColor);
 
   function handleMomentumEnd(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -601,6 +656,10 @@ export function Lexeme360Carousel({
                   </View>
                 ) : null}
 
+                {!isCandidate ? (
+                  <LevelBadge level={levels[item.expressionId || item.cardId || item.id] ?? null} lang={lang} compact />
+                ) : null}
+
                 {item.tag ? (
                   <View style={[styles.tagChip, item.accentColor ? { borderColor: `${item.accentColor}66` } : null]}>
                     <Text style={[styles.tagText, item.accentColor ? { color: item.accentColor } : null]}>{item.tag}</Text>
@@ -640,7 +699,7 @@ export function Lexeme360Carousel({
                       : lang === 'no'
                         ? 'Funnet i ordbok · venter på behandling'
                         : 'Found in dictionary · waiting for processing')
-                  : item.hint || synonymHint(item.relation_type, lang) || importanceDescription(item.importance_level, lang)}
+                  : item.hint || synonymHint(item.relation_type, lang) || ''}
               </Text>}
               </>}
               </FitCardScroll>
@@ -689,6 +748,7 @@ export function Lexeme360Carousel({
           <Text style={styles.navText}>›</Text>
         </Pressable>
       </View>
+      {levelToggle}
       {synonymDetails ? <Modal transparent animationType="fade" onRequestClose={() => setDetailsId(null)}>
         <Pressable onPress={() => setDetailsId(null)} style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.45)' }}>
           <Pressable onPress={event => event.stopPropagation()} style={{ backgroundColor: '#FFFFFF', padding: 20, borderRadius: 20, maxHeight: '80%' }}>

@@ -26,6 +26,8 @@ import {
 import { speakNorwegian, stopSpeech } from "@/services/speech";
 import { useSettingsStore } from "@/store/settingsStore";
 import { VerificationBadge } from "@/components/VerificationBadge";
+// C-1119-07: display level of the card (A1 ... C2) from the frequency of C-1119-05
+import { LevelBadge } from "@/components/LevelBadge";
 import { SynonymsBadge } from "@/components/SynonymsBadge";
 import { Lexeme360, Lexeme360Sheet } from "@/components/Lexeme360";
 import { HighlightedExample } from "@/components/HighlightedExample";
@@ -1405,13 +1407,12 @@ export default function ReadingScreen() {
                   <View style={s.candidateTitleRow}>
                     <Text style={[s.candidateTitle,{color:T.textPrimary,fontSize:F.base+2}]}>{displayCandidateText(candidate)}</Text>
                     <VerificationMiniDot item={vs}/>
+                    {candidate.lexeme?.id?<LevelBadge entityId={candidate.lexeme.id} lang={lang} compact/>:null}
                   </View>
                   <Text style={[s.candidateMeta,{color:T.textMuted,fontSize:F.meta}]}>
                     {candidate.status==="learned"?tr("already_in_learning"):candidate.status==="in_base"?tr("in_database_short"):tr("not_in_database_short")}
                     {" · "}{candidate.kind==="expression"?tr("expression"):candidate.type||"word"}
                     {candidate.expression_subtype?` · ${candidate.expression_subtype}`:""}
-                    {candidate.cefr?` · ${candidate.cefr}`:""}
-                    {candidate.frequency_level?` · ${candidate.frequency_level}`:""}
                   </Text>
                 </View>
               </Pressable>
@@ -1526,7 +1527,10 @@ export default function ReadingScreen() {
             <CompoundWordText value={formatDisplayLemma(selectedWord?.lemma||selectedWord?.word,selectedWord)} word={selectedWord} style={[s.modalWord,{fontSize:searchCardFonts.word,lineHeight:Math.ceil(searchCardFonts.word*1.15)}]} mainColor={selectedWord?.isCompound||selectedWord?.is_compound||isIrregularMorphology(selectedWord)?T.danger:T.textPrimary} componentColor={T.textPrimary} separatorColor={T.danger} plainColor={T.textPrimary} />
             <Text style={[s.modalTrans,{color:T.accent,fontSize:searchCardFonts.translation,lineHeight:Math.ceil(searchCardFonts.translation*1.25)}]}>{bothTranslations(selectedWord,lang)}</Text>
             <View style={s.modalMetaRow}>
-              <Text style={[s.modalCat,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>{categoryLabel(selectedWord?.category||selectedWord?.type||"",selectedWord,lang as any)}</Text>
+              <View style={{flexDirection:"row",alignItems:"center",gap:6,flexShrink:1,flexWrap:"wrap",minWidth:0}}>
+                <Text style={[s.modalCat,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>{categoryLabel(selectedWord?.category||selectedWord?.type||"",selectedWord,lang as any)}</Text>
+                {selectedWord?.id?<LevelBadge entityId={selectedWord.id} lang={lang}/>:null}
+              </View>
 
               {/* ФИКС: три компактні іконки в одному ряду — синоніми, 360°,
                   верифікація (крайня права) — той самий порядок і стиль,

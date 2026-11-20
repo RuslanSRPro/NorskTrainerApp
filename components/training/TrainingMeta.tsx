@@ -5,6 +5,8 @@ import { VerificationBadge } from '@/components/VerificationBadge';
 import { HomonymsButton } from '@/components/HomonymsButton';
 import { SynonymsBadge } from '@/components/SynonymsBadge';
 import { GlassSurface } from '@/components/ui/glass/GlassSurface';
+// C-1119-10: display level of the card (A1 ... C2) in training too
+import { LevelBadge } from '@/components/LevelBadge';
 import { AppLanguage } from '@/services/i18n';
 
 
@@ -53,6 +55,8 @@ export function TrainingMeta({
         >
           <Text style={s.tagTextMuted}>{taskTitle}</Text>
         </GlassSurface>
+
+        {current?.id ? <LevelBadge entityId={current.id} lang={appLanguage} /> : null}
       </View>
 
       <View style={s.tools}>

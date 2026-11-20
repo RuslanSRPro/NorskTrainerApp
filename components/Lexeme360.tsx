@@ -43,6 +43,7 @@ import { addLexemeToLearningFromSupabase } from '@/services/api';
 import { fetchFormsMap } from '@/services/formReadModel';
 import { cardPos } from '@/services/partOfSpeech';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
+import { LevelBadge } from '@/components/LevelBadge';
 import {
   Lexeme360Carousel,
   type Lexeme360CarouselItem,
@@ -995,18 +996,20 @@ function SectionHeader({
 }: {
   icon: string;
   title: string;
-  count?: number;
+  count?: number | string;
   subtitle?: string;
 }) {
   return (
     <View style={styles.sectionHeaderWrap}>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionIcon}>{icon}</Text>
-        <Text style={styles.sectionTitle}>{title}</Text>
+        {/* C-1119-10 (20.11.2026): title and subtitle shrink to fit instead of being cut; their height is unchanged */}
+        <Text style={styles.sectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{title}</Text>
         {count != null ? <Text style={styles.sectionCount}>{count}</Text> : null}
       </View>
 
-      {subtitle ? <ScrollView horizontal showsHorizontalScrollIndicator style={{ maxHeight: 26 }}><Text style={styles.sectionSubtitle} numberOfLines={1}>{subtitle}</Text></ScrollView> : null}
+      {/* one line as before (the header height, and so the carousel card, stays as it was); the font shrinks to fit */}
+      {subtitle ? <Text style={[styles.sectionSubtitle, { maxHeight: 23 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{subtitle}</Text> : null}
     </View>
   );
 }
@@ -1044,6 +1047,8 @@ function Lexeme360Content({
   );
 
   const hasContent = Boolean(data && meaningExtensions.length > 0);
+  // C-1119-10: "3 / 15" - the card in view and the cards shown after the level filter
+  const [position, setPosition] = useState<{ index: number; total: number } | null>(null);
 
   const posLabel = data?.pos || pos || '';
   // ФИКС: раньше здесь бралась только внешняя lemma (проп, переданный
@@ -1077,11 +1082,8 @@ function Lexeme360Content({
               </View>
             ) : null}
 
-            {data?.cefr_level ? <CefrBadge level={data.cefr_level} /> : null}
-
-            {data?.frequency_rank ? (
-              <FrequencyBadge rank={data.frequency_rank} lang={lang} />
-            ) : null}
+            {/* C-1119-07: the display level of C-1119-05 replaces the old cefr_level / frequency_rank badges */}
+            {data?.id ? <LevelBadge entityId={data.id} lang={lang} /> : null}
           </View>
 
           {coreTranslation ? (
@@ -1145,7 +1147,7 @@ function Lexeme360Content({
               icon="🔀"
               title={getMeaningExtensionTitle(lang)}
               subtitle={getMeaningExtensionSubtitle(lang)}
-              count={meaningExtensions.length}
+              count={position ? `${position.index + 1} / ${position.total}` : meaningExtensions.length}
             />
 
             {addingId ? (
@@ -1176,6 +1178,7 @@ function Lexeme360Content({
                 onSelectWord?.(id, nextLemma);
               }}
               onAdd={onAddToLearning}
+              onPositionChange={(index, total) => setPosition((p) => p && p.index === index && p.total === total ? p : { index, total })}
             />
           </View>
         </View>
