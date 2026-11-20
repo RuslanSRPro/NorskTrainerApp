@@ -4,7 +4,8 @@
 //   node --experimental-strip-types --test supabase/functions/tests/homograph-scope.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boundNaobSource, ownLexinEntries } from '../ai-enrichment-worker/homograph-scope.ts';
+import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from '../ai-enrichment-worker/homograph-scope.ts';
+import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';
 import { previousMainSenseSkip, basisSenses, sourceSenseError, noArticleContext } from '../ai-enrichment-worker/pos-sense-guard.ts';
 
 const lexinSenses = [
@@ -43,4 +44,16 @@ test('NAOB binding is the only article offered; a bound article without a defini
   assert.equal(boundNaobSource(null, 'brenne', 'noun'), null);
   assert.throws(() => boundNaobSource({ slug: 'brenne_3', definition: '  ' }, 'brenne', 'noun'),
     /NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION brenne_3/);
+});
+
+test('C-1119-11 (W25): a failed binding read throws a retryable error, never "no binding"', () => {
+  assert.deepEqual(naobBindingFromRpc([{ slug: 'brenne_3', definition: 'ved' }], null), { slug: 'brenne_3', definition: 'ved' });
+  assert.equal(naobBindingFromRpc([], null), null);
+  assert.equal(naobBindingFromRpc(null, null), null);
+  let message = '';
+  try { naobBindingFromRpc(null, { message: 'canceling statement due to statement timeout' }); }
+  catch (error) { message = (error as Error).message; }
+  assert.match(message, /^NAOB_BINDING_READ_FAILED/);
+  // the batch worker sees the item's error text: it must be retried, not failed or "no data"
+  assert.equal(isResidueRetryable(200, [{ id: 'x', error: message }]), true);
 });

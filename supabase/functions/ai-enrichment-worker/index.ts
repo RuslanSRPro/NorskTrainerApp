@@ -6,7 +6,7 @@ import { reviewExpressions, generateExpressions } from './expression-ai.ts';
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
 import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
-import { boundNaobSource, ownLexinEntries } from './homograph-scope.ts';
+import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput } from './pos-sense-guard.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
@@ -805,8 +805,8 @@ async function naobBindingOf(
   if (candidate.kind !== 'lexeme') return null;
   if (candidate.naobBinding !== undefined) return candidate.naobBinding;
   const { data, error } = await supabase.rpc('d10_naob_card_binding_v1', { p_lexeme_id: candidate.id });
-  const row = !error && Array.isArray(data) ? data[0] : null;
-  candidate.naobBinding = row?.slug ? { slug: String(row.slug), definition: row.definition ?? null } : null;
+  // C-1119-11 (W25): a read error throws (retry), it is never cached as "no binding"
+  candidate.naobBinding = naobBindingFromRpc(data, error);
   return candidate.naobBinding;
 }
 

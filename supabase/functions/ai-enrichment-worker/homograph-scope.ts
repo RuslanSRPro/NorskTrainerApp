@@ -17,3 +17,17 @@ export function boundNaobSource(binding: { slug: string; definition: string | nu
   if (!binding.definition?.trim()) throw new Error(`NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION ${binding.slug}`);
   return `NAOB ${binding.slug} (${lemma}, ${pos}): ${binding.definition}`;
 }
+
+// C-1119-11 (agreed 20.11.2026, synthetic check W25): a FAILED read of the card's NAOB binding is not "no binding".
+// Before, an RPC error gave null, was cached for the run, and the worker went on to the general NAOB search - a card
+// with several NAOB articles could get ANOTHER article in the AI context. Now the error is thrown (nothing cached); the
+// words "temporarily unavailable" make job-enrichment-batch-worker retry the item (isResidueRetryable).
+export const NAOB_BINDING_READ_FAILED = 'NAOB_BINDING_READ_FAILED';
+export function naobBindingFromRpc(data: unknown, error: unknown): { slug: string; definition: string | null } | null {
+  if (error) {
+    const detail = error instanceof Error ? error.message : typeof error === 'object' ? JSON.stringify(error) : String(error);
+    throw new Error(`${NAOB_BINDING_READ_FAILED} (temporarily unavailable, retry): ${detail}`.slice(0, 500));
+  }
+  const row = Array.isArray(data) ? data[0] as { slug?: unknown; definition?: unknown } | undefined : undefined;
+  return row?.slug ? { slug: String(row.slug), definition: row.definition == null ? null : String(row.definition) } : null;
+}
