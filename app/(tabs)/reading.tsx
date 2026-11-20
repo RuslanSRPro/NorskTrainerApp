@@ -645,10 +645,12 @@ export default function ReadingScreen() {
     setProblemBusy(true);setProblemMessage("");
     try{
       const result=await saveSelectedWordsToDatabase(words);
-      if(result?.job?.id){
-        startJobTracking(String(result.job.id));
-        recordChildJob(historyIdRef.current,{jobId:String(result.job.id),kind:"rerun_problems",words,mode:analysisMode});
-      }
+      // C-1119-12 (agreed 20.11.2026): a re-run of problem cards is an analysis of its own in Audit mode - its own entry in
+      // the list of analyses (was a child under the latest analysis, not visible as a task), progress window and report
+      // as for any analysis. No job id = say so instead of "started".
+      if(!result?.job?.id)throw new Error(String(result?.message||"analyze-text: no job created"));
+      startJobTracking(String(result.job.id));
+      historyIdRef.current=recordAnalysis({jobId:String(result.job.id),kind:"word",mode:"audit",preview:words.join(", ")});
       setProblemSelected(new Set());setProblemMessage(PROBLEM_UI.rerun_started[lang]);
     }catch(err:any){setProblemMessage(errorText(err,lang));}
     finally{setProblemBusy(false);}
