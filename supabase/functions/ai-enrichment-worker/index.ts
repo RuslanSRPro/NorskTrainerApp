@@ -2147,6 +2147,9 @@ function homographClash(candidate: EntityCandidate, missing: string[],
   }, mergeSiblings(candidate.homographSiblings, written ?? new Map()));
 }
 
+// C-1123-13: the in-call retry starts only within this time from the start of the call (the batch worker waits 40 s)
+const IN_CALL_RETRY_START_LIMIT_MS = 18000;
+
 async function processCandidatesBatch(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidates: EntityCandidate[],
@@ -2164,6 +2167,8 @@ async function processCandidatesBatch(
     acceptedExampleReleaseRetried?: boolean;
   };
 
+  // C-1123-13: start of this call, for the time budget of the in-call retry (see runChunk)
+  const callStartedAt = Date.now();
   const pending: PendingItem[] = [];
 
   for (const candidate of candidates) {
@@ -2604,7 +2609,25 @@ async function processCandidatesBatch(
         });
       }
     }
-    if (retry.length > 0) await runChunk(retry, attempt + 1);
+    // C-1123-13 (agreed 23.11.2026, queries 663 / 660: a call of 3 expressions still passed the 40 s of the batch
+    // worker): the in-call retry (a second generation + review, ~15-20 s) starts only while the call is young. Later the
+    // rejected items go back to the batch worker as an attributed, retryable answer ("temporarily unavailable") and get
+    // their retry in the next call (a fresh first attempt); the items already written stay done. Before, the whole call
+    // was cut off at 40 s and every item of it (also the done ones) went to retry.
+    if (retry.length > 0) {
+      if (Date.now() - callStartedAt > IN_CALL_RETRY_START_LIMIT_MS) {
+        for (const p of retry) {
+          errors.push({
+            kind: p.candidate.kind,
+            id: p.candidate.id,
+            lemma: p.candidate.lemma,
+            error: 'AI_RETRY_NEXT_CALL: the second attempt is left for the next call (time budget of this call, temporarily unavailable)',
+          });
+        }
+      } else {
+        await runChunk(retry, attempt + 1);
+      }
+    }
   };
 
   for (let i = 0; i < pending.length; i += BATCH_SIZE) {

@@ -1846,5 +1846,18 @@
   no data / ai_review_rejected, the card stays marked for review (problem list), the job is not "with failures".
 - Test `d10-review-decisions` 5/5 (+1). Deploy: job-enrichment-batch-worker, job-completion-auditor, ai-enrichment-worker.
 - Kjenne 18:50 vs 18:12: job 9 min (was 16), expression AI 2.7 min (was 10); one part of 3 still timed out once ->
-  next: a deadline inside ai-enrichment-worker (no in-call retry when time is short). For the gap review: the noun card
-  "kjenne" itself looks doubtful.
+  next: a deadline inside ai-enrichment-worker (no in-call retry when time is short).
+- User check after the re-run: the noun card kjenne now has its own translation («дрібка») with a correct example and
+  its translation; before it carried the VERB translation and example (the review rejected exactly that). For the gap
+  review: look for other cards of another part of speech that still carry the translation / example of the verb card
+  of the same spelling (query to write).
+
+## 2026-11-23 C-1123-13 — time budget of the in-call AI retry
+- `ai-enrichment-worker` (`processCandidatesBatch` / `runChunk`): the in-call retry of review-rejected items (a second
+  generation + review, ~15-20 s) starts only within 18 s from the start of the call (`IN_CALL_RETRY_START_LIMIT_MS`).
+  Later the rejected items are answered as attributed, retryable errors (`AI_RETRY_NEXT_CALL ... temporarily
+  unavailable`) and get a fresh attempt in the next call; items already written stay done. Before, a call of 3
+  expressions could pass the 40 s of the batch worker and the whole call (done items too) went to retry.
+- Checked: the answer text is retryable (`isResidueRetryable`) and not a review decision (`ENRICHMENT_REVIEW_PATTERN`).
+  An item deferred 3 times in a row would end as failed (the usual attempt limit) - not expected: the next call is
+  smaller and its retry fits. Deploy: ai-enrichment-worker.
