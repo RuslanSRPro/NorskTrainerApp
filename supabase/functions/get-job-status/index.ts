@@ -392,7 +392,11 @@ Deno.serve(
         const supervisorStage = inferredExecutionState === "completed"
           ? await loadSupervisorStage(admin, jobId)
           : null;
-        if (supervisorStillRunning(job.status, inferredExecutionState, supervisorStage)) {
+        // C-1123-10: a new job without a supervisor row yet is still running (see supervisorStillRunning)
+        if (supervisorStillRunning(job.status, inferredExecutionState, supervisorStage, {
+          createdAt: job.created_at,
+          executionCompleted: (job.summary as Record<string, unknown> | null)?.execution_completed === true,
+        })) {
           return json({
             ...children,
             ok: true,

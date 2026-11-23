@@ -1809,3 +1809,16 @@
   naob_synonyms, forms).
 - `_shared/d10-enrichment-page-contract.ts`: expression AI page 15 -> 10.
 - Check: query 659 again after the next runs (job-finish, auditor, expression AI, ordbokene at 45 s; budget yields).
+
+## 2026-11-23 C-1123-10 — "ready" after 10-30 s while the job went on (jobs 5ee60cbf bli kjent med, 2978d2bd bli)
+- Query 660: job 5ee60cbf created 17:00:45, `finished_at` 17:01:00, but supervisor steps ran 17:01:24-17:04:54. The item
+  trigger (`recalculate_lexeme_processing_job`) writes 'done' + finished_at as soon as the first items are checked; a NEW
+  job has no supervisor row until the supervisor picks it up (cron, up to a minute), and `supervisorStillRunning`
+  treated "no supervisor row" as "legacy job, keep prior behaviour" -> get-job-status answered completed.
+- `_shared/job-status-policy.ts`: without a supervisor row a job is finished only when the supervisor recorded it
+  (`summary.execution_completed`) or when it is older than 30 min (legacy jobs). `get-job-status` passes created_at and
+  execution_completed. The trigger is not changed (its early 'done' is only a counter; the supervisor writes the end).
+- Test `completion-contract/job_status_policy_test.ts` 2/2 (+8 cases). Deploy: get-job-status.
+- Seen in the same runs (not changed here): first time-budget yield works (source-checkpoint, budget_exhausted);
+  expression AI 55 s for ONE item (Gemini slow, retried, then ok); stage2-synonyms statement timeout 57014 (12:24 job,
+  retried ok); one expression with permanent_batch_error in the morning jobs.
