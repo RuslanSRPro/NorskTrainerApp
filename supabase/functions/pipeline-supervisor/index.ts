@@ -60,7 +60,8 @@ const MAX_KICK_DEPTH = 20;
 // Pages of steps that work only in the database: the admission functions
 // accept at most 10 (5 before); the completion auditor at most 18 (3 before).
 const DB_ADMISSION_PAGE_LIMIT = 10;
-const AUDIT_PAGE_LIMIT = 10;
+// C-1123-09 (agreed 23.11.2026, query 659: auditor p95 48-50 s, 11 steps at the 45 s limit in 3 days): 10 -> 6
+const AUDIT_PAGE_LIMIT = 6;
 
 // ДОБАВЛЕНО (05.08.2026): для этих цепочек job-enrichment-batch-worker
 // НЕ использует runChunked/CONCURRENCY=3 (как остальные) — весь список
@@ -781,57 +782,39 @@ async function updateJobStatus(
     } catch (synonymThrow) {
       console.warn('[synonym-child-job] threw', jobId, synonymThrow instanceof Error ? synonymThrow.message : String(synonymThrow));
     }
-    // D10 28.10.2026 (agreed, stage B): wake the synonym verifier when pairs
-    // wait (dry-run; it answers at once and works in the background). No cron.
-    try {
-      const { data: pendingPairs, error: pendingError } = await supabase.rpc('d10_synonym_verifier_pending_v1');
-      if (pendingError) console.warn('[synonym-verifier] pending check failed', jobId, safeStringify(pendingError));
-      else if (Number(pendingPairs ?? 0) > 0) {
-        const woke = await callWorker('synonym-verifier', { reason: 'after_job', job_id: jobId }, 15_000);
-        if (!woke.ok) console.warn('[synonym-verifier] wake failed', jobId, safeStringify(woke.data));
+    // C-1123-09 (agreed 23.11.2026, query 659: job-finish up to 119 s, the cron call waits 120 s): the background workers
+    // are only WOKEN here - they answer at once and work in the background, pg_cron picks up what a wake misses. The
+    // four wakes ran one after another with 15 s each; now they run in parallel with a short wait (8 s). Same checks,
+    // same workers, same order of the data: only the waiting is shorter.
+    const WAKE_TIMEOUT_MS = 8_000;
+    const wake = async (label: string, pending: () => Promise<boolean>, worker: string) => {
+      try {
+        if (!(await pending())) return;
+        const woke = await callWorker(worker, { reason: 'after_job', job_id: jobId }, WAKE_TIMEOUT_MS);
+        if (!woke.ok) console.warn(`[${label}] wake failed`, jobId, safeStringify(woke.data));
+      } catch (wakeThrow) {
+        console.warn(`[${label}] wake threw`, jobId, wakeThrow instanceof Error ? wakeThrow.message : String(wakeThrow));
       }
-    } catch (verifierThrow) {
-      console.warn('[synonym-verifier] wake threw', jobId, verifierThrow instanceof Error ? verifierThrow.message : String(verifierThrow));
-    }
-    // D10 08.11.2026 (agreed, D10_expression_category_v1): expression categories. Rules run when an
-    // expression enters the catalog; what they leave goes to a queue. Wake the category worker when the
-    // queue is not empty (it answers at once and works in the background; pg_cron picks up the rest).
-    try {
-      const { data: pendingCategories, error: categoryPendingError } = await supabase.rpc('d10_expr_category_pending_v1');
-      if (categoryPendingError) console.warn('[expression-category] pending check failed', jobId, safeStringify(categoryPendingError));
-      else if (Number(pendingCategories ?? 0) > 0) {
-        const woke = await callWorker('expression-category-worker', { reason: 'after_job', job_id: jobId }, 15_000);
-        if (!woke.ok) console.warn('[expression-category] wake failed', jobId, safeStringify(woke.data));
-      }
-    } catch (categoryThrow) {
-      console.warn('[expression-category] wake threw', jobId, categoryThrow instanceof Error ? categoryThrow.message : String(categoryThrow));
-    }
-    // C-1117-21 (agreed 17.11.2026): the AI check of the main Lexin sense of the job's words (most common entry).
-    // Same pattern: wake the worker when its queue is not empty; pg_cron picks up the rest.
-    try {
-      const { data: pendingMainSense, error: mainSensePendingError } = await supabase.rpc('d10_main_sense_ai_pending_v1');
-      if (mainSensePendingError) console.warn('[main-sense-ai] pending check failed', jobId, safeStringify(mainSensePendingError));
-      else if (Number(pendingMainSense ?? 0) > 0) {
-        const woke = await callWorker('main-sense-ai-worker', { reason: 'after_job', job_id: jobId }, 15_000);
-        if (!woke.ok) console.warn('[main-sense-ai] wake failed', jobId, safeStringify(woke.data));
-      }
-    } catch (mainSenseThrow) {
-      console.warn('[main-sense-ai] wake threw', jobId, mainSenseThrow instanceof Error ? mainSenseThrow.message : String(mainSenseThrow));
-    }
-    // C-1119-05 (agreed 19.11.2026): frequency and display level of the job's words and expressions (NB N-gram API,
-    // Språkbanken parts in Storage, subtitles). Put the job's units in the queue, then wake the worker (it answers at
-    // once and works page by page in the background); pg_cron picks up the rest.
-    try {
-      const { data: queued, error: frequencyQueueError } = await supabase.rpc('d10_frequency_enqueue_job_v1', { p_job_id: jobId });
-      if (frequencyQueueError) console.warn('[frequency-level] enqueue failed', jobId, safeStringify(frequencyQueueError));
-      const { data: pendingFrequency } = await supabase.rpc('d10_frequency_pending_v1');
-      if (Number(queued ?? 0) > 0 || Number(pendingFrequency ?? 0) > 0) {
-        const woke = await callWorker('frequency-level-worker', { reason: 'after_job', job_id: jobId }, 15_000);
-        if (!woke.ok) console.warn('[frequency-level] wake failed', jobId, safeStringify(woke.data));
-      }
-    } catch (frequencyThrow) {
-      console.warn('[frequency-level] wake threw', jobId, frequencyThrow instanceof Error ? frequencyThrow.message : String(frequencyThrow));
-    }
+    };
+    const pendingCount = async (label: string, rpc: string): Promise<boolean> => {
+      const { data, error } = await supabase.rpc(rpc);
+      if (error) { console.warn(`[${label}] pending check failed`, jobId, safeStringify(error)); return false; }
+      return Number(data ?? 0) > 0;
+    };
+    await Promise.allSettled([
+      // D10 28.10.2026 (agreed, stage B): the synonym verifier, when pairs wait (no cron)
+      wake('synonym-verifier', () => pendingCount('synonym-verifier', 'd10_synonym_verifier_pending_v1'), 'synonym-verifier'),
+      // D10 08.11.2026 (agreed, D10_expression_category_v1): expression categories left by the rules
+      wake('expression-category', () => pendingCount('expression-category', 'd10_expr_category_pending_v1'), 'expression-category-worker'),
+      // C-1117-21 (agreed 17.11.2026): the AI check of the main Lexin sense of the job's words
+      wake('main-sense-ai', () => pendingCount('main-sense-ai', 'd10_main_sense_ai_pending_v1'), 'main-sense-ai-worker'),
+      // C-1119-05 (agreed 19.11.2026): frequency and display level - put the job's units in the queue first
+      wake('frequency-level', async () => {
+        const { data: queued, error: frequencyQueueError } = await supabase.rpc('d10_frequency_enqueue_job_v1', { p_job_id: jobId });
+        if (frequencyQueueError) console.warn('[frequency-level] enqueue failed', jobId, safeStringify(frequencyQueueError));
+        return Number(queued ?? 0) > 0 || await pendingCount('frequency-level', 'd10_frequency_pending_v1');
+      }, 'frequency-level-worker'),
+    ]);
   }
 
   return true;
@@ -1445,7 +1428,8 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       chain,
       offset,
       limit: effectiveLimit,
-      ...(['naob','naob_synonyms','forms'].includes(chain)
+      // C-1123-09: ordbokene too (query 659: max 48 s); its worker takes the deadline through sourceHandler
+      ...(['naob','naob_synonyms','forms','ordbokene'].includes(chain)
         ? {deadline_at:new Date(Date.now()+37000).toISOString()} : {}),
     });
 

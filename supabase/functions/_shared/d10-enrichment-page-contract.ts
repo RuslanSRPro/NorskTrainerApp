@@ -151,7 +151,8 @@ export function aggregateItemOutcome(input: {
 // moved by the supervisor's 20 while the worker took 8 - 12 items unseen).
 export const ENRICHMENT_MAX_PAGE_LIMIT = 8;
 // 12.11 evening: 16 (2 x 8) -> 15 (3 x 5), calls of 8 stood at the 40 s limit.
-export const EXPRESSION_AI_PAGE_LIMIT = 15;
+// C-1123-09 (agreed 23.11.2026, query 659: p95 42-45 s, max 58 s): 15 -> 10
+export const EXPRESSION_AI_PAGE_LIMIT = 10;
 
 export function enrichmentWorkerPageLimit(chain: string, requested: number): number {
   const max = chain === 'expression_ai_fallback' ? EXPRESSION_AI_PAGE_LIMIT : ENRICHMENT_MAX_PAGE_LIMIT;

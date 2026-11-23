@@ -1798,3 +1798,14 @@
   request, checkpoint replay without network, other sources untouched); quota function on a scratch DB: 30 allowed,
   31st waits, cooldown 120 s honoured. Measurement before / after: query 659 (steps at 45 s, budget yields, quota
   waits, overlapping steps of one job, deploy check).
+
+## 2026-11-23 C-1123-09 — steps at the 45 s limit (query 659, 20.11-23.11)
+- Measured: no overlapping steps of one job (no double processing); budget / quota code not yet exercised (deployed
+  23.11 16:41). At the limit: job-finish up to 119 s (cron waits 120 s), job-completion-auditor p95 48-50 s (11 steps),
+  expression_ai_fallback p95 42-45 s, max 58 s, ordbokene max 48 s; NAOB max 41 s, the rest well inside.
+- `pipeline-supervisor`: after a job the four background workers (synonym verifier, expression categories, main
+  sense, frequency) are woken in parallel with an 8 s wait (were one after another, 15 s each); same pending checks,
+  pg_cron picks up a missed wake. Auditor page 10 -> 6. The deadline is passed to the ordbokene chain too (as naob,
+  naob_synonyms, forms).
+- `_shared/d10-enrichment-page-contract.ts`: expression AI page 15 -> 10.
+- Check: query 659 again after the next runs (job-finish, auditor, expression AI, ordbokene at 45 s; budget yields).
