@@ -7,11 +7,9 @@ export function ownsJob(
     jobOwnerId === authenticatedUserId;
 }
 
-// D10 plan A2. job-orchestrator marks a job `done` before pipeline-supervisor
-// has run enrichment and the final audit. The job is still processing while
-// the supervisor stage is known and not terminal. Only the orchestrator status
-// `done` is gated; the supervisor's own final statuses (completed /
-// needs_manual_review) and jobs without a supervisor row are never changed.
+// Item/source-check readiness is not whole-pipeline completion. While the
+// supervisor is active, processing/ready/done are intermediate job states.
+// Explicit final job statuses and jobs without a supervisor keep prior behavior.
 export const SUPERVISOR_TERMINAL_STAGES: ReadonlySet<string> =
   new Set(["done", "needs_manual_review"]);
 
@@ -22,9 +20,7 @@ export function supervisorStillRunning(
 ): boolean {
   const stage = typeof supervisorStage === "string" ? supervisorStage.trim() : "";
   return inferredExecutionState === "completed" &&
-    // C-1116-07: "ready" / "partial_ready" (recalculate_job_progress: every item of stage 1 promoted) is not the end
-    // of the job either - stage 2 and the supervisor still run; before, the app showed "Done" after stage 1
-    ["done", "ready", "partial_ready"].includes(String(jobStatus ?? "").toLowerCase()) &&
+    !["completed", "needs_manual_review", "failed", "cancelled", "canceled"].includes(String(jobStatus ?? "").toLowerCase()) &&
     stage.length > 0 &&
     !SUPERVISOR_TERMINAL_STAGES.has(stage);
 }

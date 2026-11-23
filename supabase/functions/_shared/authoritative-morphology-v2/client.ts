@@ -1,3 +1,4 @@
+import { sourceFetch } from "../source-request.ts";
 import { normalizeNorwegian } from "./parser.ts";
 import type {
   ArticleReference,
@@ -25,7 +26,7 @@ export class OrdbokeneClient {
   readonly #timeoutMs: number;
 
   constructor(options: OrdbokeneClientOptions = {}) {
-    this.#fetch = options.fetchImpl ?? fetch;
+    this.#fetch = options.fetchImpl ?? sourceFetch;
     this.#baseUrl = (options.baseUrl ?? "https://ord.uib.no").replace(
       /\/$/,
       "",

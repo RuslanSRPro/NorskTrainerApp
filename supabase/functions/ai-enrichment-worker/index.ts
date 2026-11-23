@@ -1,3 +1,12 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
+import { reviewRefusalDetail } from './review-refusal-detail.ts';
+import { latestExpressionCheck } from './expression-source-check.ts';
+import { attachExampleSourceContext } from './example-source-context.ts';
+import { assertCurrentExampleReview } from './example-target.ts';
+import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
+import { usableExpressionCheck } from './source-check-state.ts';
+import { generateHighlightRepairs, applyHighlightRepair, literalHighlightRepair } from './highlight-repair.ts';
+import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { needsNaobReferenceGlosses, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
@@ -16,7 +25,47 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   const results = await Promise.all([reviewGenerated(words, accepted, rejected, wordProvider), reviewExpressions(expressions, accepted, rejected)]);
   return new Map(results.flatMap(x => [...x]));
 }
-import { norwegianExample, createAiExampleBinding } from '../_shared/example-evidence.ts';
+// Preserve accepted text if repair or its independent review fails.
+async function repairAcceptedHighlights(inputs: ReviewInput[]) {
+  const accepted = new Map<number, { answer: any; review: any }>();
+  if (!inputs.length) return accepted;
+  try {
+    // Cheap structural candidates still require the same independent semantic review.
+    const structural:ReviewInput[]=[];
+    for(const input of inputs)try {structural.push({...input,answer:literalHighlightRepair(input.answer)});}catch { throwIfSourceDeferred(); /* model repair below */ }
+    if(structural.length) {
+      const evidence=new Map<number,any>();
+      const decisions=await reviewAll(structural,(ref,review)=>evidence.set(ref,review),undefined,'openai');
+      for(const input of structural)if(decisions.get(input.ref)===null&&evidence.get(input.ref)?.highlight_review?.status==='accepted')
+        accepted.set(input.ref,{answer:input.answer,review:evidence.get(input.ref)});
+    }
+    const remaining=inputs.filter(i=>!accepted.has(i.ref));
+    if(!remaining.length)return accepted;
+    const repairs = await generateHighlightRepairs(remaining.map(i => ({
+      ref: i.ref, lemma: i.lemma, pos: i.pos, context: JSON.parse(i.context),
+      example_nb: i.answer?.example_nb, example_translation_ua: i.answer?.example_translation_ua,
+    })));
+    const proposed: ReviewInput[] = [];
+    for (const input of remaining) {
+      try {
+        const repair = repairs.get(input.ref);
+        if (repair) proposed.push({ ...input, answer: applyHighlightRepair(input.answer, repair) });
+      } catch { throwIfSourceDeferred(); /* keep accepted text with pending highlights */ }
+    }
+    const evidence = new Map<number, any>();
+    const decisions = await reviewAll(proposed, (ref, review) => evidence.set(ref, review), undefined, 'openai');
+    for (const input of proposed) {
+      const review = evidence.get(input.ref);
+      if (decisions.get(input.ref) === null && review?.highlight_review?.status === 'accepted') {
+        accepted.set(input.ref, { answer: input.answer, review });
+      }
+    }
+  } catch (error) { throwIfSourceDeferred();
+    console.warn('highlight repair remains pending', error instanceof Error ? error.message : String(error));
+  }
+  return accepted;
+}
+import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } from '../_shared/example-evidence.ts';
 import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
@@ -202,7 +251,7 @@ function safeStringify(value: unknown): string {
     if (value instanceof Error) return value.message;
     if (typeof value === 'string') return value;
     return JSON.stringify(value, null, 2);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return String(value);
   }
 }
@@ -248,7 +297,7 @@ function extractNaobRawPreview(verificationEvidence: unknown): string | null {
         .filter((a: any) => Array.isArray(a?.definitions) && a.definitions.length)
         .map((a: any) => {
           let slug = String(a.slug ?? '');
-          try { slug = decodeURIComponent(slug); } catch { /* as is */ }
+          try { slug = decodeURIComponent(slug); } catch { throwIfSourceDeferred(); /* as is */ }
           // C-1116-12: senses with their examples when stored, else the joined definitions
           return `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${naobSensesText(a.senses) ?? a.definitions.map(String).join('; ')}`;
         });
@@ -261,7 +310,7 @@ function extractNaobRawPreview(verificationEvidence: unknown): string | null {
     return trimmed.length > maxChars
       ? trimmed.slice(0, maxChars) + '…'
       : trimmed;
-  } catch {
+  } catch { throwIfSourceDeferred();
     return null;
   }
 }
@@ -292,7 +341,7 @@ function extractLexinRawPreview(verificationEvidence: unknown): string | null {
     return trimmed.length > NAOB_CONTEXT_MAX_CHARS
       ? trimmed.slice(0, NAOB_CONTEXT_MAX_CHARS) + '…'
       : trimmed;
-  } catch {
+  } catch { throwIfSourceDeferred();
     return null;
   }
 }
@@ -309,7 +358,7 @@ function extractWiktionaryRawPreview(verificationEvidence: unknown): string | nu
     return trimmed.length > NAOB_CONTEXT_MAX_CHARS
       ? trimmed.slice(0, NAOB_CONTEXT_MAX_CHARS) + '…'
       : trimmed;
-  } catch {
+  } catch { throwIfSourceDeferred();
     return null;
   }
 }
@@ -332,7 +381,7 @@ async function loadLexemeContextOrMark(
 ): Promise<string[]> {
   try {
     return await loadLexemeContext(supabase, candidate, missing);
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     const message = error instanceof Error ? error.message : String(error);
     const code = aiContextReviewCode(message);
     if (code && !candidate.diagnoseOnly) {
@@ -353,7 +402,7 @@ async function loadLexemeContext(
   try {
     candidate.selectedContext = await loadSelectedContext(candidate.verificationEvidence, candidate.lemma, candidate.pos);
     return missing;
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     const message = error instanceof Error ? error.message : String(error);
     // D10 26.10.2026 (agreed): own article without an explanation -> cascade
     if (message.startsWith('SELECTED_ARTICLE_DEFINITION_MISSING')) {
@@ -378,7 +427,7 @@ async function loadLexemeContext(
     // not translated from other NAOB articles or sources: it goes for review (never another article of the group)
     let naobSource: string | null;
     try { naobSource = boundNaobSource(naob, candidate.lemma, candidate.pos); }
-    catch (error) { throw new Error(`${message}; NAOB-bound path: ${String(error)}`); }
+    catch (error) { throwIfSourceDeferred(); throw new Error(`${message}; NAOB-bound path: ${String(error)}`); }
     if (naobSource) {
       const naobBlocker = noArticleBlocker(candidate.verificationEvidence, candidate.pos, null, false);
       if (naobBlocker) throw new Error(`${message}; NAOB-bound path: ${naobBlocker}`);
@@ -435,7 +484,8 @@ async function loadLexemeContext(
         ? { senseChoiceRequired: true } : {};
       // C-1117-05: the card's one basis - NAOB, else Lexin; Wiktionary and the Russian Lexin hint stay hints
       const basisSource = typeof own.NAOB === 'string' && own.NAOB.trim() ? 'NAOB'
-        : typeof own.Lexin === 'string' && own.Lexin.trim() ? 'Lexin' : null;
+        : typeof own.Lexin === 'string' && own.Lexin.trim() ? 'Lexin'
+        : sourceSensesText(candidate, 'Wiktionary')?.text && own.Wiktionary ? 'Wiktionary' : null;
       if (basisSource) (choice as any).basisSource = basisSource;
       // C-1117-03: a cut list is recorded in the context (kept with the review, listed in the problem report)
       const cut = sensesTruncatedOf(candidate);
@@ -443,7 +493,7 @@ async function loadLexemeContext(
       const published = publications.length && !posBypass ? { allowEmpty: true, note: PUBLISHED_WITHOUT_EXPLANATION, publications } : {};
       candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
         Object.keys(choice).length || Object.keys(published).length ? { ...published, ...choice } : undefined);
-    } catch (contextError) {
+    } catch (contextError) { throwIfSourceDeferred();
       throw new Error(`${message}; no-article path: ${contextError instanceof Error ? contextError.message : String(contextError)}`);
     }
     return requested;
@@ -474,7 +524,7 @@ function posScopedSources(candidate: EntityCandidate): Record<string, string | n
       // review checks it; none justified -> AI_SENSE_AMBIGUOUS (problem list)
       const parts = articles.map((a: any) => {
         let slug = String(a.slug ?? '');
-        try { slug = decodeURIComponent(slug); } catch { /* as is */ }
+        try { slug = decodeURIComponent(slug); } catch { throwIfSourceDeferred(); /* as is */ }
         // C-1116-12 (step 3a): the article's senses as records when the verification stored them
         const senses = naobSensesText(a.senses);
         return senses
@@ -523,12 +573,14 @@ function sourceSensesText(candidate: EntityCandidate, source: 'Lexin' | 'Wiktion
   if (!Array.isArray(senses) || !pos) return null;
   // C-1117-02: only a confirmed check of the card's part of speech (and for Wiktionary the Norwegian domain)
   if (ev?.status !== 'done' || ev?.found !== true || ev?.evidence?.pos_match !== 'match') return null;
-  if (source === 'Wiktionary' && !/\(no\. domain\)/.test(String(ev?.evidence?.evidence_label ?? ''))) return null;
+  if (source === 'Wiktionary' && !/\((?:no|en)\. domain\)/.test(String(ev?.evidence?.evidence_label ?? ''))) return null;
   const posMatching = senses.filter((s: any) => s?.kind === 'entry' && s?.pos === pos && s?.entry_id &&
     (String(s?.definition ?? '').trim() || String(s?.definition_uk ?? '').trim()));
   // C-1117-26 (R8/R9): with a homograph card, only the Lexin entries bound to THIS card; the other card's and the
   // unbound ones are left out of the context (never a basis, never a hint)
   const matching = source === 'Lexin' ? ownLexinEntries(posMatching, candidate.lexinOwnEntries ?? null) : posMatching;
+  // Multiple same-POS Wiktionary sections can be homonyms; no section binding exists yet.
+  if (source === 'Wiktionary' && new Set(matching.map((s: any) => s.entry_id)).size > 1) return null;
   const own = matching.slice(0, WORD_SENSES_MAX);
   if (!own.length) return null;
   const parts = own.map((s: any) => {
@@ -597,7 +649,7 @@ function chosenBySentence(row: any): boolean {
 async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
   if (!candidate.selectedContext) return;
   let parsed: any;
-  try { parsed = JSON.parse(candidate.selectedContext); } catch { return; }
+  try { parsed = JSON.parse(candidate.selectedContext); } catch { throwIfSourceDeferred(); return; }
   if (!parsed || typeof parsed !== 'object' || parsed.previous_main_sense !== undefined) return;
   const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   const { data, error } = await supabase.from('entity_translations').select('translation_rank, enrichment_evidence')
@@ -621,7 +673,7 @@ async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmen
 function withUsageContext(context: string | undefined, usage: unknown): string | undefined {
   if (!context) return context;
   let parsed: any;
-  try { parsed = JSON.parse(context); } catch { return context; }
+  try { parsed = JSON.parse(context); } catch { throwIfSourceDeferred(); return context; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.usage) return context;
   parsed.usage = usage && typeof usage === 'object' ? usage : { status: 'no_sentence', reason: 'not_sent_by_caller' };
   return JSON.stringify(parsed);
@@ -666,7 +718,7 @@ async function definitionMissingContext(
   const subArticles = (() => {
     const m = message.match(/sub_articles=(\[.*\])/);
     if (!m) return [] as string[];
-    try { const list = JSON.parse(m[1]); return Array.isArray(list) ? list.map(String) : []; } catch { return []; }
+    try { const list = JSON.parse(m[1]); return Array.isArray(list) ? list.map(String) : []; } catch { throwIfSourceDeferred(); return []; }
   })();
   let naobChoice: { slug: string; reason: string; all_slugs: string[] } | undefined;
   let senseChoiceRequired = false;
@@ -680,7 +732,7 @@ async function definitionMissingContext(
   // C-1117-27: bound but without the article's explanation -> review, no choice from the group of NAOB articles
   let boundSource: string | null;
   try { boundSource = boundNaobSource(boundNaob, candidate.lemma, candidate.pos); }
-  catch (error) { throw refuse(String(error)); }
+  catch (error) { throwIfSourceDeferred(); throw refuse(String(error)); }
   if (boundSource) {
     sources.NAOB = boundSource;
     step = 'naob';
@@ -706,7 +758,7 @@ async function definitionMissingContext(
         }
       }
     }
-  } catch (naobError) {
+  } catch (naobError) { throwIfSourceDeferred();
     const text = naobError instanceof Error ? naobError.message : String(naobError);
     if (text.includes('NAOB_SEVERAL_MEANINGS')) throw naobError;
     // NAOB not reachable: the next steps decide (never a wrong source)
@@ -737,12 +789,12 @@ async function definitionMissingContext(
   // accepts this translation while the card has only this article. When it
   // cannot be read, nothing is recorded (the old behaviour).
   let articleIds: string[] | undefined;
-  try { articleIds = [selectedArticle(candidate.verificationEvidence, candidate.pos)]; } catch { articleIds = undefined; }
+  try { articleIds = [selectedArticle(candidate.verificationEvidence, candidate.pos)]; } catch { throwIfSourceDeferred(); articleIds = undefined; }
   candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
     { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds,
       ...(senseChoiceRequired ? { senseChoiceRequired: true } : {}),
       // C-1117-05: the step that gave the sources is the basis (NAOB / Lexin); Wiktionary only is no basis
-      ...(step === 'naob' || step === 'naob_r8' ? { basisSource: 'NAOB' } : step === 'lexin' ? { basisSource: 'Lexin' } : {}),
+      ...(step === 'naob' || step === 'naob_r8' ? { basisSource: 'NAOB' } : step === 'lexin' ? { basisSource: 'Lexin' } : step === 'wiktionary' && sourceSensesText(candidate, 'Wiktionary') ? { basisSource: 'Wiktionary' } : {}),
       ...(sensesTruncatedOf(candidate) ? { sensesTruncated: sensesTruncatedOf(candidate)! } : {}) });
   return requested;
 }
@@ -758,7 +810,7 @@ async function lexinRuHintOf(candidate: EntityCandidate): Promise<string | null>
   const lemma = String(candidate.lemma ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
   if (!lemma) return null;
   try {
-    const response = await fetch(lexinUrl(LEXIN_FINDWORDS_URL, lemma, LEXIN_RU_LANG, false), {
+    const response = await sourceFetch(lexinUrl(LEXIN_FINDWORDS_URL, lemma, LEXIN_RU_LANG, false), {
       headers: { Accept: 'application/json, text/plain, */*', Origin: 'https://lexin.oslomet.no',
         Referer: 'https://lexin.oslomet.no/', 'Cache-Control': 'no-cache',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
@@ -768,7 +820,7 @@ async function lexinRuHintOf(candidate: EntityCandidate): Promise<string | null>
     const text = await response.text();
     if (!text || text.length < 5 || text === '[]' || text === '{}') return null;
     candidate.lexinRuHint = russianHint(lexinNodes(JSON.parse(text)), lemma, cardPosForLexin(candidate.pos));
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     console.warn('ai-enrichment-worker: Lexin ru hint skipped', candidate.id,
       (error instanceof Error ? error.message : String(error)).slice(0, 200));
   }
@@ -849,7 +901,7 @@ async function boundArticleContext(
   if (!evidence) return null;
   try {
     return await loadSelectedContext(evidence, candidate.lemma, candidate.pos);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return null;
   }
 }
@@ -865,7 +917,7 @@ export function noArticleFieldScope(missing: string[], evidence: unknown, pos: s
   try {
     selectedArticle(evidence, pos);
     return missing; // own article: unchanged
-  } catch {
+  } catch { throwIfSourceDeferred();
     // no unique article id: the no-article rule decides below
   }
   if (noArticleBlocker(evidence, pos, homographKey, hasSibling)) return missing;
@@ -1083,7 +1135,7 @@ You are enriching a Norwegian learning dictionary. Accuracy matters more than
 coverage: it is better to return one confident meaning than two where the
 second is a guess or a rare/literary sense.
 
-Fill ONLY missing fields.
+Fill ONLY missing fields. If accepted_example is supplied, translate the source sense illustrated by that fixed pair; do not generate or rewrite an example.
 Do not replace existing authoritative data.
 Do not invent source claims.
 Return ONLY valid JSON.
@@ -1128,7 +1180,7 @@ For each requested example also return example_highlights_nb and example_highlig
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-  const res = await fetch(url, {
+  const res = await sourceFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -1157,6 +1209,7 @@ type BatchInputItem = {
   max_variants: number;
   // D10 10.11.2026: reason of the review that rejected the first answer (retry only)
   previous_rejection?: string | null;
+  accepted_example?: ReturnType<typeof acceptedExampleFields>;
 };
 
 type BatchOutputItem = {
@@ -1196,6 +1249,7 @@ async function callGeminiBatch(items: BatchInputItem[]): Promise<Map<number, Bat
       existing_english_translation: it.existing_english_translation,
       authoritative_dictionary_context: it.authoritative_dictionary_context,
       max_variants: it.max_variants,
+      ...(it.accepted_example ? { accepted_example: it.accepted_example } : {}),
       ...(it.previous_rejection ? { previous_rejection: it.previous_rejection } : {}),
     })),
     null,
@@ -1208,7 +1262,7 @@ coverage: it is better to return one confident meaning than two where the
 second is a guess or a rare/literary sense.
 
 Below is a JSON array of Norwegian words/expressions. For EACH item, fill
-ONLY the fields listed in its "missing" array. Do not replace existing
+ONLY the fields listed in its "missing" array. If accepted_example is supplied, translate the exact source sense illustrated by that fixed pair and do not rewrite it. Do not replace existing
 authoritative data. Do not invent source claims.
 
 Each item may include "authoritative_dictionary_context" — NAOB and/or Lexin
@@ -1284,7 +1338,7 @@ For each requested example also return example_highlights_nb and example_highlig
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-  const res = await fetch(url, {
+  const res = await sourceFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -1329,7 +1383,7 @@ const EXPRESSION_MAX_TRANSLATION_VARIANTS = 1;
 // C-1117-08: with a main-sense refusal, the unknown / unclassified Ordbokene labels of the basis ('' = none)
 function labelBlockOf(candidate: { selectedContext?: string | null }, rejection: unknown): string {
   if (rejection !== 'AI_MAIN_SENSE_UNDETERMINED' || !candidate.selectedContext) return '';
-  try { return blockingUndecidedLabels(JSON.parse(candidate.selectedContext)); } catch { return ''; }
+  try { return blockingUndecidedLabels(JSON.parse(candidate.selectedContext)); } catch { throwIfSourceDeferred(); return ''; }
 }
 
 function maxVariantsFor(kind: EntityKind): number {
@@ -1340,7 +1394,7 @@ function maxVariantsFor(kind: EntityKind): number {
 function maxVariantsForCandidate(candidate: { kind: EntityKind; selectedContext?: string | null }): number {
   if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return maxVariantsFor(candidate.kind);
   try { return secondTranslationPossible(JSON.parse(candidate.selectedContext)) ? 2 : maxVariantsFor(candidate.kind); }
-  catch { return maxVariantsFor(candidate.kind); }
+  catch { throwIfSourceDeferred(); return maxVariantsFor(candidate.kind); }
 }
 
 type EntityCandidate = {
@@ -1394,6 +1448,20 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
     .select('id, lemma, raw_sources, verification_evidence').eq('id', candidate.id).single();
   if (error) throw new Error(`AI_EXPRESSION_CONTEXT_READ_FAILED: ${error.message}`);
   if (!data || data.lemma !== candidate.lemma) throw new Error('AI_EXPRESSION_IDENTITY_MISMATCH');
+  // Source-check evidence owns the fresh article snapshot; catalog promotion may retain legacy evidence.
+  const current = await latestExpressionCheck(supabase, data.id);
+  if (current) {
+    if (!usableExpressionCheck(current)) throw new Error('AI_EXPRESSION_SOURCE_CHECK_INCOMPLETE');
+    const ids = current.evidence?.raw_preview?.article_ids;
+    data.verification_evidence = { ...(data.verification_evidence ?? {}), Ordbokene: {
+      status: current.status === 'partial' && current.found === false ? 'done' : current.status, found: current.found, quality: current.quality,
+      registered_entry: current.registered_entry, whole_unit_match: current.whole_unit_match,
+      component_match: current.component_match, usage_match: current.usage_match,
+      evidence: current.evidence,
+      ...(Array.isArray(ids) && ids.length === 1 ? { article_id: String(ids[0]) } : {}),
+    } };
+  }
+
   // D10 11.11.2026 (agreed): words NAOB names this expression a synonym of (synonym_candidate_queue: root word,
   // NAOB gloss of the root's sense) - the support for "≈" when the expression has no definition of its own
   let naobSynonymRoots: Array<{ lemma: string; pos: string | null; gloss: string | null }> = [];
@@ -1419,8 +1487,52 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
       .ilike('expression_lemma', likeLemma).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
     if (refError) throw new Error(`AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ${refError.message}`);
     naobReferenceGlosses = refs ?? [];
+    // The infinitive marker may be present in the catalog and absent in the source.
+    const bareLemma = String(data.lemma).trim().replace(/^å\s+/i, '');
+    const alternateLemma = bareLemma === String(data.lemma).trim() ? 'å ' + bareLemma : bareLemma;
+    const alternatePattern = alternateLemma.replace(/[\\%_]/g, c => '\\' + c);
+    const { data: alternateRefs, error: alternateError } = await supabase.from('naob_expression_glosses')
+      .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
+      .ilike('expression_lemma', alternatePattern).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
+    if (alternateError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + alternateError.message);
+    naobReferenceGlosses.push(...(alternateRefs ?? []));
+    // Follow only explicit local references; the context builder still checks the whole expression.
+    const slugs = [...new Set((Array.isArray(data.raw_sources?.glosses) ? data.raw_sources.glosses : [])
+      .filter((g: any) => g.type === 'reference')
+      .map((g: any) => String(g.gloss ?? '').match(/^se\s+([\p{L}\p{N}_-]+)\s*$/u)?.[1])
+      .filter(Boolean))].slice(0, 4);
+    if (slugs.length) {
+      const { data: targets, error: targetError } = await supabase.from('naob_expression_glosses')
+        .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
+        .in('naob_slug', slugs).eq('gloss_type', 'direct').is('stale_at', null).limit(100);
+      if (targetError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + targetError.message);
+      naobReferenceGlosses.push(...(targets ?? []));
+    }
   }
-  candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos, naob_synonym_roots: naobSynonymRoots,
+  let ordbokeneOwnRecords: unknown[] = [];
+  let ordbokeneSnapshot: any = null;
+  const ob = data.verification_evidence?.Ordbokene;
+  const articleId = String(ob?.article_id ?? ob?.evidence?.article_id ?? ob?.evidence?.raw_preview?.article_id ?? '');
+  if (ob?.status === 'done' && ob?.whole_unit_match === true && /^\d+$/.test(articleId)) {
+    const expected = ob?.evidence?.raw_preview?.snapshot ?? ob?.raw_preview?.snapshot;
+    if (expected) {
+      const { data: cached, error: cachedError } = await supabase.from('ordbokene_article_cache')
+        .select('payload,fetched_at').eq('article_id', Number(articleId)).eq('dictionary_code', 'bm').single();
+      if (cachedError || !cached) throw new Error('ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING');
+      ordbokeneSnapshot = await ownExpressionSnapshot(cached.payload, articleId, data.lemma, cached.fetched_at, expected);
+    }
+
+    const { data: own, error: ownError } = await supabase.from('ordbokene_expression_candidates')
+      .select('id,lemma,candidate_article_id,candidate_dictionary_code,parent_article_id,definition_preview,examples,updated_at')
+      .eq('promoted_expression_id', data.id).eq('candidate_article_id', Number(articleId))
+      .ilike('candidate_dictionary_code', 'bm').ilike('parent_dictionary_code', 'bm')
+      .eq('candidate_kind', 'expression').in('status', ['promoted', 'duplicate']).limit(100);
+    if (ownError) throw new Error('AI_EXPRESSION_ORDBOKENE_CONTEXT_READ_FAILED: ' + ownError.message);
+    if ((own ?? []).length >= 100) throw new Error('AI_EXPRESSION_ORDBOKENE_CONTEXT_TRUNCATED');
+    ordbokeneOwnRecords = ordbokeneSnapshot ? [] : own ?? [];
+  }
+  candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos,
+    ordbokene_own_records: ordbokeneOwnRecords, ordbokene_snapshot: ordbokeneSnapshot, naob_synonym_roots: naobSynonymRoots,
     naob_reference_glosses: naobReferenceGlosses });
 }
 
@@ -1529,6 +1641,8 @@ async function writeExample(
   // D10 27.10.2026 (a2): an example made without an Ordbøkene explanation has
   // no article to bind to; it carries the same low-reliability evidence as
   // its translation ("≈") and no example_binding (example audit: needs review)
+  assertCurrentExampleReview(candidate.selectedContext!, {example_nb:params.exampleNb,
+    example_translation_ua:params.exampleTranslationUa}, candidate.qualityReview);
   const noArticleExample = candidate.kind === 'lexeme' && isNoArticleContext(candidate.selectedContext);
   const enrichmentEvidence = candidate.kind === 'lexeme'
     ? noArticleExample
@@ -1574,7 +1688,7 @@ async function checkCandidateMissing(
   const readFilter = buildEntityOrFilter(candidate);
   // D10 09.11.2026: the expression's current context decides whether an earlier "≈" result is redone
   if (candidate.kind === 'expression' && !candidate.revalidateAi && !candidate.selectedContext) {
-    try { await loadExpressionContext(supabase, candidate); } catch { /* reported by the generation step */ }
+    try { await loadExpressionContext(supabase, candidate); } catch { throwIfSourceDeferred(); /* reported by the generation step */ }
   }
   // C-1118-03 (18.11.2026, agreed): an expression is counted like a word. A language that has a Lexin / manual row
   // gets no AI translation (translation-paths E5; user rule of 13.11: Lexin present -> AI not needed, Lexin comes ->
@@ -1622,7 +1736,7 @@ async function checkCandidateMissing(
   }
 
   const hasUsableExample = (allExamples ?? []).some(
-    (e: any) => (!candidate.revalidateAi || String(e.source).toLowerCase() !== AI_SOURCE) && !staleAi(e) && norwegianExample(e),
+    (e: any) => (!candidate.revalidateAi || String(e.source).toLowerCase() !== AI_SOURCE) && !staleAi(e) && translatedNorwegianExample(e),
   );
   const hasAuthoritativeExample = (allExamples ?? []).some(
     (e: any) =>
@@ -1681,11 +1795,12 @@ async function writeAiResult(
   ai: { translation_ua?: unknown; translation_en?: unknown; example_nb?: unknown; example_translation_ua?: unknown; notes_ua?: unknown },
 ): Promise<Record<string, unknown>> {
   if (candidate.diagnoseOnly) throw new Error('DIAGNOSTIC_MODE_WRITE_BLOCKED');
+  if (missing.includes('example')) assertCurrentExampleReview(candidate.selectedContext!, ai, candidate.qualityReview);
   if (missing.includes('example')) reviewedHighlights(candidate.qualityReview, String(ai.example_nb ?? ''), typeof ai.example_translation_ua === 'string' ? ai.example_translation_ua : null);
   // C-1116-20 (G2): an expression with two own senses may carry two reviewed translations per language
   // C-1117-06: a word too, for a second ordinary sense of its own basis (twoTranslationsAllowed)
   let twoAllowed = false;
-  try { twoAllowed = twoTranslationsAllowed(JSON.parse(candidate.selectedContext!), ai); } catch { twoAllowed = false; }
+  try { twoAllowed = twoTranslationsAllowed(JSON.parse(candidate.selectedContext!), ai); } catch { throwIfSourceDeferred(); twoAllowed = false; }
   for (const field of ['translation_ua', 'translation_en'] as const) {
     if (missing.includes(field)) {
       const list = ai[field];
@@ -1935,6 +2050,22 @@ async function attachGenderRules(
 ): Promise<void> {
   const nouns = items.filter((i) => i.candidate.kind === 'lexeme' && i.candidate.pos === 'noun' &&
     i.missing.includes('example') && i.candidate.genderRule === undefined).map((i) => i.candidate);
+  // Current source snapshots take precedence over an older display projection.
+  for (let i=nouns.length-1;i>=0;i--) {
+    const candidate=nouns[i];
+    const context=JSON.parse(candidate.selectedContext ?? '{}');
+    const morphology=context.example_morphology;
+    if (!morphology) continue; // legacy caller only; normal audit/creation attaches source metadata
+    const grouped=new Map<string,string[]>();
+    if (morphology.status==='available') for (const form of morphology.forms ?? []) {
+      const values=grouped.get(form.form_key) ?? [];
+      if (!values.includes(form.value)) values.push(form.value);
+      grouped.set(form.form_key,values);
+    }
+    candidate.genderRule=genderRuleFromForms([...grouped].map(([form_key,values])=>({form_key,
+      primary_values:values.slice(0,1),alternative_values:values.slice(1),accepted_articles:morphology.accepted_articles ?? []})));
+    nouns.splice(i,1);
+  }
   if (!nouns.length) return;
   const { data, error } = await supabase.from('lexeme_form_display_v2')
     .select('lexeme_id, form_key, primary_values, alternative_values, accepted_articles')
@@ -2029,6 +2160,8 @@ async function processCandidatesBatch(
     missing: string[];
     needsReview: string[];
     existingEnglishTranslation: string | null;
+    acceptedExample?: ReturnType<typeof acceptedExampleFields>;
+    acceptedExampleReleaseRetried?: boolean;
   };
 
   const pending: PendingItem[] = [];
@@ -2104,7 +2237,7 @@ async function processCandidatesBatch(
       candidate.selectedContext = withUsageContext(candidate.selectedContext, candidate.usageContext);
       await withPreviousMainSense(supabase, candidate);
       pending.push({ candidate, missing: requested, needsReview, existingEnglishTranslation });
-    } catch (rowError) {
+    } catch (rowError) { throwIfSourceDeferred();
       errors.push({
         kind: candidate.kind,
         id: candidate.id,
@@ -2118,6 +2251,7 @@ async function processCandidatesBatch(
     return { processed, errors };
   }
 
+  await attachExampleSourceContext(supabase, pending);
   await attachGenderRules(supabase, pending);
 
   // C-1116-09 (G7, decided 16.11.2026): in a full rewrite the translation that is already there is reviewed FIRST, with
@@ -2142,7 +2276,8 @@ async function processCandidatesBatch(
       lemma: p.candidate.lemma,
       display_form: p.candidate.displayForm ?? p.candidate.lemma,
       pos: p.candidate.pos,
-      missing: p.missing,
+      missing: p.acceptedExample ? p.missing.filter(f => f !== 'example') : p.missing,
+      ...(p.acceptedExample ? { accepted_example: p.acceptedExample } : {}),
       existing_english_translation: p.existingEnglishTranslation,
       authoritative_dictionary_context: p.candidate.selectedContext!,
       max_variants: maxVariantsForCandidate(p.candidate),
@@ -2157,7 +2292,7 @@ async function processCandidatesBatch(
     try {
       if (attempt > 0 && chunk.some(p => p.candidate.kind === 'expression')) {
         const expressions = batchInput.filter(i => chunk[i.ref].candidate.kind === 'expression')
-          .map(i => ({...i, previous_rejection: chunk[i.ref].candidate.qualityDiagnostic ?? null}));
+          .map(i => ({...i, previous_rejection: i.previous_rejection ?? chunk[i.ref].candidate.qualityDiagnostic ?? null}));
         const words = batchInput.filter(i => chunk[i.ref].candidate.kind !== 'expression');
         const [a,b] = await Promise.all([generateExpressions(expressions), words.length ? generateWordsOpenAI(words) : Promise.resolve(new Map<number, BatchOutputItem>())]);
         byRef = new Map([...a, ...b]);
@@ -2170,12 +2305,15 @@ async function processCandidatesBatch(
         const fixed = withGenderConvention(chunk[ref].candidate, chunk[ref].missing, byRef.get(ref));
         if (fixed) byRef.set(ref, fixed);
         // C-1117-31 (b, c): a failed second translation is dropped, a missing main-sense reference is named
+        if (chunk[ref].acceptedExample && byRef.get(ref)) {
+          byRef.set(ref, withAcceptedExample(byRef.get(ref), chunk[ref].acceptedExample!));
+        }
         const current = byRef.get(ref);
         if (current && chunk[ref].candidate.selectedContext) {
           byRef.set(ref, normalizeSenseAnswer(chunk[ref].candidate.selectedContext!, chunk[ref].missing, current));
         }
       }
-    } catch (batchError) {
+    } catch (batchError) { throwIfSourceDeferred();
       for (const p of chunk) {
         errors.push({
           kind: p.candidate.kind,
@@ -2197,10 +2335,52 @@ async function processCandidatesBatch(
         (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
         (ref, evidence) => { chunk[ref].candidate.qualityDiagnostic = evidence; },
         attempt > 0 ? 'openai' : 'gemini');
-    } catch (e) {
+    } catch (e) { throwIfSourceDeferred();
       for (let ref = 0; ref < chunk.length; ref++) {
         reviews.set(ref, String(e));
       }
+    }
+
+    const releasedPairs=new Set<number>();
+    for(let ref=0;ref<chunk.length;ref++)if(reviews.get(ref)!==null&&chunk[ref].missing.includes('example')&&
+        releaseRejectedExample(chunk[ref],reviews.get(ref)))releasedPairs.add(ref);
+
+    const repaired = await repairAcceptedHighlights(chunk.flatMap((p, ref) =>
+      reviews.get(ref) === null && p.missing.includes('example') &&
+      (p.candidate.qualityReview?.highlight_review as any)?.status === 'pending'
+        ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
+          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref) }] : []));
+    for (const [ref, fixed] of repaired) {
+      byRef.set(ref, fixed.answer);
+      chunk[ref].candidate.qualityReview = fixed.review;
+    }
+
+    // Independently review example pairs when only translation correction is still needed.
+    const exampleOnlyInputs = chunk.flatMap((p, ref) =>
+      p.candidate.kind === 'expression' && reviews.get(ref) !== null && p.missing.includes('example') &&
+      !examplePairRejected(reviews.get(ref),p.candidate.qualityDiagnostic) &&
+      !p.acceptedExample && p.missing.some(f => f === 'translation_ua' || f === 'translation_en') &&
+      typeof byRef.get(ref)?.example_nb === 'string' && typeof byRef.get(ref)?.example_translation_ua === 'string'
+        ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos, context: p.candidate.selectedContext!,
+          missing: ['example'], answer: byRef.get(ref) }] : []);
+    if (exampleOnlyInputs.length) {
+      try {
+        await reviewAll(exampleOnlyInputs, (ref, review) => {
+          chunk[ref].acceptedExample = acceptedExampleFields((review.approved_proposal as any).answer);
+        }, undefined, 'openai');
+      } catch (error) { throwIfSourceDeferred(); console.warn('example subset review failed', String(error)); }
+    }
+
+    const translationOnlyInputs = chunk.flatMap((p, ref) =>
+      typeof reviews.get(ref) === 'string' && EXAMPLE_ONLY_REASONS.has(reviews.get(ref)!) &&
+      p.missing.includes('example') && p.missing.some(f => f === 'translation_ua' || f === 'translation_en')
+        ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos, context: p.candidate.selectedContext!,
+          missing: p.missing.filter(f => f === 'translation_ua' || f === 'translation_en'), answer: byRef.get(ref) }] : []);
+    const translationOnlyReviews = new Map<number, any>();
+    if (translationOnlyInputs.length) {
+      try {
+        await reviewAll(translationOnlyInputs, (ref, review) => translationOnlyReviews.set(ref, review), undefined, 'openai');
+      } catch (error) { throwIfSourceDeferred(); console.warn('translation subset review failed', String(error)); }
     }
 
     for (let idx = 0; idx < chunk.length; idx++) {
@@ -2253,6 +2433,35 @@ async function processCandidatesBatch(
         // gets ONE more generation (in one batch with the other rejected
         // words of this chunk) before it is recorded as rejected.
         const rejection = reviews.get(idx);
+        // A later joint rejection releases the pair; at most one extra repair, never another loop.
+        if(claimReleasedExampleRetry(p,attempt,releasedPairs.has(idx))) {
+          p.candidate.qualityReview=undefined;
+          p.candidate.retryReason='The previously fixed example pair failed the current joint review. Repair it: '+rejectionReason(p.candidate.qualityDiagnostic);
+          retry.push(p);continue;
+        }
+        const translationOnlyReview = translationOnlyReviews.get(idx);
+        if (translationOnlyReview && typeof ai.lemma === 'string' && ai.lemma === p.candidate.lemma &&
+            !homographClash(p.candidate, p.missing, ai, writtenThisRun).length) {
+          const fields = p.missing.filter(f => f === 'translation_ua' || f === 'translation_en');
+          p.candidate.qualityReview = translationOnlyReview;
+          try {
+            const saved = await writeAiResult(supabase, p.candidate, fields, p.needsReview, p.existingEnglishTranslation, ai);
+            processed.push({ ...saved, example_left_for_review: true });
+          } catch (error) { throwIfSourceDeferred();
+            errors.push({ id: p.candidate.id, lemma: p.candidate.lemma, error: 'TRANSLATION_SUBSET_WRITE_FAILED: ' + String(error) });
+            continue;
+          }
+          p.candidate.selectedContext = withKeptSense(p.candidate.selectedContext!,
+            Array.isArray(ai.translation_ua) ? ai.translation_ua : [], Array.isArray(ai.translation_en) ? ai.translation_en : []);
+          p.missing = ['example'];
+          p.candidate.qualityReview = undefined;
+          p.candidate.retryReason = 'Keep the accepted translations and repair only the example pair. ' + rejectionReason(p.candidate.qualityDiagnostic);
+          if (attempt === 0) retry.push(p);
+          else errors.push({ id: p.candidate.id, lemma: p.candidate.lemma, error: rejection,
+            ...reviewRefusalDetail(p.candidate.qualityDiagnostic) });
+          continue;
+        }
+
         // D10 11.11.2026 (agreed after 442): the retry failed ONLY on the example (missing / highlights) ->
         // one more pass for the translations alone, so a good translation is not lost with a bad example.
         // The word keeps "no example" in the problem list. C-1116-05: expressions too (published without the example).
@@ -2300,6 +2509,7 @@ async function processCandidatesBatch(
           ...(qd ? { review_reason: (p.candidate.kind === 'expression' && qd.sense_diagnostic
               ? senseDiagnosticLine(String(qd.reason ?? ''), qd.sense_diagnostic) : String(qd.reason ?? '')).slice(0, 500),
             ...(qd.sense_diagnostic ? { sense_diagnostic: qd.sense_diagnostic } : {}), review_checks: qd.checks ?? null,
+            approved_example: p.acceptedExample ?? null,
             proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
               example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}) });
         // D10 15.10.2026: rejected after the retry -> the word is marked
@@ -2385,7 +2595,7 @@ async function processCandidatesBatch(
             error: `pos_mismatch_filtered: fields ${JSON.stringify(entry.pos_mismatch_filtered)} looked like a different part of speech than "${p.candidate.pos}" — not written, flagged needs_review instead`,
           });
         }
-      } catch (writeError) {
+      } catch (writeError) { throwIfSourceDeferred();
         errors.push({
           kind: p.candidate.kind,
           id: p.candidate.id,
@@ -2471,7 +2681,7 @@ async function reviewExistingTranslations(
         translation_ua: old.uk.map((r: any) => r.translation.trim()),
         translation_en: old.en.map((r: any) => r.translation.trim()),
         ...(oldExample ? { kept_example: true, ...oldExample } : {}) } });
-    } catch (e) {
+    } catch (e) { throwIfSourceDeferred();
       errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
     }
   }
@@ -2498,7 +2708,7 @@ async function reviewExistingTranslations(
         (i, evidence) => { again[i].x.p.candidate.qualityDiagnostic = evidence; });
       again.forEach(({ ref }, i) => decisions.set(ref, second.get(i) ?? 'AI_POS_SENSE_REVIEW_MISSING'));
     }
-  } catch (e) {
+  } catch (e) { throwIfSourceDeferred();
     // the review itself failed: nothing is decided about the old translation, generation goes on as before
     errors.push({ error: `G7_REVIEW_FAILED: ${safeStringify(e)}` });
     return;
@@ -2523,7 +2733,7 @@ async function reviewExistingTranslations(
           // the new example must show the sense of the kept translation
           c.selectedContext = withKeptSense(c.selectedContext!, answer.translation_ua as string[], answer.translation_en as string[]);
         }
-      } catch (e) {
+      } catch (e) { throwIfSourceDeferred();
         errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
       }
     } else {
@@ -2537,9 +2747,9 @@ async function reviewExistingTranslations(
 
 function withKeptSense(context: string, uk: string[], en: string[]): string {
   let parsed: any;
-  try { parsed = JSON.parse(context); } catch { return context; }
+  try { parsed = JSON.parse(context); } catch { throwIfSourceDeferred(); return context; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
-  const constraint = `The card keeps its translation «${uk[0]}» / «${en[0]}»: the example and its Ukrainian translation must illustrate exactly that sense.`;
+  const constraint = `The card keeps its translation «${uk[0] ?? ''}» / «${en[0] ?? ''}»: the example and its Ukrainian translation must illustrate exactly that sense.`;
   // C-1116-11: the kept sense is the sense of THIS lemma in THIS part of speech, not of a related word
   const posConstraint = parsed.lemma && parsed.pos
     ? `The Norwegian example must use «${parsed.lemma}» itself as ${parsed.pos}; a related word of another part of speech (for example a verb form for an adverb) is not allowed.`
@@ -2642,6 +2852,7 @@ async function processSingleCandidate(
   }
   await attachGenderRules(supabase, [{ candidate, missing }]);
   if (candidate.kind === 'expression') await loadExpressionContext(supabase, candidate);
+  await attachExampleSourceContext(supabase, [{ candidate, missing }]);
   const generated = await callGeminiSingle({
     lemma: candidate.lemma,
     display_form: candidate.displayForm ?? candidate.lemma,
@@ -2661,19 +2872,73 @@ async function processSingleCandidate(
       context: candidate.selectedContext!, missing, answer: ai,
       ...(missing.includes('example') && candidate.genderRule
         ? { gender_alternatives: genderAlternativeLabels(candidate.genderRule) } : {}) }],
-      (_ref, evidence) => { candidate.qualityReview = evidence; });
-    if (candidate.kind === 'expression' && decisions.get(0) !== null && REVIEW_RETRY_REASONS.has(decisions.get(0) ?? '')) {
+      (_ref, evidence) => { candidate.qualityReview = evidence; },
+      (_ref, evidence) => { candidate.qualityDiagnostic = evidence; });
+    let fixedExample: ReturnType<typeof acceptedExampleFields> | undefined;
+    if (candidate.kind === 'expression' && decisions.get(0) !== null && missing.includes('example') &&
+        !examplePairRejected(decisions.get(0),candidate.qualityDiagnostic) &&
+        missing.some(f => f === 'translation_ua' || f === 'translation_en')) {
+      await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
+        context: candidate.selectedContext!, missing: ['example'], answer: ai }],
+        (_ref, review) => { fixedExample = acceptedExampleFields((review.approved_proposal as any).answer); },
+        undefined, 'openai');
+    }
+    let exampleSubsetSaved = false;
+    const firstReason = decisions.get(0);
+    if (typeof firstReason === 'string' && EXAMPLE_ONLY_REASONS.has(firstReason) &&
+        missing.includes('example') && missing.some(f => f === 'translation_ua' || f === 'translation_en') &&
+        !homographClash(candidate, missing, ai).length) {
+      const fields = missing.filter(f => f === 'translation_ua' || f === 'translation_en');
+      let translationReview: any;
+      const subset = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
+        context: candidate.selectedContext!, missing: fields, answer: ai }],
+        (_ref, review) => { translationReview = review; }, undefined, 'openai');
+      if (subset.get(0) === null && translationReview) {
+        candidate.qualityReview = translationReview;
+        await writeAiResult(supabase, candidate, fields, needsReview, existingEnglishTranslation, ai);
+        candidate.selectedContext = withKeptSense(candidate.selectedContext!,
+          Array.isArray(ai.translation_ua) ? ai.translation_ua : [], Array.isArray(ai.translation_en) ? ai.translation_en : []);
+        missing.splice(0, missing.length, 'example');
+        const request = [{ ref: 0, lemma: candidate.lemma, pos: candidate.pos, missing,
+          authoritative_dictionary_context: candidate.selectedContext,
+          previous_rejection: 'Repair only the example pair in the kept translation sense.' }];
+        ai = (await (candidate.kind === 'expression' ? generateExpressions(request) : generateWordsOpenAI(request))).get(0);
+        candidate.qualityReview = undefined;
+        decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
+          context: candidate.selectedContext!, missing, answer: ai }],
+          (_ref, review) => { candidate.qualityReview = review; }, undefined, 'openai');
+        exampleSubsetSaved = true;
+      }
+    }
+    if (!exampleSubsetSaved && candidate.kind === 'expression' && decisions.get(0) !== null && REVIEW_RETRY_REASONS.has(decisions.get(0) ?? '')) {
       candidate.qualityReview = undefined;
-      ai = normalizeSenseAnswer(candidate.selectedContext!, missing, (await generateExpressions([{ ref: 0, lemma: candidate.lemma, missing,
-        authoritative_dictionary_context: candidate.selectedContext }])).get(0));
+      const retryAnswer = (await generateExpressions([{ ref: 0, lemma: candidate.lemma,
+        missing: fixedExample ? missing.filter(f => f !== 'example') : missing,
+        ...(fixedExample ? { accepted_example: fixedExample } : {}),
+        authoritative_dictionary_context: candidate.selectedContext,
+        previous_rejection: candidate.qualityDiagnostic ?? candidate.retryReason ?? decisions.get(0) }])).get(0);
+      ai = normalizeSenseAnswer(candidate.selectedContext!, missing,
+        fixedExample ? withAcceptedExample(retryAnswer, fixedExample) : retryAnswer);
       decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
         context: candidate.selectedContext!, missing, answer: ai }],
-        (_ref, evidence) => { candidate.qualityReview = evidence; });
+        (_ref, evidence) => { candidate.qualityReview = evidence; },
+        (_ref, evidence) => { candidate.qualityDiagnostic = evidence; });
+      if(fixedExample&&decisions.get(0)!==null&&examplePairRejected(decisions.get(0),candidate.qualityDiagnostic)) {
+        fixedExample=undefined;
+        candidate.qualityReview=undefined;
+        const corrected=(await generateExpressions([{ref:0,lemma:candidate.lemma,missing,
+          authoritative_dictionary_context:candidate.selectedContext,
+          previous_rejection:'The fixed example pair failed joint review; repair the pair: '+rejectionReason(candidate.qualityDiagnostic)}])).get(0);
+        ai=normalizeSenseAnswer(candidate.selectedContext!,missing,corrected);
+        decisions=await reviewAll([{ref:0,lemma:candidate.lemma,pos:candidate.pos,context:candidate.selectedContext!,missing,answer:ai}],
+          (_ref,evidence)=>{candidate.qualityReview=evidence;},(_ref,evidence)=>{candidate.qualityDiagnostic=evidence;},'openai');
+      }
     }
     if (decisions.get(0) !== null) {
       // C-1117-08: the label that stood in the way of the main sense goes with the code (same key as the batch path)
       const labelBlock = labelBlockOf(candidate, decisions.get(0));
-      throw new Error((decisions.get(0) ?? 'AI_POS_SENSE_REVIEW_MISSING') + (labelBlock ? ` {"label_block":"${labelBlock}"}` : ''));
+      throw new Error((decisions.get(0) ?? 'AI_POS_SENSE_REVIEW_MISSING') +
+        (fixedExample ? ' ' + JSON.stringify({ approved_example: fixedExample }) : '') + (labelBlock ? ` {"label_block":"${labelBlock}"}` : ''));
     }
     // D10 27.10.2026 (agreed): never write the same translation as another
     // homograph card; the card is marked "for review"
@@ -2686,10 +2951,15 @@ async function processSingleCandidate(
       throw new Error(`${HOMOGRAPH_SAME_TRANSLATION} ${JSON.stringify(clash)}`);
     }
   }
+  if (missing.includes('example') && (candidate.qualityReview?.highlight_review as any)?.status === 'pending') {
+    const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
+      context: candidate.selectedContext!, missing, answer: ai }])).get(0);
+    if (fixed) { ai = fixed.answer; candidate.qualityReview = fixed.review; }
+  }
   return writeAiResult(supabase, candidate, missing, needsReview, existingEnglishTranslation, ai);
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') return jsonResponse({ ok: true });
     if (req.method !== 'POST') return jsonResponse({ ok: false, error: 'Use POST' }, 405);
@@ -2988,13 +3258,13 @@ serve(async (req) => {
       processed,
       errors,
     });
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     return jsonResponse(
       { ok: false, stage: 'unhandled_exception', error: safeStringify(err), stack: err instanceof Error ? err.stack : null },
       500,
     );
   }
-});
+}));
 
 function createEnrichmentClient(url: string, key: string) {
   return createClient(url, key, {

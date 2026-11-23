@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
@@ -21,7 +22,7 @@ function jsonResponse(body: unknown, status = 200) {
   return Response.json(body, { status, headers: corsHeaders });
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
       return new Response('ok', { headers: corsHeaders });
@@ -95,7 +96,7 @@ serve(async (req) => {
     });
 
     return jsonResponse(result.body, result.status);
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     return jsonResponse(
       {
         ok: false,
@@ -106,4 +107,4 @@ serve(async (req) => {
       500,
     );
   }
-});
+}));

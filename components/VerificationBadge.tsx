@@ -2,7 +2,7 @@
 // Norsk Trainer App — verification badge with localized evidence popup
 // Uses services/verification.ts as the single source of truth.
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -27,7 +27,7 @@ import {
 } from '@/services/verification';
 
 import type { AppLanguage } from '@/services/i18n';
-import { invalidateServerRatings, isServerRatingLoading, useServerRating, type ServerRatingDetail } from '@/services/serverStars';
+import { hasServerRatingFailed, isServerRatingLoading, useServerRating, type ServerRatingDetail } from '@/services/serverStars';
 // D10 27.10.2026 (agreed): the dictionary definition at the top of the popup
 import { useDefinitionBlocks } from '@/services/definitionHint';
 import { CardHelpContext } from '@/components/CardHelpContext';
@@ -749,19 +749,16 @@ export function VerificationBadge({
   const [showDetails, setShowDetails] = useState(false);
   const safeLang = normalizeLang(lang);
   const server = useServerRating(entityId);
-  // C-1116-16: the popup reads the rating again when it opens (the card may have changed since the list was
-  // shown) and shows "loading" instead of the old local calculation until the server answers
-  useEffect(() => {
-    if (modalVisible && entityId) invalidateServerRatings([entityId]);
-  }, [modalVisible, entityId]);
+  // The card batch prepares server help; opening never invalidates it.
   const serverLoading = modalVisible && isServerRatingLoading(entityId);
   // C-1117-09 (agreed 17.11.2026): only the server rating is shown. The old in-app calculation from the stored
   // evidence (an outdated report) is never shown: the badge is grey while the rating loads or when the server has
   // none, and the popup says "loading" / "not checked yet".
   const ratingLoading = isServerRatingLoading(entityId);
   const NEUTRAL = { dot: '#B4B2A9', color: '#5F5E5A', bg: '#F1EFE8' };
-  const neutralLabel = ratingLoading ? DEFINITION_UI[safeLang].loading : DEFINITION_UI[safeLang].none;
-  // loaded only once the popup is opened (the list stays as fast as before)
+  const readFailedLabel = safeLang === 'ua' ? 'Не вдалося завантажити перевірку' : safeLang === 'no' ? 'Kunne ikke laste kontrollen' : 'Could not load verification';
+  const neutralLabel = ratingLoading ? DEFINITION_UI[safeLang].loading : hasServerRatingFailed(entityId) ? readFailedLabel : DEFINITION_UI[safeLang].none;
+  // Definition rows are prepared with the card; opening only selects the language.
   // C-1116-16 (variant b): Norwegian definition of the source first, the app-language one under it
   const definition = useDefinitionBlocks(entityId, safeLang, modalVisible);
   const starLevel = server ? STAR_LEVELS[safeLang][server.stars] : undefined;
@@ -840,7 +837,7 @@ export function VerificationBadge({
             <View style={[styles.popupHeader, { backgroundColor: serverLoading || !server ? NEUTRAL.bg : verification.bg }]}>
               {serverLoading || !server ? (
                 <Text style={[styles.popupTier, { color: NEUTRAL.color }]}>
-                  {serverLoading ? DEFINITION_UI[safeLang].loading : DEFINITION_UI[safeLang].none}
+                  {serverLoading ? DEFINITION_UI[safeLang].loading : neutralLabel}
                 </Text>
               ) : (
                 <>

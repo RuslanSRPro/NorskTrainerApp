@@ -1,3 +1,6 @@
+import { sourceFetch, throwIfSourceDeferred } from './source-request.ts';
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
+import { unitIdentityKey } from './unit-identity.ts';
 // D10 12.11.2026 (agreed, tempo item 3a): the logic of naob-structure-extractor,
 // moved here WITHOUT changing its behaviour, so naob-expression-batch-worker can
 // run it in-process instead of one HTTP call per candidate page variant
@@ -27,7 +30,7 @@ export function safeStringify(value: unknown): string {
     if (value instanceof Error) return value.message;
     if (typeof value === 'string') return value;
     return JSON.stringify(value, null, 2);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return String(value);
   }
 }
@@ -66,7 +69,7 @@ export async function invokeFunction(
     throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
   }
 
-  const response = await fetch(
+  const response = await sourceFetch(
     `${supabaseUrl}/functions/v1/${functionName}`,
     {
       method: 'POST',
@@ -83,7 +86,7 @@ export async function invokeFunction(
   let data: unknown;
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch { throwIfSourceDeferred();
     data = { raw: text };
   }
 
@@ -217,8 +220,8 @@ export function findExpressionInHtml(
 // on or after it is this analysis' fresh copy and is used; an older one is
 // fetched again (the Audit gets a fresh fingerprint). force_refresh keeps its
 // old meaning (always fetch) for manual calls.
-async function fetchOrLoadNaobArticle(args: {
-  supabase: ReturnType<typeof createClient>;
+export async function fetchOrLoadNaobArticle(args: {
+  supabase: ReturnType<typeof createClient<any>>;
   naobSlug: string;
   forceRefresh: boolean;
   freshSince?: string | null;
@@ -266,7 +269,7 @@ async function fetchOrLoadNaobArticle(args: {
     }
   }
 
-  const response = await fetch(articleUrl, {
+  const response = await sourceFetch(articleUrl, {
     method: 'GET',
     headers: {
       'User-Agent':
@@ -341,7 +344,7 @@ export type NaobArticle = Awaited<ReturnType<typeof fetchOrLoadNaobArticle>>;
 export type NaobArticleMemo = Map<string, Promise<NaobArticle>>;
 
 export async function loadNaobArticle(args: {
-  supabase: ReturnType<typeof createClient>;
+  supabase: ReturnType<typeof createClient<any>>;
   naobSlug: string;
   forceRefresh: boolean;
   freshSince?: string | null;
@@ -357,7 +360,7 @@ export async function loadNaobArticle(args: {
 }
 
 export type NaobCoreInput = {
-  supabase: ReturnType<typeof createClient>;
+  supabase: ReturnType<typeof createClient<any>>;
   expressionLemma: string;
   naobSlug: string;
   sourceLemma: string | null;
@@ -436,7 +439,7 @@ export async function runNaobStructureExtraction(input: NaobCoreInput): Promise<
     }
 
     const detected = findExpressionInHtml(article.html, expressionLemma);
-    const normalizedKey = normalizeKey(expressionLemma);
+    const normalizedKey = unitIdentityKey(expressionLemma);
 
     const evidencePayload = {
       source: 'NAOB',
@@ -552,7 +555,7 @@ export async function runNaobStructureExtraction(input: NaobCoreInput): Promise<
               safeStringify(jfResult.data),
             );
           }
-        } catch (jfError) {
+        } catch (jfError) { throwIfSourceDeferred();
           // jf-relation failure should not abort the main response —
           // catalog update already succeeded.
           console.error(
@@ -588,7 +591,7 @@ export async function runNaobStructureExtraction(input: NaobCoreInput): Promise<
             ? 'Expression was not found in this NAOB article. The naob_slug may be wrong, or NAOB may not list this expression in the article.'
             : null,
     });
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     // D10 12.11.2026 (agreed, finding 1; Test-NaobSlugMiss_v1): NAOB has no page at
     // this address (404, or a redirect to its search page). That is the normal
     // answer for a candidate variant (ta_3, av_3, dage_2...), not a failure: it
@@ -598,7 +601,7 @@ export async function runNaobStructureExtraction(input: NaobCoreInput): Promise<
       return coreResult({
         ok: true,
         expression_lemma: expressionLemma,
-        normalized_key: normalizeKey(expressionLemma),
+        normalized_key: unitIdentityKey(expressionLemma),
         source_lemma: sourceLemma,
         naob_slug: naobSlug,
         naob_status: null,

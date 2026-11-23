@@ -250,7 +250,7 @@ async function loadChildJobs(admin: any, jobId: string, userId: string, parentCr
       .select("id, user_id, status, total_items, created_at").in("id", ids);
     if (jobsError) throw jobsError;
     const child_jobs = ((jobs ?? []) as Array<Record<string, any>>)
-      .filter((j) => ownsJob(j.user_id, userId))
+      .filter((j) => ownsJob(j.user_id, userId) && Date.parse(j.created_at) >= Date.parse(parentCreatedAt))
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
       .map((j) => ({ id: j.id, kind: "synonyms", status: j.status, total_items: j.total_items, created_at: j.created_at,
         // A candidate retains the job that originally produced its card after a later audit.
@@ -387,9 +387,9 @@ Deno.serve(
         // supervisorStillRunning), report processing and do not run the
         // completion check yet. No supervisor row or a read error keeps the
         // previous behaviour.
-        // C-1116-07: also for "ready" / "partial_ready" (see supervisorStillRunning)
-        const supervisorStage = inferredExecutionState === "completed" &&
-            ["done", "ready", "partial_ready"].includes(String(job.status ?? "").toLowerCase())
+        // An item can be ready while the physical job is still processing.
+        // Check the supervisor for every inferred completion, not only ready/done.
+        const supervisorStage = inferredExecutionState === "completed"
           ? await loadSupervisorStage(admin, jobId)
           : null;
         if (supervisorStillRunning(job.status, inferredExecutionState, supervisorStage)) {

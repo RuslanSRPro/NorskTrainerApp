@@ -102,15 +102,17 @@ const htmlText = (h: string) => clean(h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
 
 // no.wiktionary: <h2 id="Norsk"> ... <h3 id="Verb"> ... <ol><li>definition <dl><dd><i>example</i></dd></dl></li></ol>
-export function parseWiktionarySenses(html: string, page: string): SourceSense[] {
-  const start = html.search(/<h2[^>]*id="Norsk"/);
-  if (start < 0) return [];
-  const nextLang = html.slice(start + 10).search(/<h2[^>]*id="/);
-  const section = nextLang >= 0 ? html.slice(start, start + 10 + nextLang) : html.slice(start);
+export function parseWiktionarySenses(html: string, page: string, isNoDomain = true): SourceSense[] {
+  const headings = [...html.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)];
+  const languages = isNoDomain ? ['norsk', 'bokmål', 'norsk bokmål'] : ['norwegian bokmål'];
+  const language = headings.findIndex(h => languages.includes(htmlText(h[1]).replace(/\[.*?\]/g, '').trim().toLowerCase()));
+  if (language < 0) return [];
+  const start = headings[language].index! + headings[language][0].length;
+  const section = html.slice(start, headings[language + 1]?.index ?? html.length);
   const out: SourceSense[] = [];
   const heads = [...section.matchAll(/<h3[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/h3>/g)];
   heads.forEach((h, k) => {
-    const label = htmlText(h[2]);
+    const label = htmlText(h[2]).replace(/\[.*?\]/g, '').trim();
     const pos = basePosAnyToken(label);
     if (!pos) return;                              // Uttale, Etymologi... are not parts of speech
     const body = section.slice(h.index! + h[0].length, k + 1 < heads.length ? heads[k + 1].index : section.length);

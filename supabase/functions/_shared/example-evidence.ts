@@ -6,6 +6,9 @@ export function linguisticText(value: unknown): value is string {
 export function norwegianExample(row: any): boolean {
   return row?.language_code === 'nb' && linguisticText(row.example_text);
 }
+export function translatedNorwegianExample(row: any): boolean {
+  return norwegianExample(row) && linguisticText(row.translation_uk);
+}
 export function selectNorwegianExample(rows: any[]): any | null {
   return rows.filter(norwegianExample).slice().sort((a,b)=>{
     const rank=(r:any)=>(r.source==='ai_fallback'?10:0)+(linguisticText(r.translation_uk)?0:2);

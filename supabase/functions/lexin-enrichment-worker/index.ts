@@ -4,6 +4,7 @@ import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { parseLexinMorphology, cardFormWords, lexinEntryFitsCard } from '../_shared/d10-lexin-homograph-forms.ts';
+import { lexinCardForms } from '../_shared/d10-lexin-card-forms.ts';
 // C-1117-34: Lexin expressions inside an entry paired with their own translations
 import { pairLexinIdioms } from '../_shared/lexin-idiom-pairs.ts';
 import { selectR9Entries, type R9Entry } from '../_shared/d10-lexin-r9.ts';
@@ -214,6 +215,8 @@ serve(async (req) => {
     let explicitPos: string | null = body.pos ? String(body.pos) : null;
     const dryRun = body.dry_run !== false;
     const allowUnknownPos = Boolean(body.allow_unknown_pos ?? false);
+    const freshSince = typeof body.fresh_since === 'string' && Number.isFinite(Date.parse(body.fresh_since))
+      ? body.fresh_since : null;
 
     if (!lemma) return jsonResponse({ ok: false, error: 'lemma is required' }, 400);
     if (!lexemeId && !expressionId) {
@@ -321,8 +324,7 @@ serve(async (req) => {
         return jsonResponse({ ok: false, stage: 'load_homograph_cards', error: safeStringify(siblingError) }, 500);
       }
       if ((siblings ?? []).length > 0) {
-        const { data: formValues, error: formError } = await supabase
-          .rpc('d10_homograph_main_forms_v1', { p_lexeme_id: lexemeId });
+        const { data: formValues, error: formError } = await lexinCardForms(supabase, lexemeId, freshSince);
         if (formError) {
           return jsonResponse({ ok: false, stage: 'load_homograph_card_forms', error: safeStringify(formError) }, 500);
         }
@@ -377,8 +379,7 @@ serve(async (req) => {
 
     // C-1117-17 (agreed 17.11.2026): within a job (fresh_since = job start) the answer the source check saved in the
     // Lexin response cache is used instead of asking Lexin again; a fresh answer is kept there too
-    const freshSince = typeof body.fresh_since === 'string' && Number.isFinite(Date.parse(body.fresh_since))
-      ? body.fresh_since : null;
+
     let lexin: { ok: boolean; data: unknown; url: string; cached?: boolean } | null = null;
     if (freshSince) {
       const { data: cached, error: cacheError } = await supabase.rpc('d10_lexin_cache_get_v1', {
@@ -469,8 +470,7 @@ serve(async (req) => {
       }
       const siblingForms: Set<string>[] = [];
       for (const sibling of (siblingRows ?? []) as any[]) {
-        const { data: values, error: valuesError } = await supabase
-          .rpc('d10_homograph_main_forms_v1', { p_lexeme_id: sibling.id });
+        const { data: values, error: valuesError } = await lexinCardForms(supabase, sibling.id, freshSince);
         if (valuesError) {
           return jsonResponse({ ok: false, stage: 'load_r9_sibling_forms', error: safeStringify(valuesError) }, 500);
         }
@@ -1062,7 +1062,7 @@ serve(async (req) => {
         if (homs.length >= 2 && lexemeId && !expressionId) {
           let cardForms = homographCardForms;
           if (!cardForms) {
-            const { data: formValues } = await supabase.rpc('d10_homograph_main_forms_v1', { p_lexeme_id: lexemeId });
+            const { data: formValues } = await lexinCardForms(supabase, lexemeId, freshSince);
             cardForms = cardFormWords((formValues as string[] | null) ?? []);
           }
           const fitting = homs.filter((h) => [...entryBuckets].some(([id, bucket]) =>

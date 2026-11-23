@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { rateLimitResponse, rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
@@ -189,7 +190,7 @@ function readCandidateSlugs(value: unknown): string[] {
   return Array.isArray(value) ? value.map((v: unknown) => normalizeKey(String(v))) : [];
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
       return new Response('ok', { headers: corsHeaders });
@@ -232,7 +233,7 @@ serve(async (req) => {
             inputCandidateSlugs: readCandidateSlugs(input.candidate_slugs),
             forceRefresh, updateCatalog, freshSince,
           }, memo)) };
-        } catch (err) {
+        } catch (err) { throwIfSourceDeferred();
           const seconds = rateLimitRetrySeconds(err);
           if (seconds) rateLimitSeconds = Math.max(rateLimitSeconds ?? 0, seconds);
           results[index] = seconds
@@ -285,7 +286,7 @@ serve(async (req) => {
     return jsonResponse(await processExpression({
       expressionLemma, sourceLemma, inputCandidateSlugs, forceRefresh, updateCatalog, freshSince,
     }, memo));
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     // D10 12.11.2026 (tempo 1): platform limit on function -> function calls.
     const rateLimitSeconds = rateLimitRetrySeconds(err);
     if (rateLimitSeconds) {
@@ -301,4 +302,4 @@ serve(async (req) => {
       500,
     );
   }
-});
+}));

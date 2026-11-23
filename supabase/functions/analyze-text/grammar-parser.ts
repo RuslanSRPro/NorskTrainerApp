@@ -163,7 +163,8 @@ export function findKnownExpression(
     const rawSurface = rawSlice.join(' ');
     const normKey = normalizeExpression(rawSurface);
 
-    const exact = expressionDict.get(normKey);
+    const exact = expressionDict.get(normKey) ?? expressionDict.get(normKey.replace(/\|/g, '/')) ??
+      expressionDict.get(normKey.replace(/\//g, '|'));
 
     if (exact?.pos === 'expression') {
       console.log('[PARSER EXPRESSION EXACT]', {

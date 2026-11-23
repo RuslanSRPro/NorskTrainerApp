@@ -101,7 +101,9 @@ export async function checkWiktionaryLive(
 
   const no = noResult.status === 'fulfilled' ? noResult.value : null;
   // C-1116-19: the senses of the Norwegian page (no.wiktionary only)
-  const senses = noDomainSenses.get(noUrl) ?? [];
+  const noSenses = noDomainSenses.get(noUrl) ?? [];
+  const enSenses = noDomainSenses.get(enUrl) ?? [];
+  noDomainSenses.delete(enUrl);
   noDomainSenses.delete(noUrl);
   const en = enResult.status === 'fulfilled' ? enResult.value : null;
 
@@ -143,13 +145,14 @@ export async function checkWiktionaryLive(
   }
 
   // POS seen in either domain's Bokmål section.
-  const allPos = [...(no?.pos_scope?.found_pos ?? []), ...(en?.pos_scope?.found_pos ?? [])];
+  const allPos = winner.pos_scope?.found_pos ?? [];
+  const senses = noRank >= enRank ? noSenses : enSenses;
   const pos_scope: PosScope = posScope(pos, allPos, allPos.length ? 'wiktionary_bokmal_section' : null);
 
   return {
     ...winner,
     // C-1117-02: the records come from the no. page - only when that domain gave the result
-    ...(senses.length && noRank >= enRank ? { senses } : {}),
+    ...(senses.length ? { senses } : {}),
     source: 'Wiktionary',
     evidence_label: `Wiktionary (${noRank >= enRank ? 'no.' : 'en.'} domain): ${
       winner.evidence_label
@@ -203,9 +206,8 @@ async function checkWiktionaryDomain(
     );
   }
 
-  if (isNoDomain) {
-    try { noDomainSenses.set(url, parseWiktionarySenses(html, query).slice(0, 12)); } catch { noDomainSenses.delete(url); }
-  }
+  try { noDomainSenses.set(url, parseWiktionarySenses(html, query, isNoDomain).slice(0, 12)); }
+  catch { noDomainSenses.delete(url); }
   const text = normalizeHtmlText(html);
 
   const isSearchPage =
@@ -233,6 +235,10 @@ async function checkWiktionaryDomain(
   }
 
   const exact = containsExactPhrase(text, query);
+  const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  const ownPage = !!heading && normalizeHtmlText(heading[1]).trim().toLowerCase() === query.trim().toLowerCase();
+  const ownSenses = noDomainSenses.get(url) ?? [];
+  const ownDefinition = ownSenses.some(s => !pos || s.pos === basePos(pos));
   const norwegianScoped = includesAny(text, norwegianMarkers);
   const tokens = getTokens(query);
   const tokenHits = countTokenHits(text, tokens);
@@ -268,7 +274,7 @@ async function checkWiktionaryDomain(
     section.hasBokmal ? `wiktionary_${isNoDomain ? 'no' : 'en'}_bokmal_section` : null);
 
   const strongNorwegianEntry =
-    exact && hasNorwegianSection && entryMarkers && !isMultiword;
+    ownPage && exact && hasNorwegianSection && entryMarkers && (!isMultiword || ownDefinition);
 
   if (strongNorwegianEntry) {
     return withScope(makeLookup(

@@ -115,3 +115,17 @@ test('(c) no sense named: the previous choice, else the default main sense is na
   const ex = { example_nb: 'x' };
   assert.equal(normalizeSenseAnswer(lyse(), ['example'], ex), ex);
 });
+
+test('single own sense: bind missing/article ref, reject another article', async () => {
+  const { normalizeSenseAnswer } = await import('../ai-enrichment-worker/pos-sense-guard.ts');
+  const source = JSON.parse(lyse());
+  source.senses = source.senses.slice(0, 1);
+  const c = JSON.stringify(source);
+  for (const refs of [[], ['36320']]) {
+    const a = normalizeSenseAnswer(c, ['translation_ua'], { translation_ua: ['x'], sense_refs: refs });
+    assert.deepEqual(a.sense_refs, ['36320:2']);
+    assert.equal(ask(c, a), null);
+  }
+  const foreign = normalizeSenseAnswer(c, ['translation_ua'], { translation_ua: ['x'], sense_refs: ['999:2'] });
+  assert.equal(ask(c, foreign), 'AI_SENSE_REF_UNKNOWN');
+});

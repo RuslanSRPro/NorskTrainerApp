@@ -1,3 +1,4 @@
+import { analysisInputEntries, isUnitAuditInput, expressionInputKey } from '../../services/analysisInput';
 // app/(tabs)/reading.tsx — themed version
 // Logic identical to original. Colours driven by useTheme().
 // Semantic status colours (learned=green, in_base=yellow, unknown=red) stay fixed —
@@ -787,7 +788,7 @@ export default function ReadingScreen() {
       setJobPhase("processing");
       // C-1114-10: stage view; when stage 1 is done its cards are shown at once (stage 2 still runs)
       const stage=progress?.stage_progress??null;
-      setJobStage(stage);
+      if(stage)setJobStage(stage); // retain stage arrows across a transient missing progress snapshot
       if(stage?.stage1?.state==="done"&&stage1RefreshedRef.current!==id){
         stage1RefreshedRef.current=id;
         invalidateAllServerRatings(); // C-1116-16: stage 1 rewrote the cards
@@ -1014,10 +1015,18 @@ export default function ReadingScreen() {
 
   async function checkWord(){
     try{
-      if (/[.!?\n]/.test(wordQuery) || /\s+/.test(wordQuery.trim()) && !wordQuery.split(',').every(v=>/^(?:å|en|ei|et)?\s*\S+$/.test(v.trim()))) {
+      let exactExpression = false;
+      if (!isUnitAuditInput(wordQuery) && !/[.!?;\r\n]/.test(wordQuery)) {
+        const matches = await searchWordWithForms(wordQuery.trim());
+        const asked = expressionInputKey(wordQuery);
+        exactExpression = matches.some((item:any) =>
+          [item.lemma, item.word, item.display_form].some(value =>
+            typeof value === 'string' && expressionInputKey(value) === asked));
+      }
+      if (!isUnitAuditInput(wordQuery, exactExpression)) {
         await runAnalysis("pwa");return;
       }
-      const queries=Array.from(new Set(String(wordQuery||"").split(",").map(v=>normalizeToken(v)).filter(Boolean)));
+      const queries=Array.from(new Set(analysisInputEntries(wordQuery).map(v=>normalizeToken(v)).filter(Boolean)));
       if(!queries.length){setWordSearchMessage(tr("enter_word_to_check"));return;}
       setWordLoading(true);setWordSearchMessage("");setSelectedWord(null);setWordMatches([]);setPreviewWord(null);
       const found:any[]=[];let firstUnknown:string|null=null;

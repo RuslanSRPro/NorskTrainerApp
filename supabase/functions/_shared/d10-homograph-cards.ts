@@ -18,6 +18,7 @@
 export type ParsedArticle = {
   articleId: number;
   hgno: number;
+  canonicalHeadword?: boolean;
   forms: string[];
   // D10 15.10.2026 (R9 guard): the article's own explanations (normalized)
   // and the articles they refer to.
@@ -141,6 +142,7 @@ export function parseHomographArticle(
     collectExplanations((article.body as Record<string, unknown> | undefined)?.definitions, definitions, refArticleIds);
     return {
       articleId,
+      canonicalHeadword: norm((article.lemmas[0] as Record<string, unknown>)?.lemma) === wanted,
       hgno: Number.isInteger(hgno) ? hgno : 0,
       forms: [...forms].sort(),
       definitions: [...new Set(definitions)],
@@ -169,6 +171,22 @@ export function decideHomographs(
 ): HomographDecision[] {
   const formsEqual = options.sameForms ?? sameForms;
   const decisions: HomographDecision[] = [];
+  // Unnumbered co-headwords are not guessed homonyms: a unique own main heading
+  // can bind the main card, and only identical query-lemma forms can be R8.
+  const zero = candidates.filter(c => c.parsed?.hgno === 0);
+  const oldZero = mainArticles.filter(a => a.hgno === 0);
+  if (zero.length === candidates.length && zero.length > 0 &&
+      (oldZero.length > 0 || zero.length > 1)) {
+    const own = zero.filter(c => c.parsed?.canonicalHeadword === true);
+    const main = oldZero[0] ?? (own.length === 1 ? own[0].parsed : null);
+    if (main) {
+      return zero.map(c => ({ articleId:c.articleId, hgno:0, forms:c.parsed!.forms,
+        decision: c.articleId === main.articleId ? 'main_article' : formsEqual(main.forms,c.parsed!.forms) ? 'r8_same_forms' : 'skipped',
+        reason: c.articleId === main.articleId ? 'own_unnumbered_main_headword' : formsEqual(main.forms,c.parsed!.forms) ? 'identical_paradigm' : 'unnumbered_identity_ambiguous',
+        ...(c.articleId !== main.articleId && !formsEqual(main.forms,c.parsed!.forms) ? {review:true} : {}) }));
+    }
+  }
+
   let reference = mainArticles.filter((a) => a.hgno >= 1);
   const usable = candidates
     .filter((c): c is { articleId: number; parsed: ParsedArticle } => c.parsed !== null && c.parsed.hgno >= 1)
@@ -223,7 +241,7 @@ export function decideHomographs(
   return decisions;
 }
 
-type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: any; error: any }>;
+type Rpc = (name: string, args: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>;
 type FetchJson = (url: string) => Promise<unknown>;
 
 export type HomographStepResult = {
@@ -248,7 +266,7 @@ export async function runHomographStep(
   });
   if (error) throw new Error(`HOMOGRAPH_CANDIDATES_FAILED:${JSON.stringify(error)}`);
   const list = (Array.isArray(rows) ? rows : []) as Array<{
-    main_lexeme_id: string; lemma: string; pos: string; main_article_ids: number[] | null; article_id: number;
+    item_id?: string; main_lexeme_id: string; lemma: string; pos: string; main_article_ids: number[] | null; article_id: number;
   }>;
   result.hasMore = list.length >= CANDIDATE_LIMIT;
 
@@ -285,12 +303,21 @@ export async function runHomographStep(
     for (const l of loaded) {
       if (l.payload === null) result.errors.push(`${lemma}/${pos}/${l.articleId}: article not fetched`);
     }
+    let stage2IdentityOnly = false;
+    if (!mainIds.length && group[0].item_id) {
+      const scope = await rpc('d10_item_stage2_v1', { p_item_id: group[0].item_id });
+      if (scope.error) { result.errors.push(`${lemma}/${pos}: stage scope unreadable`); continue; }
+      stage2IdentityOnly = scope.data === true;
+    }
     const candidates = loaded.filter((l) => l.payload !== null).map((l) => ({
       articleId: l.articleId,
       parsed: parseHomographArticle(l.payload, l.articleId, lemma, pos),
     }));
 
-    for (const d of decideHomographs(mainArticles, candidates)) {
+    const plan = decideHomographs(mainArticles, candidates).map(d =>
+      stage2IdentityOnly && d.decision === 'r9_card'
+        ? {...d, decision:'skipped' as const, reason:'stage2_new_homograph_deferred', review:true} : d);
+    for (const d of plan) {
       const { data: cardId, error: decisionError } = await rpc('d10_record_homograph_decision_v1', {
         p_main_lexeme_id: mainId, p_article_id: d.articleId, p_decision: d.decision,
         p_hgno: d.hgno, p_job_id: jobId,

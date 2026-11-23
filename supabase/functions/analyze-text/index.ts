@@ -246,7 +246,7 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
     const key = normalizeExpression(rawKey);
 
     if (!key) return;
-    if (key.includes('/')) return;
+    // Catalog alternatives (kikke/se, på/i) are whole expressions, not independent tokens.
     if (/[гґ]/i.test(key)) return;
 
     const tokenLen = tokenize(key).length;

@@ -1,30 +1,14 @@
-import { useEffect,useState } from 'react';
 import { Text,View } from 'react-native';
-import { supabase } from '@/services/supabase';
+import { useCardHelp, hasCardHelpFailed } from '@/services/cardHelp';
 import { levelInfo } from '@/components/LevelBadge';
 
-type HelpContext={analysis?:{started_at:string;kind:string}|null;
-  expression_source?:'NAOB'|'Ordbøkene'|null;
-  // C-1117-32: every source that confirmed the expression (server rating), not only the catalog type
-  expression_sources?:string[]|null;
-  alternatives?:Array<{uk?:string;en?:string;definition_nb:string;article_id:number;sense_path?:string}>;
-  // C-1119-07: frequency and display level (C-1119-05)
-  frequency?:{band:string;band_frequency?:string|null;zipf?:number|null;zipf_by_source?:Record<string,number>;
-    adjustments?:string[];cefr_kelly?:string|null;homograph_shared?:boolean;check_needed?:boolean}|null};
 export function CardHelpContext({entityId,lang,enabled,styles}:{
   entityId?:string|null;lang:string;enabled:boolean;styles:any;
 }) {
-  const [value,setValue]=useState<HelpContext|null>(null);
-  const [failed,setFailed]=useState(false);
-  useEffect(()=>{
-    setValue(null);setFailed(false);
-    if(!enabled||!entityId||!/^[0-9a-f-]{36}$/i.test(entityId))return;
-    let alive=true;
-    void supabase.rpc('get_card_help_context_v1',{p_lexeme_id:entityId}).then(({data,error})=>{
-      if(!alive)return;if(error){setFailed(true);return;}setValue(data as HelpContext);
-    },()=>{if(alive)setFailed(true);});
-    return()=>{alive=false;};
-  },[entityId,enabled]);
+  const help=useCardHelp(entityId);
+  const value=help?.context??null;
+  const failed=hasCardHelpFailed(entityId);
+  if(!enabled)return null;
   if(!value&&!failed)return null;
   const tr=(ua:string,en:string,no:string)=>lang==='ua'?ua:lang==='no'?no:en;
   const date=value?.analysis?.started_at?new Date(value.analysis.started_at):null;

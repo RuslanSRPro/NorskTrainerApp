@@ -26,10 +26,10 @@ test('a translation reason -> the whole answer is refused', () => {
 test('translation flag false, no reason, but the example is fine -> refused (unclear verdict)', () => {
   assert.equal(expressionReviewDecision([{ ...all, meaning_uk: false }], input), 'AI_POS_SENSE_REVIEW_REJECTED');
 });
-test('old verdict without the new fields keeps the old rule', () => {
+test('legacy diagnostics retain meaning checks but highlights stay independent', () => {
   const { translation_reason, example_reason, ...old } = all;
   assert.equal(expressionReviewDecision([{ ...old, natural_uk: false, highlights: false }], input), 'AI_POS_SENSE_REVIEW_REJECTED');
-  assert.equal(expressionReviewDecision([{ ...old, highlights: false }], input), 'AI_EXAMPLE_REVIEW_REJECTED');
+  assert.equal(expressionReviewDecision([{ ...old, highlights: false }], input), null);
 });
 test('no example requested -> a failed translation is a full refusal', () => {
   const v = { ...all, natural_uk: false, highlights: false };

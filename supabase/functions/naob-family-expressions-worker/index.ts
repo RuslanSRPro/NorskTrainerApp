@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 // supabase/functions/naob-family-expressions-worker/index.ts
 // D10 07.11.2026 (agreed, D10_naob_family_v1): family 360 of a verb from NAOB.
 // C-1118-05 (agreed 18.11.2026): of a NOUN too - the NAOB articles of the card's own part of speech (verb ->
@@ -46,7 +47,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 async function fetchText(url: string): Promise<string> {
-  const response = await fetch(url, {
+  const response = await sourceFetch(url, {
     headers: { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'nb,no;q=0.9' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -57,7 +58,7 @@ async function fetchText(url: string): Promise<string> {
 function decodeSlug(slug: string): string {
   try {
     return decodeURIComponent(slug);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return slug;
   }
 }
@@ -75,7 +76,7 @@ async function articleHtml(supabase: ReturnType<typeof createClient>, slug: stri
   if (cacheError) throw new Error(`CACHE_LOOKUP_FAILED:${cacheError.message}`);
   if (cached?.html && isFresh(cached.fetched_at, freshSince)) return String(cached.html);
   const url = `${NAOB}/ordbok/${encodeURIComponent(slug)}`;
-  const response = await fetch(url, {
+  const response = await sourceFetch(url, {
     headers: { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'nb,no;q=0.9' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -153,7 +154,7 @@ async function selectHomographSlugs(supabase: ReturnType<typeof createClient>, l
   return { slugs: kept, detail: { own_only_forms: ownOnly, sibling_only_forms: siblingOnly, checked } };
 }
 
-Deno.serve(async (request: Request) => {
+Deno.serve(sourceHandler(async (request: Request) => {
   if (request.method !== 'POST') return json({ ok: false, error: 'Use POST' }, 405);
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -237,7 +238,7 @@ Deno.serve(async (request: Request) => {
       const key = slug.toLowerCase();
       if (rootLog.has(key)) continue;
       if (!(await articleHtml(supabase, slug, freshSince))) throw new Error(`NAOB_ARTICLE_MISSING:${slug}`);
-      const extractor = await fetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
+      const extractor = await sourceFetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
         // C-1113-12: within an Audit (fresh_since) the extractor also removes glosses the page no longer has
@@ -296,7 +297,7 @@ Deno.serve(async (request: Request) => {
           continue;
         }
         found++;
-        const ex = await fetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
+        const ex = await sourceFetch(`${supabaseUrl}/functions/v1/naob-synonym-extractor`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ naob_slug: slug, dry_run: false, prune_stale: Boolean(freshSince) }),
@@ -320,7 +321,7 @@ Deno.serve(async (request: Request) => {
     if (bindError) throw new Error(`BIND_FAILED:${bindError.message}`);
     return json({ ok: true, status: remaining > 0 ? 'partial' : 'bound', found, slugs, bind, fresh_since: freshSince,
       references: { targets: targets.size, fetched, extracted, skipped, remaining } });
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return json({ ok: false, status: 'retry', error: error instanceof Error ? error.message : String(error) }, 200);
   }
-});
+}));

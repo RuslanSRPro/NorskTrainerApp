@@ -121,3 +121,31 @@
 - **D20** (18.11) G7 при полной перезаписи: старый перевод и старый пример проверяются вместе (один вызов); прошли —
   оба остаются. Не прошёл только пример — перевод остаётся, пример новый (публикуется отдельно,
   `d10_publish_expression_example_v1`). «Проверка дешевле генерации», но проверка должна реально проверять.
+
+
+- **D21** (22.11, C-1122-10, явно согласовано пользователем) Выражение с точным примером/цитатой Ordbøkene или NAOB
+  может получить перевод ≈ после независимой проверки по этому контексту. Остаётся 2★, не регистрация. Требуются
+  прочитанная статья, точный текст, адрес, время и отпечаток источника; в аудите — свежий снимок. Поиск, компоненты,
+  чужое определение и 1★ не разрешают перевод. Правило слов не меняется. Старый отказ для упоминаний без такого
+  структурированного доказательства сохраняется.
+
+
+- **D22** (22.11, C-1122-11, explicitly agreed): stage-2 membership is fixed at initial collection. Later resolver answers never append members or create automatic analysis child jobs. Unresolved targets and subsequent concrete review failures stay in Problems for explicit manual rerun. Keep saved card data, without a card warning for now; record this as an accepted temporary consistency limitation. Data presence alone must not close or hide a failed review.
+
+
+- **D23** (22.11, C-1122-12..15): an empty success reason cannot reject an all-positive identity-matched verdict. Missing morphology is not a grammatical or semantic failure by itself; exact lemma realization and source wording are evidence of wording, not automatic semantic/grammar approval. Evaluate the target expression rather than an auxiliary. Every expression is not necessarily verbal. Own-source and homonym boundaries, independent example/translation/highlight review and current-review publication gate remain required.
+
+
+- **D24** (22.11 C-1122-17): a later current-source joint rejection of example sense/translation/target/form releases a previously fixed pair. A subset approval cannot override it or freeze the rejected text forever. Highlight-only failure leaves the pair fixed. At most one additional repair after this release; no automatic job or unbounded retry.
+- **D25** (22.11 C-1122-18): explicit repeated identical fragments may cover all whole-word occurrences when counts agree exactly; selecting an ambiguous subset is forbidden. Structural fragment repair never changes the sentence or invents target words, and still requires independent review. Sentence negation is highlighted only when it belongs to the exact lemma/slot.
+- **D22 clarification**: stage 1 processes only requested units and word homographs; expressions remain whole units and never supply a root for 360 expansion. Stage 2 processes synonyms of stage-1 words/expressions and 360 families of stage-1 words only, without recursive expansion. Old whole-family-at-intake code remains switched off.
+
+
+- **D26** (22.11 C-1122-19): Lexin/manual translations outrank AI in the SAME language for words and expressions. A current expression AI review cannot override a dictionary translation. English Lexin does not mean a Ukrainian translation exists. An example's explicit entry/sense match precedes source priority; do not substitute a known different meaning or invent cross-source sense mappings.
+- **D27** (22.11 C-1122-20): å-prefixed and bare lookup spellings are equivalent; stored heading/display_form stays unchanged. A unique explicit catalog binding precedes an old prefix-only duplicate. Read lookup never creates/merges/deletes cards. Multiple catalog identities stay ambiguous rather than guessed.
+
+- **D28** (23.11): confirmed identity duplicates use a separate reason from R8/R9. Preserve canonical ID and history; ambiguous source identity or colliding learning states require review. Same spelling alone never merges homonyms.
+- **D29** (23.11): progress markers follow supervisor lifecycle; early physical item completion cannot finish active enrichment. Empty transient snapshots retain the known stage; terminal status clears active row markers.
+
+- **D30** (23.11): the current analysis report excludes links to earlier reused processing. Preserve historical jobs and queue provenance; report filtering does not dispatch or delete tasks.
+- **D31** (23.11): prepare stored server rating, own definitions and help context with card loading. Popup opening must not invalidate the snapshot or trigger independent reads. Analysis completion refreshes the shared help; pre-refresh responses cannot overwrite it. A read failure is not evidence of an unchecked unit.

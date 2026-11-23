@@ -7,6 +7,7 @@ export type SourceName =
 
 export type SourceCheck = {
   id: string;
+  claimed_at?: string;
   job_id: string;
   item_id: string;
 
@@ -35,7 +36,7 @@ export type SourceCheck = {
   // D10 07.11.2026 (D10_naob_family_v4): the expression is a NAOB "uttrykk" of its head
   // word's article (catalog entry from NAOB + binding to the verb). The NAOB check then
   // answers from this evidence: the live NAOB search finds no own article for an uttrykk.
-  naob_registered_expression?: { slugs: string[]; url: string | null } | null;
+  naob_registered_expression?: { slugs: string[]; url: string | null; records?: unknown[]; usage_records?: unknown[]; proof_kind?: string } | null;
 
   attempt_count: number;
   max_attempts: number;

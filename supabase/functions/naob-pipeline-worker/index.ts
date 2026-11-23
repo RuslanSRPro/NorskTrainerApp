@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { rateLimitResponse, rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
 
@@ -23,7 +24,7 @@ async function invokeFunction(functionName: string, payload: Record<string, unkn
     throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
   }
 
-  const response = await fetch(`${supabaseUrl}/functions/v1/${functionName}`, {
+  const response = await sourceFetch(`${supabaseUrl}/functions/v1/${functionName}`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${serviceRoleKey}`,
@@ -38,7 +39,7 @@ async function invokeFunction(functionName: string, payload: Record<string, unkn
   let data: any;
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch { throwIfSourceDeferred();
     data = { raw: text };
   }
 
@@ -69,7 +70,7 @@ function buildCandidateSlugs(expressionLemma: string, sourceLemma?: string | nul
   return Array.from(candidates);
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
       return new Response('ok', { headers: corsHeaders });
@@ -167,7 +168,7 @@ serve(async (req) => {
       note:
         'NAOB Pipeline V1 orchestrates NAOB expression enrichment only. It does not run Ordbokene, Wiktionary, Lexin, semantic audit, or full verification yet.',
     });
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     // D10 12.11.2026 (tempo 1): platform limit on function -> function calls.
     const rateLimitSeconds = rateLimitRetrySeconds(err);
     if (rateLimitSeconds) {
@@ -184,4 +185,4 @@ serve(async (req) => {
       500,
     );
   }
-});
+}));

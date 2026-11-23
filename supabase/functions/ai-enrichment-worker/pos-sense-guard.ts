@@ -1,6 +1,7 @@
+import { exampleTarget, exampleTargetError, exampleTargetEvidence, targetHighlightError, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
-import { proposalHighlights } from '../_shared/example-highlights.ts';
+import { proposalHighlights, highlightReview } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
 import { conceptLabel, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
@@ -187,8 +188,8 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     // C-1117-07: the version of the concept snapshot that read the labels (only when the article has labels)
     ...(allLabels.length || senses.some((s) => s.labels) ? { ordbokene_concepts_version: ORDBOKENE_CONCEPTS_VERSION } : {}),
     ...(undecided.length ? { ordbokene_labels_undecided: undecided } : {}),
-    // C-1116-17: added only when the article has numbered senses of its own (one sense = the same as before)
-    ...(senses.length > 1 ? { senses } : {}),
+    // C-1121-01: keep the identity of a single sense as well as multiple senses.
+    ...(senses.length ? { senses } : {}),
     translation_constraints: constraints });
 }
 
@@ -245,7 +246,7 @@ export function noArticleContext(lemma: string, pos: string | null,
     // C-1117-03: the sources whose list of senses was cut for the request size
     sensesTruncated?: Record<string, { offered: number; total: number }>;
     // C-1117-05: the card's one basis among the sources (NAOB, else Lexin); the other sources are hints
-    basisSource?: 'NAOB' | 'Lexin' }): string {
+    basisSource?: 'NAOB' | 'Lexin' | 'Wiktionary' }): string {
   if (!pos) throw new Error('NO_ARTICLE_POS_REQUIRED');
   const present = Object.entries(sources)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0);
@@ -507,6 +508,16 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
   const notes: string[] = [];
   const uk = Array.isArray(out.translation_ua) ? out.translation_ua : null;
   const en = Array.isArray(out.translation_en) ? out.translation_en : null;
+  // A single supplied sense needs no model choice. Bind only an absent reference or
+  // the article id mistakenly returned as a sense id; preserve foreign refs for rejection.
+  const ownSenses = basisSenses(source).senses;
+  const suppliedRefs = answerSenseRefs(out);
+  if (ownSenses.length === 1 && (!suppliedRefs.length ||
+      (suppliedRefs.length === 1 && suppliedRefs[0] === String(source.article_id)))) {
+    out.sense_refs = [ownSenses[0].ref];
+    out.sense_ref = ownSenses[0].ref;
+    notes.push('single_main_sense_named_by_code');
+  }
   const refs = answerSenseRefs(out);
   const many = (uk?.length ?? 0) > 1 || (en?.length ?? 0) > 1;
   if (many) {
@@ -580,7 +591,7 @@ export function sourceSenseError(input: ReviewInput): string | null {
     }
   }
   if (input.missing.includes('example')) {
-    try { proposalHighlights(input.answer); } catch { return 'AI_EXAMPLE_HIGHLIGHTS_INVALID'; }
+    // Highlight validity is recorded independently after semantic review.
   }
   // A bounded, source-triggered regression guard. This is not a general
   // linguistic classifier and does not establish quality for other senses.
@@ -637,12 +648,15 @@ const INVARIABLE_POS = new Set(['adverb', 'preposition', 'conjunction', 'subjunc
 export function exampleFormError(input: ReviewInput): string | null {
   if (!Array.isArray(input.missing) || !input.missing.includes('example')) return null;
   const pos = basePos(input.pos);
+  const targetError = exampleTargetError(input);
+  if (targetError) return targetError;
   if (!pos || !INVARIABLE_POS.has(pos)) return null;
   const fragments = input.answer?.example_highlights_nb;
   if (!Array.isArray(fragments) || !fragments.length) return null; // the highlight check itself rejects this
   const lemma = norm(input.lemma);
   // C-1116-13: an intensifying repetition of the word itself ("lyse lyse") is one fragment of the lemma
   const isLemma = (f: string) => f === lemma || (!/\s/.test(lemma) && f.split(/\s+/).every((w) => w === lemma));
+  if ((String(input.answer?.example_nb ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(token => token === lemma)) return null;
   const wrong = fragments.map(norm).filter((f: string) => !isLemma(f));
   return wrong.length
     ? `The example highlights a word that is not the ${pos} itself (an ${pos} does not inflect); a related word of another part of speech is not an example of this card.`
@@ -655,13 +669,20 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
   for (const input of inputs) {
     const matches = rows.filter(x => x?.ref === input.ref);
     const row = matches[0];
+    // C-1122-03: judge only requested dimensions. An absent, unrequested translation
+    // cannot reject a good example; the example must still match this card and its current sense.
+    const wantsTranslation = input.missing.some(f => f === 'translation_ua' || f === 'translation_en');
+    const wantsExample = input.missing.includes('example');
+    const translationOk = !wantsTranslation || row?.translation_supported === true;
+    const exampleOk = !wantsExample || (row?.example_supported === true &&
+      row?.target_realized === true && row?.form_supported === true);
     const valid = matches.length === 1 && row?.lemma === input.lemma && row?.pos === input.pos &&
-      row?.supported === true && typeof row?.reason === 'string' && row.reason.trim().length > 0;
+      (wantsTranslation || wantsExample ? translationOk && exampleOk : row?.supported === true) && typeof row?.reason === 'string';
     // C-1116-05 (decided 16.11.2026): the review answers the translation and the example separately; a translation
     // approved by its meaning whose example (sense, Ukrainian translation, highlights) failed is an EXAMPLE rejection:
     // the worker then keeps the translation (translation-only pass) instead of losing it with the example
     const exampleOnly = !valid && matches.length === 1 && row?.lemma === input.lemma && row?.pos === input.pos &&
-      row?.translation_supported === true && row?.example_supported === false &&
+      row?.translation_supported === true && (row?.example_supported === false || row?.target_realized === false || row?.form_supported === false) &&
       Array.isArray(input.missing) && input.missing.includes('example') &&
       input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en');
     const decision = sourceSenseError(input) ??
@@ -695,7 +716,7 @@ export async function reviewGenerated(inputs: ReviewInput[],
         example_highlights_uk: Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk.slice(0, 8) : null,
       } } : {}) });
   }
-  const eligible = inputs.filter(input => sourceSenseError(input) === null);
+  const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input) }));
   if (!eligible.length) return reviewDecisions(inputs, []);
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
@@ -740,6 +761,7 @@ need separate fragments; a target word repeated right next to itself (an intensi
 is validly highlighted as ONE fragment covering the repetition; do not include unrelated intervening objects or highlight an entire sentence
 when only a smaller expression is the target. Reject wrong, incomplete or unsupported highlights.
 ${HIGHLIGHT_RULE}
+${EXAMPLE_TARGET_RULE}
 An empty Ukrainian array is valid ONLY when the natural translation has no overt counterpart
 (for example a present-tense copula omitted in Ukrainian). Do not force an unnatural translation
 to make a highlight possible; do not highlight a different word instead.
@@ -786,10 +808,13 @@ Do not require identical grammatical categories across languages when a natural 
 uses a different construction, but reject a meaning borrowed from another Norwegian POS.
 Empty requested translations or example are unsupported; missing is preferable to guessing.
 Return a JSON array with exactly one {ref, lemma, pos, translation_supported: boolean,
-example_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
+example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
 translation_supported: every requested translation is correct for the attested sense (judge it without the example).
-example_supported: the requested Norwegian example, its Ukrainian translation and both highlight arrays are correct;
-true when no example was requested. supported must equal translation_supported AND example_supported.
+True when neither translation_ua nor translation_en is requested; never demand an unrequested translation.
+highlights_supported: both highlight arrays correctly mark the target in the fixed example texts.
+target_realized and form_supported are true when no example is requested. Keep the target/form checks separate from example_supported; code combines them.
+example_supported: ONLY the requested Norwegian example and its Ukrainian translation are correct;
+true when no example was requested. A highlight problem never sets translation_supported or example_supported false. supported must equal translation_supported AND example_supported.
 The reason must name what failed: the translation, the example sense, the example translation or the highlights. A decision is an AI review, not source verification.
 Write reason as one short English sentence. Do not quote or reproduce input wording.
 Apostrophes do not need escaping in JSON. Return schema-conforming JSON only.
@@ -800,7 +825,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     reviewModel = OPENAI_WORD_MODEL;
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
-      translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' },
+      translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       supported: { type: 'boolean' }, reason: { type: 'string' } }) } }), 'word_review');
     parsed = result?.items;
   } else {
@@ -813,10 +838,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
             type: 'ARRAY', items: { type: 'OBJECT',
               properties: {
                 ref: { type: 'INTEGER' }, lemma: { type: 'STRING' },
-                pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' },
-                example_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
+                pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
+                example_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
-              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'supported', 'reason'],
+              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'supported', 'reason'],
             },
           },
         } }),
@@ -845,10 +870,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
       const matches = parsed.filter((x: any) => x?.ref === input.ref);
       const row = matches.length === 1 ? matches[0] : null;
       // C-1116-11: the model approved, the form check rejected the example
-      const formReason = row?.supported === true ? exampleFormError(input) : null;
+      const formReason = row?.translation_supported === true ? exampleFormError(input) : null;
       if (formReason) {
         onRejected?.(input.ref, { status: 'rejected', stage: 'example_form_check', policy_version: REVIEW_POLICY_VERSION,
-          reason: formReason, identity_matches: true, supported: false, translation_supported: true, example_supported: false });
+          example_target:exampleTargetEvidence(input), reason: formReason, identity_matches: true, supported: false, translation_supported: true, example_supported: false });
         continue;
       }
       onRejected?.(input.ref, { status: 'rejected', stage: 'model_review',
@@ -862,7 +887,9 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     if (decisions.get(input.ref) === null) {
       const row = parsed.find((x: any) => x.ref === input.ref);
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
-        provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: row.reason, reviewed_at: new Date().toISOString(),
+        provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: row.reason,
+        example_target:exampleTargetEvidence(input),
+        highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported), reviewed_at: new Date().toISOString(),
         approved_proposal: {context: JSON.parse(input.context), missing: [...input.missing],
           answer: JSON.parse(JSON.stringify(input.answer))} });
     }

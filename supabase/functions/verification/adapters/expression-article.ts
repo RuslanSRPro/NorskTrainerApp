@@ -5,7 +5,7 @@ export type ExpressionArticleIdentity = {
 };
 
 function key(value: string): string {
-  return value.normalize('NFC').toLocaleLowerCase('nb-NO').trim().replace(/\s+/g, ' ');
+  return value.normalize('NFC').toLocaleLowerCase('nb-NO').trim().replace(/^å\s+/, '').replace(/\s+/g, ' ');
 }
 
 // Only the article's own headwords count. A reference in definitions or an

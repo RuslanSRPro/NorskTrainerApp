@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred, onSourceDeferred, isSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {isResidueRetryable,residueRetryDelaySeconds} from '../_shared/d10-enrichment-residue-policy.ts';
@@ -191,7 +192,7 @@ function safeStringify(value: unknown): string {
     if (value instanceof Error) return value.message;
     if (typeof value === 'string') return value;
     return JSON.stringify(value, null, 2);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return String(value);
   }
 }
@@ -207,7 +208,7 @@ async function callWorkerJson(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/${workerName}`, {
+    const response = await sourceFetch(`${SUPABASE_URL}/functions/v1/${workerName}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -219,7 +220,7 @@ async function callWorkerJson(
     let data: any;
     try {
       data = JSON.parse(text);
-    } catch {
+    } catch { throwIfSourceDeferred();
       data = { raw: text };
     }
 
@@ -232,7 +233,7 @@ async function callWorkerJson(
       if (Number.isFinite(parsed) && parsed > 0) data.retry_after_seconds = parsed;
     }
     return { ok: response.ok && data?.ok !== false, status: response.status, data };
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     // D10 12.11.2026 (tempo 1): the platform limit on function -> function
     // calls is a wait with a known length, not a timeout.
     const rateLimitSeconds = rateLimitRetrySeconds(err);
@@ -341,6 +342,17 @@ const EMPTY_RESULT: ChainResult = {
   total: 0,
 };
 
+function registerSourceClaimCleanup(jobId:string,chain:Chain,claims:any[]) {
+  onSourceDeferred(async error=>{
+    if(!claims.length)return;
+    const {error:releaseError}=await supabase.rpc('d10_release_enrichment_budget_v1',{
+      p_job_id:jobId,p_chain:chain,p_claims:claims,
+      p_retry_at:error.retryAt,p_reason:error.reason,
+    });
+    if(releaseError)throw new Error('ENRICHMENT_SOURCE_RELEASE_FAILED:'+safeStringify(releaseError));
+  });
+}
+
 async function runChunked<T>(
   items: T[],
   concurrency: number,
@@ -356,11 +368,12 @@ async function runChunked<T>(
   let selected = items;
   if (tracking) {
     const candidates = items.map((item) => tracking.itemId(item)).filter((id): id is string => Boolean(id));
-    const { data, error } = await supabase.rpc('d10_claim_enrichment_residue_v1', {
+    const { data, error } = await supabase.rpc('d10_claim_enrichment_budget_v1', {
       p_job_id: tracking.jobId, p_chain: tracking.chain,
       p_item_ids: candidates, p_stale_seconds: 180,
     });
     if (error) throw new Error(`ENRICHMENT_RESIDUE_CLAIM_FAILED:${safeStringify(error)}`);
+    registerSourceClaimCleanup(tracking!.jobId,tracking!.chain,data??[]);
     const claimed = new Set((data ?? []).map((row: any) => String(row.item_id)));
     selected = items.filter((item) => {
       const id = tracking.itemId(item);
@@ -390,6 +403,7 @@ async function runChunked<T>(
       const outcome = settled[j];
 
       if (outcome.status === 'rejected') {
+        if (isSourceDeferred(outcome.reason)) continue;
         failed++;
         retryable++;
         await persist(chunk[j], 'retry', 'worker_rejected', outcome.reason);
@@ -421,6 +435,7 @@ async function runChunked<T>(
 
       errors.push({ item: chunk[j], retryable: retry, status: result.status, data: result.data });
     }
+    throwIfSourceDeferred();
   }
 
   let residueWaiting = 0;
@@ -461,11 +476,12 @@ async function claimBatchResidue<T extends { id: string }>(
   jobId: string, chain: Chain, items: T[],
 ): Promise<T[]> {
   if (!items.length) return [];
-  const { data, error } = await supabase.rpc('d10_claim_enrichment_residue_v1', {
+  const { data, error } = await supabase.rpc('d10_claim_enrichment_budget_v1', {
     p_job_id: jobId, p_chain: chain, p_item_ids: items.map((item) => item.id),
     p_stale_seconds: 180,
   });
   if (error) throw new Error(`ENRICHMENT_RESIDUE_CLAIM_FAILED:${safeStringify(error)}`);
+  registerSourceClaimCleanup(jobId,chain,data??[]);
   const claimed = new Set((data ?? []).map((row: any) => String(row.item_id)));
   return items.filter((item) => claimed.has(item.id));
 }
@@ -730,7 +746,7 @@ async function enqueueNaobEnrichment(jobId: string, offset: number, limit: numbe
   let count: number;
   try {
     ({ items: promotedItems, count } = await loadExpressionEnrichmentPage(jobId, offset, limit));
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return { ...EMPTY_RESULT, failed: 1, retryable: 1,
       errors: [{ stage: 'load_family_expression_items', error: safeStringify(error) }] };
   }
@@ -836,7 +852,7 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
   let count: number;
   try {
     ({ items: promotedItems, count } = await loadExpressionEnrichmentPage(jobId, offset, limit));
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return { ...EMPTY_RESULT, failed: 1, retryable: 1,
       errors: [{ stage: 'load_family_expression_items', error: safeStringify(error) }] };
   }
@@ -969,7 +985,7 @@ async function enqueueExpressionTranslationEnrichment(jobId: string, offset: num
   let count: number;
   try {
     ({ items: promotedItems, count } = await loadExpressionEnrichmentPage(jobId, offset, limit));
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return { ...EMPTY_RESULT, failed: 1, retryable: 1,
       errors: [{ stage: 'load_family_expression_items', error: safeStringify(error) }] };
   }
@@ -1015,7 +1031,7 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   let count: number;
   try {
     ({ items: promotedItems, count } = await loadExpressionEnrichmentPage(jobId, offset, limit));
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return { ...EMPTY_RESULT, failed: 1, retryable: 1,
       errors: [{ stage: 'load_family_expression_items', error: safeStringify(error) }] };
   }
@@ -1410,7 +1426,7 @@ async function enqueueFormsEnrichment(jobId: string, offset: number, limit: numb
     const { data: rebind, error: rebindError } = await supabase.rpc(
       'd10_rebind_job_expression_roots_v1', { p_job_id: jobId });
     familyRebind = rebindError ? { ok: false, error: safeStringify(rebindError).slice(0, 300) } : { ok: true, ...(rebind ?? {}) };
-  } catch (e) {
+  } catch (e) { throwIfSourceDeferred();
     familyRebind = { ok: false, error: safeStringify(e).slice(0, 300) };
   }
   return {
@@ -1450,7 +1466,7 @@ async function runCompoundStep(lexemeIds:string[],formsResult:WorkerResult):Prom
     out.promoter={ok:promoted.ok,status:promoted.status,promoted:promoted.data?.promoted??0,
       needs_review:promoted.data?.needs_review??0,failed:promoted.data?.failed??0,
       error:promoted.ok?undefined:safeStringify(promoted.data?.error??promoted.data).slice(0,300)};
-  }catch(e){out.promoter={ok:false,error:safeStringify(e).slice(0,300)};}
+  }catch(e){ throwIfSourceDeferred();out.promoter={ok:false,error:safeStringify(e).slice(0,300)};}
   const rows=Array.isArray(formsResult.data?.results)?formsResult.data.results:[];
   const noArticle=[...new Set(rows.filter((row:any)=>row?.persisted!==true&&
       (row?.status==='not_found'||row?.articleProjection?.status==='no_source_article'))
@@ -1462,7 +1478,7 @@ async function runCompoundStep(lexemeIds:string[],formsResult:WorkerResult):Prom
         results:(Array.isArray(head.data?.results)?head.data.results:[]).map((r:any)=>({
           lexemeId:r?.lexemeId,lemma:r?.lemma,status:r?.status})),
         error:head.ok?undefined:safeStringify(head.data?.error??'').slice(0,300)};
-    }catch(e){out.head_forms={ok:false,error:safeStringify(e).slice(0,300)};}
+    }catch(e){ throwIfSourceDeferred();out.head_forms={ok:false,error:safeStringify(e).slice(0,300)};}
     // D10 16.10.2026 (agreed): a noun still without forms (no Ordbøkene
     // article, no compound head) -> the forms NAOB lists in its article
     // (naob-forms-worker, separate table). Same rule: an addition, reported
@@ -1473,7 +1489,7 @@ async function runCompoundStep(lexemeIds:string[],formsResult:WorkerResult):Prom
         results:(Array.isArray(naob.data?.results)?naob.data.results:[]).map((r:any)=>({
           lexemeId:r?.lexemeId,lemma:r?.lemma,status:r?.status})),
         error:naob.ok?undefined:safeStringify(naob.data?.error??'').slice(0,300)};
-    }catch(e){out.naob_forms={ok:false,error:safeStringify(e).slice(0,300)};}
+    }catch(e){ throwIfSourceDeferred();out.naob_forms={ok:false,error:safeStringify(e).slice(0,300)};}
   }
   return out;
 }
@@ -1599,7 +1615,7 @@ const VALID_CHAINS = [
 
 type Chain = (typeof VALID_CHAINS)[number];
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
@@ -1639,10 +1655,10 @@ serve(async (req) => {
     }
 
     return jsonResponse({ ok: result.failed === 0, job_id: jobId, chain, offset, limit, ...result });
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     return jsonResponse(
       { ok: false, stage: 'unhandled_exception', error: safeStringify(err), stack: err instanceof Error ? err.stack : null },
       500,
     );
   }
-});
+}));

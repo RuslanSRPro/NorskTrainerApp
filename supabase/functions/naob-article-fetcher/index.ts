@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -32,7 +33,7 @@ function buildNaobUrl(lemma: string): string {
   return `https://naob.no/søk?q=${encodeURIComponent(lemma)}&from=ordbok`;
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
       return new Response('ok', { headers: corsHeaders });
@@ -115,7 +116,7 @@ serve(async (req) => {
 
     const url = buildNaobUrl(lemma);
 
-    const response = await fetch(url, {
+    const response = await sourceFetch(url, {
       method: 'GET',
       headers: {
         'User-Agent':
@@ -199,4 +200,4 @@ serve(async (req) => {
       500,
     );
   }
-});
+}));

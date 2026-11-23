@@ -1,4 +1,5 @@
-﻿import type { EnrichmentInput, SourceEvidence } from './types.ts';
+import { sourceFetch, throwIfSourceDeferred } from '../_shared/source-request.ts';
+import type { EnrichmentInput, SourceEvidence } from './types.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -7,7 +8,7 @@ async function invokeWorker(
   workerName: string,
   payload: Record<string, unknown>,
 ): Promise<unknown> {
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/${workerName}`, {
+  const res = await sourceFetch(`${SUPABASE_URL}/functions/v1/${workerName}`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
@@ -22,7 +23,7 @@ async function invokeWorker(
 
   try {
     json = text ? JSON.parse(text) : null;
-  } catch {
+  } catch { throwIfSourceDeferred();
     json = { raw_text: text };
   }
 
@@ -52,7 +53,7 @@ export async function runOrdbokenePipeline(
       success: true,
       raw: result,
     };
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     if (isOrdbokeneNotListedError(error)) {
       return {
         source: 'ordbokene',
@@ -99,7 +100,7 @@ export async function runNaobPipeline(
       success: true,
       raw: result,
     };
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return {
       source: 'naob',
       status: null,
@@ -578,7 +579,7 @@ function serializeError(error: unknown): string {
     }
 
     return JSON.stringify(error, null, 2);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return String(error);
   }
 }

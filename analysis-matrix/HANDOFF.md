@@ -1,4 +1,44 @@
+## Current package — C-1123-07 (23.11)
+- Local premature-ready fix requires get-job-status deployment. Processing jobs can have ready item snapshots while supervisor continues; this now stays processing. 13 tests pass.
+- Two bli jobs aeb44609 and7af69350 are actually running, not skipped. Last observation18 items each with job-orchestrator timeout; cause/outcome open. No third launch needed.
+
+## Current package — C-1123-05..06 (23.11)
+- Read-only help bundle migrations applied; client updates and get-job-status deployment remain. No new analysis needed to check existing help. No source/translation/rating rules changed.
+- Current report filters earlier reused jobs on server and client. No history deleted and no dispatch change.
+- 10 tests pass. See decisions/C-1123-05-06-prepared-card-help.md for live checks and rollout.
+
+## Current package — C-1123-01..04 (23.11)
+- Supersedes earlier retained-bli-duplicate note: confirmed alias is now hidden with preserved history and stable canonical ID. Four migrations applied; client JS update pending. R8/R9 functions unchanged and lifecycle tested.
+- Secure RPC replaces erroneous direct expression_catalog read. Both progress arrows remain; supervisor progress calculation fixed.
+- See decisions/C-1123-duplicate-policy-and-archive-audit.md for tests, archive comparison scope and unresolved limits.
+
 # HANDOFF — текущее состояние (18.11.2026)
+
+## Current read-path package — C-1122-19..20
+- Server read migration applied; stri RPC now returns hair example. Client lookup fixes are local and REQUIRE app build/update, not an Edge deployment.
+- Old May bli kjent med duplicate discovered and retained; unique existing catalog binding is used by the corrected lookup. No new duplicate among the five test units.
+- See newest changelog entry for evidence, priority rules, unknown-link fallback and remaining semantic quality limitations.
+
+
+## Latest local changes — C-1122-17..18 (22.11)
+- Latest live test BEFORE these two changes: 60e5a97c-03a5-4c01-af8e-03ec964caa3e, completed, 6 problem rows. Earlier claim of 80 rows belongs to b9c08fd2. Same input; parser and stage provenance now verified. See detailed entry below.
+- New example-release and highlight changes are LOCAL, not yet deployed. Deploy ai-enrichment-worker; rebuild/update mobile app for repeated-fragment rendering. No migration needed. 106 local tests pass; new live test still required. Do not touch hardt or two-stage boundaries in this package.
+- Deployment confirmations in earlier sections apply to C-1122-11..16, not to these new changes.
+
+
+## Актуальный статус — 22.11.2026, после подтверждённого деплоя
+
+- База: C-1122-11 (закрытый состав этапа 2) и C-1122-16 (не выбирать исключённые карточки) применены; контрольные проверки выполнены.
+- Пользователь подтвердил деплой pipeline-supervisor, затем ai-enrichment-worker и analyze-text. Повторно применять эти миграции или просить тот же деплой не требуется.
+- В коде применены C-1122-12..15: пустая причина успеха; совместимость морфологии с доказательствами источников; независимые проверки; альтернативы; ограниченное чтение; сохранение причин отказа и обратной связи.
+- Проверено 70 локальных сценариев и типы двух изменённых обработчиков. Это не подтверждение качества нового ответа ИИ или устранения таймаутов в живом прогоне.
+- Пользователь собирается повторить прежний тест. Результата нового прогона ещё нет. База сравнения: b9c08fd2-1823-45ee-a04d-2cc7608859d4 от 22.11 15:15 Осло, 80 строк / 59 единиц, ДО исправлений. При следующем аудите сначала запросить только ID/время последнего задания.
+- fare feil: полный журнал подтвердил все положительные флаги и пустую причину; предварительное предположение о семантическом отказе неверно. Исправление C-1122-12 покрывает этот случай. hardt/noun: старая excluded-карточка больше не выбирается синонимным сборщиком; это не разрешает переводить неподтверждённое существительное.
+- Открытые проверки: поздних членов этапа 2 и автоматических дочерних анализов нет; нерешённые единицы доступны в «Проблемних»; исправленные ложные отказы не повторяются; реальные ошибки перевода/примера/подсветки остаются различимы; исторические данные карточки не закрывают проблему сами по себе.
+- Согласованное временное ограничение: данные карточки могут быть видны, пока единица находится в «Проблемних». Предупреждения в карточке и автоматический повторный анализ не добавляются. Нужна ручная обработка; имеющиеся данные не доказывают успешность последней проверки.
+- Технический остаток: прерванный запрос ещё не подтверждён как устранённый. Чтение истории выражения ограничено 200 собственными элементами, затем явный HISTORY_LIMIT; привязка запроса к конкретному заданию сверх этого предела пока не реализована. Более подробная причина отложенного кандидата в интерфейсе также отложена (сейчас общая подпись, детали в evidence).
+- Архив матрицы перед этой синхронизацией: Downloads/analysis-matrix-backup-20261122-before-deploy-status.zip. Решение и ссылки на тесты: decisions/C-1122-11-16_deployment-and-validation.md. Ни рабочий код, ни карточки этой синхронизацией не менялись.
+
 
 ## 18.11 — сессия 17–18.11 (C-1117-01 … -36): полная сводка — `sessions/D10_handoff_2026-11-18.md`
 Новый чат начинает с неё (правила работы, экономия запросов, как править и применять, что не сделано).
@@ -63,7 +103,9 @@
   R04 (656 до и после, CSV) → пачки глаголов и существительных. Прилагательные — C-1119-13 (решено делать, после
   первых пачек: сервер + NAOB «adjektiv» + приложение). Проверить по коду audit_rewrite: M008, M022, M035, M036.
 - 20.11 C-1119-12: повтор проблемных карточек — свой анализ в списке (CHANGELOG).
-- Нумерация: правка `C-1119-13`, миграция `20261119160000`, запрос `658`.
+- 23.11 C-1123-08 — бюджет времени и общий лимит NAOB (CHANGELOG, decisions/D10-20261123-time-budget.md). Ждёт:
+  659 (замер, проверка применения) → деплой → прогон → 659 снова; срок для остальных цепочек — по замеру.
+- Нумерация: правка `C-1123-09` (прилагательные — отдельный номер при начале), миграция — по дате, запрос `660`.
 
 ## Вечер 12.11 — темп и NAOB (C-1112-19 … -21; подробно `stages/08`, конец)
 - Причина простоя NAOB — лимит Supabase на вызовы функция → функция (P1). Сделано и развёрнуто: 429 + `retry_after`,
@@ -768,3 +810,78 @@ Lexin / Wiktionary своей части речи — по выдержке эт
 
 ## Ключевые карточки
 См. `sessions/D10_handoff_2026-11-11.md`, раздел 8.
+
+
+## 22.11 — C-1122-02–05, актуальное продолжение
+- Применена в базе только миграция 20261122090602_d10_naob_homograph_refresh_v2.sql: обновление решений NAOB и обратимые R8/R9, четыре решения сохранены в истории. Повторять SQL не нужно.
+- В проекте исправлены альтернативы выражений, оценка только запрошенных полей и собственные формы NAOB для Lexin. НУЖЕН ДЕПЛОЙ lexical-worker, lexin-enrichment-worker, ai-enrichment-worker; в этом пакете не выполнялся.
+- 91 локальный тест, SQL-переходы с откатом и четыре проверки типов успешны. Это не полный живой прогон.
+- Открытые случаи и точные границы: decisions/C-1122-02-05_gap-fixes.md. bunke/folde/hardt, неподтверждённые выражения, универсальные дубли без статьи и общая свежесть BM-проекций не объявлены исправленными.
+
+
+## 22.11 C-1122-06–10 — открытые 16 строк разобраны, код исправлен
+- Три миграции 20261122094207 / 094832 / 095138 уже в базе; SQL повторно не применять. private.d10_open16_backup_v1 содержит 5 резервных записей. hardt/noun сохранён, исключён из активной выдачи.
+- НУЖЕН ДЕПЛОЙ lexical-worker, ai-enrichment-worker, job-orchestrator, read-word-preview. Этот пакет ещё не развёрнут. Остальные изменения общих файлов — экспорт загрузчика и типы без изменения поведения старых вызовов.
+- Согласовано: точный пример/цитата OB/NAOB с отпечатком даёт выражению 2★ и перевод ≈ с независимой проверкой. Поиск/компоненты/чужие определения — по-прежнему недостаточно.
+- 119 локальных тестов и 6 проверок типов успешны. Общий живой прогон ещё не выполнен. Файл Downloads/C-1122_general-test.txt содержит все 23 единицы прежних 32 строк.
+- Свод причин/изменений/границ: decisions/C-1122-06-10_open16-fixes.md. Качество следующего ответа ИИ не обещать до полного прогона; старый отчёт не очищать.
+
+
+## 2026-11-22 C-1122-11 — frozen stage-2 synonym membership; manual unresolved queue
+- Agreed: stage 2 uses its initial set only. No late resolver additions or automatic child jobs from completion of a two-stage analysis. Initial NAOB/BM collection and verification of synonym relations are retained.
+- Producer audit: latest job had 48 candidates (29 old recollected; 19 newly created). Two late items ense / folde seg ut were created in that run, not merely old backlog. BM whole-base collection is disabled; after-analysis collection is enabled. Sibling candidates verify relations between ready cards and are a separate mechanism.
+- DB migration 20261122165948 applied: pull becomes seal-only; unresolved initial targets no longer create/requeue resolver tasks; old automatic unparking removed; parked targets excluded from background dispatch/resolver lease; explicit manual rerun clears the park marker. Completion does not force-dispatch a two-stage job's ready targets into child jobs. Closed add-item helper rejects late membership.
+- Unresolved candidates use existing Problems list even if a target card already has data. Evidence records stage2_scope_frozen_manual_only and originating job. Existing list shows its generic not-dispatched label. Specific translation/example/verification failures continue using their existing problem records; no card warnings or automatic text-analysis requests added.
+- Accepted temporary gap: card data remains visible while a later check/candidate requires manual review. Availability of saved data is not proof of a successful latest review and must not hide a pending problem. Future improvement, not implemented: expose a richer reason/history in the card. Successful new verification must resolve the applicable problem; merely having data must not do so.
+- Verified: 5 helper tests; pipeline-supervisor type check; rolled-back live tests for zero late additions, Problems visibility, seal idempotence, closed add-item rejection, manual rerun marker removal. No production AI calls; no card edits or deletions; no full-base scan. Existing last job not rerun and its late items not removed.
+- Database active now. Deploy local pipeline-supervisor to remove obsolete waiting/wakeup/reset code. Backups: Downloads/analysis-backup-20261122-stage2-freeze-before.zip and analysis-backup-20261122-stage2-afterjob-before.zip; original 8 DB definitions retained privately.
+
+
+## 2026-11-22 C-1122-12..15 — last-run translation/example regressions
+- Audited job b9c08fd2-1823-45ee-a04d-2cc7608859d4 (22 Nov 15:15 Oslo), still the latest job and BEFORE the stage-2 freeze fix: 80 problem rows / 59 units. This is not a production validation of C-1122-11.
+- C-1122-12: all-positive review verdicts may have an empty success reason (words and expressions). Missing verdict/identity/flags still fail. det er klart and fare opp reproduce the previous false rejection. The 21-Nov pre-C-1121-18 expression backup accepted an empty reason; current expression code introduced a stricter requirement during later changes. Word nonempty-reason requirement was older. No meaning or example failures forced to accepted.
+- C-1122-13: C-1121-18 morphology guard did not recognize the new C-1122-10 usage source/source_id/url contract, and forced every expression to verb POS. Added own-provider address reading and source-established head POS; no invented head article, neighbor morphology or card-data fallback. Unknown forms still require evidence. Literal target realization, grammar, meaning, translation and highlights are independent. Prompt identifies the actual expression rather than an auxiliary, allows source-attested wording, and does not turn missing morphology into a semantic error. Current example-target review version is v2; publication still requires a current bound review. This is a confirmed compatibility gap between recent changes, not a reason to remove the guard.
+- C-1122-14: old analyze-text dictionary loader excluded slash alternatives. Known bracket/pipe variants therefore leaked into separate token probes. Allow registered slash keys and look up the equivalent explicit pipe/slash notation. Does not infer synonyms or equate partial alternatives. Tests recognize three real patterns as one catalog item without token resolver calls.
+- C-1122-15: two last-job expression reads timed out in a PostgREST embedded join. Replaced only that read with own indexed processing-item IDs followed by a scoped source-check query; same latest-check selection, errors still fail closed. Metadata bounded to 200 own items, with explicit HISTORY_LIMIT if an older expression requires job scoping. No new index: focused EXPLAIN already used existing indexes; planner did not establish a missing-index cause. This query change is a mitigation, not proof of the historical timeout root cause.
+- Translation-subset salvage lost detailed example refusals in one branch and sent generic retry feedback. Retain concrete reason/checks/target/proposal in the final error and send reviewer feedback on retry. Equivalents, example pairs and highlight decisions remain independently reviewed; old example approval cannot bypass current sources.
+- Remaining: fare feil semantic refusal requires a new detailed verdict; hardt/noun still lacks confirmed POS and must not be forced to a translation. One aborted worker request is a transient failure, not proven resolved. No claim that all 80 rows are cleared. Do not mass-delete old card data or clear historical problems based on data presence.
+- Archive: Downloads/analysis-backup-20261122-translation-review-before-structured.zip (original source paths); original unstructured archive also kept. No live card/source/job updates, migrations or paid AI requests. Local code awaits deploy ai-enrichment-worker and analyze-text. Live model behavior and production timeout behavior require a repeat run.
+
+
+### C-1122-16 — follow-up of the two individual cases (22 Nov)
+- Correction to the initial audit: full item-ledger error for fare feil has ALL checks true and empty reason (translation-only final pass). It is another C-1122-12 false refusal, not a demonstrated semantic failure. Added a translation-only regression; previous wording in C-1122-12..15 about needing a semantic verdict is superseded by this finding.
+- hardt/noun was already dictionary_status=excluded, but initial stage-2 synonym card lookup and background/manual synonym dispatcher did not filter inactive cards. Both now reuse only active/null-legacy-active cards; expected-POS existence lookup uses the same filter. No promotion or forced translation of this noun; fresh source checks remain authoritative when there is no active card. Existing hard/adjective card and learning data unchanged.
+- Guarded migration 20261122174520 applied, original functions saved privately and in Downloads/analysis-backup-20261122-excluded-synonyms-before.zip. Verified actual excluded hardt is ineligible and late-stage freeze predicates remain present. No historical job items or problem rows cleared.
+- Verification: 18 new local tests + 52 earlier regressions passed (70 distinct cases); both affected Edge entrypoints type-check. One older test expected an empty success reason to fail; changed only that obsolete negative case to a missing reason field (which still rejects), and added explicit positive/negative tests for the corrected rule. Test harness architecture unchanged.
+- Deploy ai-enrichment-worker and analyze-text. Production repeat needed for model verdicts and timeout mitigation; do not interpret fixture/prompt tests as real model validation. No paid AI calls.
+
+- User-facing Russian report: Downloads/C-1122-12-16_translation-review-fixes.md. DB migration active; deploy ai-enrichment-worker + analyze-text. Runtime changes not deployed by assistant.
+
+
+## 2026-11-22 C-1122-17 — release an example pair rejected by a newer joint review
+- Last live job 60e5a97c-03a5-4c01-af8e-03ec964caa3e (19:06 Oslo) used EXACTLY the same input as b9c08fd2. Two same-input jobs started 36 seconds apart, both completed; overlapping shared caches mean they are not isolated quality experiments. Latest job observed 6 problem rows vs 80 before: bli kjent med example translation; 4 pending highlights; hardt standalone probe not confirmed. No no_translation/no_example rows at this observation.
+- Stage provenance verified: all 18 input expressions in stage 1; 17 word synonyms + 4 expression synonyms + 4 family expressions in stage 2. Family ledger points to stage-1 WORDS bunke (hele/snu bunken) and folde (folde hendene/ut), not to expressions. No stage-2 source-item synonym candidates, resolver-added events or other child-job assignments observed. Old disabled intake-root branch remains disabled; no cleanup of that working legacy switch.
+- Confirmed failure: a separate example-only review could fix a pair, then a later joint review rejected its Ukrainian translation, but retry kept accepted_example and removed example from generation. Some rejected pairs were independently accepted again within the same iteration despite an explicit preceding example failure.
+- Added explicit examplePairRejected/releaseRejectedExample contract. Do not freeze a pair already rejected on example sense, translation, target or form; a highlight-only defect does not release sentences. Batch and single paths release after later joint rejection. Batch repair claim permits ONE extra repair after an existing fixed pair fails; initial failures use normal retry. Single path uses one non-looping extra repair. Fresh source/sense/gender/homograph/write guards retained; old approval is never authority against a new rejection.
+- No edits to saved cards, no forced translation correction to bli kjent med, no AI calls in this change. New live generation must demonstrate the corrected pair.
+
+## 2026-11-22 C-1122-18 — literal highlight repair and explicit repeated occurrences
+- folde seg ut and legge nederst i bunken: model proposed non-contiguous strings as one fragment, including an ellipsis in Ukrainian. New bounded literal repair aligns ONLY already-proposed words, splits around intervening words and removes literal ellipsis notation. It cannot invent words or decide between ambiguous subsequences. Sentences/equivalents stay fixed; candidate still requires independent semantic/current-source review. Remaining failures use the existing model repair once, otherwise pending.
+- stri: NB example vinden ble striere og striere legitimately repeats the target, UK has one stronger equivalent. Shared fragmentRanges accepts repeated identical fragments ONLY when their count exactly covers ALL whole-word occurrences. Selecting one of several remains ambiguous and rejected. Duplicate proposals for one unique occurrence can be deduplicated before review. Counts need not match across languages. Range overlaps/wrong boundaries/changed source pairs still rejected.
+- bry seg om: current reviewer incorrectly treated sentence negation ikke as part of the lemma. HIGHLIGHT_RULE now explicitly distinguishes sentence negation from the exact lemma. Existing deterministic pattern already rejects colouring extra ikke and retains it when it really belongs to a lemma, e.g. ikke spytte i glasset. No blanket acceptance of model-rejected UK highlights.
+- 106 local scenarios passed (12 new + 70 recent + 24 repository tests); worker type check passed. Two stale repository assertions expected pre-existing unrequested-field/highlight coupling; they were aligned to already-approved C-1122-03/C-1121-15 rules, while keeping the negative requested-meaning check. Test harness unchanged. Archives include these originals separately.
+- Shared range reader is also imported by components/HighlightedExample.tsx: deploy ai-enrichment-worker for server behavior; app rebuild/update required to render repeated identical spans such as stri. Old builds safely show no such repeated spans. No DB migrations; no stage expansion, hardt handling or model settings changed.
+- Backup: Downloads/analysis-backup-20261122-example-release-highlights-before.zip (original paths); Downloads/analysis-backup-20261122-highlight-tests-before.zip. Tests: C:/Users/subbo/Documents/Codex/2026-10-12/new-chat/example-release-20261122/regression.test.ts; before/after diff alongside. Live validation of these newest fixes pending, not implied by local tests.
+
+
+## 2026-11-22 C-1122-19..20 — server read consistency and prefix-equivalent app lookup
+- Latest focused job b8f4b56c-84c3-4533-9bfe-f95509ae21fb (20:17 Oslo): bli kjent med recognized as exact expression 46466fdf with expression_promoted; stri/adjective got a new reviewed AI example Han hadde stritt hår. / У нього було настовбурчене волосся. No enrichment_failed_items; one unresolved stage-2 target strittende. These facts do not prove perfect semantic quality of every generated sentence.
+- Found read gap rather than a failed write: canonical example RPC returned Lexin en stri strøm while canonical Ukrainian translation was AI стирчачий (BM sense 57648:2). Existing ordering prioritized source blindly. Read function now finds the first displayed primary-language translation (UK, else EN), ranks explicit same-source entry or reviewed sense/equivalent matches ahead of unknown links, and rejects explicit conflicting entries/senses. Lexin/manual source priority retained within that compatibility rank. No semantic cross-dictionary mapping invented. Legacy ordering remains for unbound evidence; universal semantic alignment is NOT claimed.
+- Lexin priority audit: fresh own stri entries 31015/12544 have English B-lem but no Ukr-lem/Ukr-def. Worker wrote four EN variants; AI wrote UK only and its proposal missing contract was UK+example. This was not AI overriding an existing Lexin UK translation. Existing generation guards remain unchanged. Exact source checks and worker response inspected, no new source/AI requests.
+- Separate confirmed risk: canonical translations allowed a current expression AI review to hide dictionary rows. Removed that exception: a non-AI translation in the same language excludes AI, including expressions. Same-language Lexin priority preserved; no mixing of English existence with Ukrainian missingness. Guarded migration 20261122205733 applied; originals retained privately and in Downloads/analysis-backup-20261122-read-consistency-before.zip.
+- Live RPC now returns the new hair example for stri. Transaction tests: exact selected-sense AI wins over unrelated/unbound Lexin example; an explicitly same-sense Lexin fixture wins by source; a temporary Lexin UK expression translation wins over current AI. Fixtures rolled back. No production examples/translations/card values were rewritten manually.
+- Search gap: old app lookup stripped å but never added it when missing. Added read-only lookup aliases. Display formatting unchanged, no lemma/display_form writes.
+- Important follow-up: bli kjent med ALREADY has two active May cards: bare 2a6cc7ab-944e-40fc-a061-d4bd109f0ba0 (26 May, candidate), å-prefixed 347a689c-a99a-4714-b00e-2d774603649f (29 May, usage_verified). Catalog and current jobs bind to the latter. Merely adding an å alias would still allow old bare exact match to win. App now consults the catalog's unique explicit expression identity before fallback lookup. Both spellings read the same canonical ID; arbitrary multiple identities are not guessed. No alias table, merging, hiding or deletion added. Old duplicate retained for separate relationship audit/cleanup; no learning_progress rows on either at observation, other relationships not audited.
+- For the five test units: no new duplicates created; other four have one lexeme each, each expression one catalog row. These checks are scoped, not a whole-base uniqueness guarantee.
+- Six lookup tests and helper type check passed. Old prefixes and display_form preserved. No runtime worker changes needed for this read package; server migration active. App build/update REQUIRED for client lookup and earlier repeated-span renderer. Existing backend deployment confirmations do not update bundled client code.
+- Open: semantic quality of personen bak nicket -> людиною за нікнеймом remains imperfect despite accepted model verdict; this read change does not claim to repair model quality. Cross-language main ordering (Lexin EN can list multiple senses while UK AI uses BM primary) is recorded for a focused future audit, not silently changed. Unknown/unbound old examples retain fallback priority; no whole-base cleanup.

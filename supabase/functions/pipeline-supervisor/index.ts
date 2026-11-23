@@ -1,3 +1,4 @@
+import { sealStage2Synonyms } from '../_shared/stage2-synonym-scope.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
@@ -186,17 +187,12 @@ const ORCHESTRATOR_SKIPPED_KEY = '__d10_orchestrator_skipped_v2__';
 // d10_job_stage2_synonyms_v1), all through the FULL chain, then completion. Stage-2 items create nothing themselves
 // (no homonyms, POS clones, family or synonyms: d10_item_stage2_v1). 1 = stage 2 running (absent = stage 1).
 const STAGE2_KEY = '__d10_stage2_v1__';
-// C-1114-07 (decided 14.11): the synonyms the resolver still looks up (NAOB words without a card, expressions not in
-// the catalog) are processed in the same job: the resolver is woken at the start of stage 2 (it works while the family
-// and the chains run); before stage 2 ends the supervisor takes its answers into the job (d10_job_stage2_pull_v1),
-// runs the chains again for new items and waits while the resolver makes progress. NO time limit on the work
-// (decided 14.11: a job runs as long as quality needs); only a STALLED resolver (no new answer for
-// STAGE2_RESOLVER_STALL_MS, longer than its longest retry pause of 30 min) gives the rest back to the old path.
+// C-1122-11: the initial stage-2 synonym set is fixed. Unresolved targets wait in Problems for manual processing.
+const STAGE2_SCOPE_FROZEN_KEY = '__d10_stage2_synonym_scope_frozen_v1__';
 const STAGE2_STARTED_KEY = '__d10_stage2_started_ms_v1__';
 const STAGE2_RESOLVER_WAIT_KEY = '__d10_stage2_resolver_wait_v1__';
 const STAGE2_RESOLVER_PROGRESS_KEY = '__d10_stage2_resolver_progress_ms_v1__';
 const STAGE2_RESOLVER_WAITING_KEY = '__d10_stage2_resolver_waiting_v1__';
-const STAGE2_RESOLVER_STALL_MS = 60 * 60 * 1000;
 const STAGE2_SYNONYMS_RETRY_KEY = '__d10_stage2_synonyms_retry_v1__';
 const AUDIT_SKIPPED_PREFIX = '__d10_audit_skipped__';
 
@@ -1053,62 +1049,26 @@ function resetChainsForStage2(state: SupervisorState): void {
   state.last_error = null;
 }
 
-// C-1114-07: before stage 2 ends. null = nothing to wait for, the job may finish (the owned candidates that are left
-// go back to the old path). Never breaks the job: a read error finishes as before.
+// C-1122-11: retain the call point for old in-flight states, but never pull late answers.
 async function stage2ResolverHold(jobId: string, state: SupervisorState): Promise<Record<string, unknown> | null> {
-  let pull: any = null;
+  if (state.enrichment_offsets[STAGE2_SCOPE_FROZEN_KEY] === 1) return null;
   try {
-    const { data, error } = await supabase.rpc('d10_job_stage2_pull_v1', { p_job_id: jobId, p_release: false });
-    if (error) console.warn('[stage2-resolver] pull failed', jobId, safeStringify(error));
-    else pull = data;
-  } catch (pullThrow) {
-    console.warn('[stage2-resolver] pull threw', jobId, pullThrow instanceof Error ? pullThrow.message : String(pullThrow));
-  }
-  const added = Number(pull?.added ?? 0);
-  const waiting = Number(pull?.waiting ?? 0);
-  // progress = a new item or fewer open answers than at the last look; the stall clock starts at the first wait
-  const lastWaiting = state.enrichment_offsets[STAGE2_RESOLVER_WAITING_KEY];
-  if (added > 0 || state.enrichment_offsets[STAGE2_RESOLVER_PROGRESS_KEY] === undefined ||
-      (lastWaiting !== undefined && waiting < Number(lastWaiting))) {
-    state.enrichment_offsets[STAGE2_RESOLVER_PROGRESS_KEY] = Date.now();
-  }
-  state.enrichment_offsets[STAGE2_RESOLVER_WAITING_KEY] = waiting;
-  const stalled = Date.now() - Number(state.enrichment_offsets[STAGE2_RESOLVER_PROGRESS_KEY]) > STAGE2_RESOLVER_STALL_MS;
-  if (added > 0) {
+    await sealStage2Synonyms(supabase, jobId);
+    state.enrichment_offsets[STAGE2_SCOPE_FROZEN_KEY] = 1;
     delete state.enrichment_offsets[STAGE2_RESOLVER_WAIT_KEY];
-    resetChainsForStage2(state);
-    await saveState(state);
-    return { job_id: jobId, stage: state.stage, step: 'stage2-resolver-added', classification: 'success', added, waiting };
-  }
-  if (pull && waiting > 0 && !stalled) {
-    state.enrichment_offsets[STAGE2_RESOLVER_WAIT_KEY] = 1;
+    delete state.enrichment_offsets[STAGE2_RESOLVER_PROGRESS_KEY];
+    delete state.enrichment_offsets[STAGE2_RESOLVER_WAITING_KEY];
     state.last_error = null;
     await saveState(state);
-    // wake the resolver (it answers at once and works in the background)
-    try {
-      const woke = await callWorker('synonym-verifier', { mode: 'resolver', reason: 'stage2_resolver', job_id: jobId }, 15_000);
-      if (!woke.ok) console.warn('[stage2-resolver] wake failed', jobId, safeStringify(woke.data));
-    } catch (wakeThrow) {
-      console.warn('[stage2-resolver] wake threw', jobId, wakeThrow instanceof Error ? wakeThrow.message : String(wakeThrow));
-    }
-    // the tick stops here; the next tick looks again
-    return { job_id: jobId, stage: state.stage, step: 'stage2-resolver-wait', classification: 'success',
-      retry_after_cooldown: true, waiting };
+    return null;
+  } catch {
+    return {job_id:jobId,stage:state.stage,step:'stage2-synonym-scope',classification:'retryable_error',
+      reason:'STAGE2_SYNONYM_SCOPE_SEAL_FAILED'};
   }
-  try {
-    const { error } = await supabase.rpc('d10_job_stage2_pull_v1', { p_job_id: jobId, p_release: true });
-    if (error) console.warn('[stage2-resolver] release failed', jobId, safeStringify(error));
-  } catch (releaseThrow) {
-    console.warn('[stage2-resolver] release threw', jobId, releaseThrow instanceof Error ? releaseThrow.message : String(releaseThrow));
-  }
-  if (stalled) console.warn('[stage2-resolver] no resolver progress, the rest goes back to the old path', jobId, waiting);
-  delete state.enrichment_offsets[STAGE2_RESOLVER_WAIT_KEY];
-  await saveState(state);
-  return null;
 }
 
 async function startStage2IfDue(jobId: string, state: SupervisorState, reason: string): Promise<Record<string, unknown> | null> {
-  // C-1114-07: stage 2 already ran -> the resolver answers of its synonyms first
+  // C-1122-11: stage 2 already ran -> seal legacy state, never append resolver answers
   if (state.enrichment_offsets[STAGE2_KEY] === 1) return await stage2ResolverHold(jobId, state);
   // C-1114-09 (decided 14.11: no synonym child jobs from a text analysis): stage 2 runs in the failure modes too
   // (family step failed 3 times / light orchestrator): the family step stays off (skip_family_injection), the
@@ -1135,8 +1095,7 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
       reason: 'could not mark stage 1 completed' };
   }
   // C-1114-05: the synonyms of the stage-1 items are collected now and their targets become items of THIS job
-  // (full chain in stage 2). Idempotent. Never breaks the job: on an error the synonyms are handled at completion
-  // as before (d10_synonym_after_job_v1 collects them and sends the targets to child jobs).
+  // (full chain in stage 2). Idempotent. Failures use the bounded retry below; completion never creates child jobs.
   let stage2Synonyms: unknown = null;
   let synonymsFailure: string | null = null;
   try {
@@ -1146,11 +1105,7 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
       console.warn('[stage2-synonyms] failed', jobId, synonymsFailure);
     }
     else stage2Synonyms = data;
-    // C-1114-07: the resolver starts at once and works while the family and the chains run
-    if (Number((data as any)?.to_resolver ?? 0) > 0) {
-      const woke = await callWorker('synonym-verifier', { mode: 'resolver', reason: 'stage2_resolver', job_id: jobId }, 15_000);
-      if (!woke.ok) console.warn('[stage2-resolver] wake failed', jobId, safeStringify(woke.data));
-    }
+    if (!synonymsError) await sealStage2Synonyms(supabase, jobId);
   } catch (synonymsThrow) {
     synonymsFailure = synonymsThrow instanceof Error ? synonymsThrow.message : String(synonymsThrow);
     console.warn('[stage2-synonyms] threw', jobId, synonymsFailure);
@@ -1173,6 +1128,7 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
   }
   delete state.enrichment_offsets[STAGE2_SYNONYMS_RETRY_KEY];
   state.enrichment_offsets[STAGE2_KEY] = 1;
+  if (!synonymsFailure) state.enrichment_offsets[STAGE2_SCOPE_FROZEN_KEY] = 1;
   state.enrichment_offsets[STAGE2_STARTED_KEY] = Date.now();
   resetChainsForStage2(state);
   await saveState(state);
@@ -1180,8 +1136,20 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
     stage1_completed: true, stage1_end_reason: reason, stage2_synonyms: stage2Synonyms };
 }
 
+async function checkpointSourceWait(jobId:string,state:SupervisorState,data:any):Promise<Record<string,unknown>> {
+  const until=Date.parse(String(data.retry_at??''));
+  if(data.reason==='source_quota')state.enrichment_offsets.__source_wait_until_ms_v1=Number.isFinite(until)?Math.max(Date.now()+100,until):Date.now()+2000;
+  state.last_error=null;await saveState(state);
+  return {job_id:jobId,stage:state.stage,step:'source-checkpoint',classification:'success',source_deferred:true,
+    budget_exhausted:data.reason==='time_budget',orchestrator_incomplete:state.stage==='orchestrator',
+    retry_after_cooldown:data.reason==='source_quota',retry_at:data.retry_at??null};
+}
+
 async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
   const state = await loadState(jobId);
+  const sourceWait = state.enrichment_offsets.__source_wait_until_ms_v1 ?? 0;
+  if (sourceWait > Date.now()) return {job_id:jobId,stage:state.stage,classification:'success',retry_after_cooldown:true,source_deferred:true,retry_at:new Date(sourceWait).toISOString()};
+  delete state.enrichment_offsets.__source_wait_until_ms_v1;
 
   if (state.stage === 'done' || state.stage === 'needs_manual_review') {
     return {
@@ -1195,6 +1163,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
   if (state.stage === 'orchestrator') {
     const result = await callWorker('job-orchestrator', {
       job_id: jobId,
+      deadline_at: new Date(Date.now() + 37000).toISOString(),
       // C-1114-03: in stage 1 the family step waits for stage 2
       ...(state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1 ||
           state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] === 1 ||
@@ -1203,6 +1172,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       ...(state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] === 1
         ? { skip_homograph_cards: true } : {}),
     });
+    if (result.data?.source_deferred === true) return await checkpointSourceWait(jobId,state,result.data);
     const classification = classifyWorkerResult(result);
 
     if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
@@ -1475,7 +1445,11 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       chain,
       offset,
       limit: effectiveLimit,
+      ...(['naob','naob_synonyms','forms'].includes(chain)
+        ? {deadline_at:new Date(Date.now()+37000).toISOString()} : {}),
     });
+
+    if (result.data?.source_deferred === true) return await checkpointSourceWait(jobId,state,result.data);
 
     // Strict page contract (_shared/d10-enrichment-page-contract.ts): the
     // worker keeps this chain on the same stable page until every item is
@@ -1591,7 +1565,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
   }
 
   if (state.stage === 'audit') {
-    // C-1114-07: stage 2 waits for the resolver (synonyms of this job); the audit runs again only when nothing waits
+    // C-1122-11: clear a legacy resolver-wait checkpoint without reopening the chains
     if (state.enrichment_offsets[STAGE2_RESOLVER_WAIT_KEY] === 1) {
       const hold = await stage2ResolverHold(jobId, state);
       if (hold) return hold;
@@ -1721,6 +1695,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       offset: state.audit_offset,
     });
 
+    if (result.data?.source_deferred === true) return await checkpointSourceWait(jobId,state,result.data);
     const classification = classifyWorkerResult(result);
 
     if (classification === 'permanent_error' || classification === 'blocked_manual_review') {

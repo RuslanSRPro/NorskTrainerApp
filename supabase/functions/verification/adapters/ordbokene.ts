@@ -1,3 +1,4 @@
+import { discoverOrdbokeneUsage } from '../../_shared/expression-source-usage.ts';
 import {
   delay,
   extractOrdbokeneArticleIds,
@@ -103,6 +104,7 @@ export async function checkOrdbokeneLive(
 expectedExpressionArticle?: ExpressionArticleIdentity | null,
   boundTokenArticleIds?: string[] | null,
   cachedSearch?: { articleIds: string[]; checkedAt: string | null } | null,
+  onExpressionArticle?: (payload: any, articleId: string) => Promise<Record<string, unknown>>,
 ): Promise<SourceLookupResult> {
   const query = lemma || displayForm;
   const tokens = getTokens(query);
@@ -261,6 +263,7 @@ expectedExpressionArticle?: ExpressionArticleIdentity | null,
         throw error;
       }
       const matches = isExactExpressionArticle(payload, articleId, query);
+      const snapshot = matches && onExpressionArticle ? await onExpressionArticle(payload, articleId) : null;
       return {
         source: 'Ordbokene', checked: true, found: matches,
         quality: matches ? 'registered_entry' : 'not_found',
@@ -269,12 +272,39 @@ expectedExpressionArticle?: ExpressionArticleIdentity | null,
         evidence_label: matches ? 'Own exact Bokmål expression article' : 'Expression article identity mismatch',
         raw_preview: matches ? {
           dictionary_code: 'bm', lookup_scope: 'candidate_article',
+          ...(snapshot ? { snapshot } : {}),
           article_ids: [articleId], parent_article_id: parentArticleId,
           parent_article_ids: expectedExpressionArticle.parentArticleIds ?? [parentArticleId],
           canonical_lemma: query, matched_form: query, matched_form_key: 'lemma',
         } : { dictionary_code: 'bm', candidate_article_id: articleId },
       };
     }
+    // Discover an own exact EXPR article even when no catalog binding exists yet.
+    // Search IDs are candidates only; every returned article is independently checked.
+    const searchUrl=`https://ord.uib.no/api/articles?w=${encodeURIComponent(query.replace(/^å\s+/i,''))}&dict=bm&scope=e`;
+    const searched=await fetchJson(searchUrl) as any;
+    const ids=[...new Set((Array.isArray(searched?.articles?.bm)?searched.articles.bm:[]).map(String))] as string[];
+    if(ids.length>4) throw new Error('ORDBOKENE_EXPRESSION_CANDIDATES_AMBIGUOUS');
+    const own:Array<{id:string;payload:any;url:string}>=[];
+    for(const id of ids){
+      if(!/^[1-9]\d*$/.test(id)) continue;
+      const url=`https://ord.uib.no/bm/article/${id}.json`;
+      const payload=await fetchJson(url);
+      if(isExactExpressionArticle(payload,id,query)) own.push({id,payload,url});
+    }
+    if(own.length===1){
+      const a=own[0];const snapshot=onExpressionArticle?await onExpressionArticle(a.payload,a.id):null;
+      return {source:'Ordbokene',checked:true,found:true,quality:'registered_entry',registered_entry:true,
+        whole_unit_match:true,component_match:false,usage_match:false,urls:[a.url],
+        evidence_label:'Own exact Bokmål expression article discovered from current search',
+        raw_preview:{dictionary_code:'bm',lookup_scope:'discovered_expression_article',article_id:a.id,
+          article_ids:[a.id],canonical_lemma:query,...(snapshot?{snapshot}:{})}};
+    }
+    const usage=await discoverOrdbokeneUsage(query,fetchJson,onExpressionArticle);
+    if(usage.length) return {source:'Ordbokene',checked:true,found:true,quality:'usage_example_match',
+      registered_entry:false,whole_unit_match:true,component_match:false,usage_match:true,
+      urls:[...new Set(usage.map(r=>r.url))],evidence_label:'Ordbokene: exact expression in own source example (2 stars)',
+      raw_preview:{dictionary_code:'bm',usage_records:usage}};
     // No uniquely bound candidate: remain on review. Never infer identity
     // from nested IDs in a broad search result.
     return {

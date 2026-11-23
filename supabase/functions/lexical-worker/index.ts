@@ -1,3 +1,5 @@
+import { withSourceDeadline, requestDeadline, isSourceDeferred } from '../_shared/source-request.ts';
+import { refreshNaobExpressionProof } from './naob-expression-proof.ts';
 import { resolveExpressionArticleIdentity } from '../verification/adapters/expression-article.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { processSourceCheck } from './process-source-check.ts';
@@ -27,6 +29,16 @@ Deno.serve(async (req) => {
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
     const body = await req.json().catch(() => ({}));
+    const deadline = requestDeadline(body.deadline_at, 30000);
+    let budgetExhausted = false;
+    let quotaDeferred = 0;
+    const release = async (claims: any[], retryAt: string | null = null) => {
+      if (!claims.length) return;
+      const { error } = await supabase.rpc('d10_release_source_budget_v1', {
+        p_claims: claims.map(c => ({id:c.id,claimed_at:c.claimed_at})), p_retry_at: retryAt,
+      });
+      if (error) throw new Error('SOURCE_RELEASE_FAILED:' + error.message);
+    };
 
     const limit =
       typeof body.limit === 'number' && body.limit > 0
@@ -39,7 +51,7 @@ Deno.serve(async (req) => {
         : null;
 
     const claimResult = await supabase.rpc(
-      'claim_next_source_checks',
+      'd10_claim_source_budget_v1',
       {
         p_limit: limit,
         p_job_id: jobId,
@@ -58,8 +70,15 @@ Deno.serve(async (req) => {
 
     const results = [];
 
-    for (const check of (checks ?? []) as SourceCheck[]) {
+    const claimed = (checks ?? []) as SourceCheck[];
+    for (let index = 0; index < claimed.length; index++) {
+      const check = claimed[index];
+      if (Date.now() >= deadline - 5000) {
+        await release(claimed.slice(index)); budgetExhausted = true; break;
+      }
+      const startedAt = Date.now();
       try {
+        const completedNormally = await withSourceDeadline(deadline, async () => {
         if (check.source === 'Ordbokene' && check.query_type === 'token') {
           const { data: item, error: itemError } = await supabase
             .from('lexeme_processing_items')
@@ -128,21 +147,17 @@ Deno.serve(async (req) => {
         // (family 360 from NAOB) is answered by the NAOB check from that evidence.
         if (check.source === 'NAOB' && check.query_type === 'expression') {
           check.naob_registered_expression = null;
-          const { data: item, error: itemError } = await supabase
-            .from('lexeme_processing_items').select('expression_id')
-            .eq('id', check.item_id).single();
+          const { data: item, error: itemError } = await supabase.from('lexeme_processing_items')
+            .select('expression_id').eq('id', check.item_id).single();
           if (itemError) throw itemError;
+          let knownSlugs: string[] = [];
           if (item?.expression_id) {
-            const { data: registered, error: registeredError } = await supabase
-              .rpc('d10_naob_registered_expression_v1', { p_expression_id: item.expression_id, p_query: check.query });
-            if (registeredError) throw registeredError;
-            if (registered && Array.isArray(registered.slugs) && registered.slugs.length) {
-              check.naob_registered_expression = {
-                slugs: registered.slugs.map(String),
-                url: typeof registered.url === 'string' ? registered.url : null,
-              };
-            }
+            const { data: prior, error: priorError } = await supabase.rpc('d10_naob_registered_expression_v1',
+              { p_expression_id: item.expression_id, p_query: check.query });
+            if (priorError) throw priorError;
+            if (Array.isArray(prior?.slugs)) knownSlugs = prior.slugs;
           }
+          check.naob_registered_expression = await refreshNaobExpressionProof(supabase, check.query, check.job_id, knownSlugs);
         }
         if (check.source === 'Ordbokene' && check.query_type === 'expression') {
           const { data: item, error: itemError } = await supabase
@@ -160,7 +175,7 @@ Deno.serve(async (req) => {
             await processSourceCheck(supabase, check);
             results.push({ id: check.id, job_id: check.job_id, item_id: check.item_id, source: check.source,
               query: check.query, ok: true, without_expression_id: true });
-            continue;
+            return false;
           }
           check.expression_id = item.expression_id;
           const { data: expression, error: expressionError } = await supabase
@@ -176,14 +191,27 @@ Deno.serve(async (req) => {
             .eq('candidate_kind', 'expression')
             .in('status', ['promoted', 'duplicate']);
           if (candidatesError) throw candidatesError;
-          const normalize = (s: string) => s.normalize('NFC').toLocaleLowerCase('nb-NO').trim().replace(/\s+/g, ' ');
+          const normalize = (s: string) => s.normalize('NFC').toLocaleLowerCase('nb-NO').trim().replace(/^å\s+/, '').replace(/\s+/g, ' ');
           check.expected_expression_article = normalize(expression.lemma) === normalize(check.query)
             ? resolveExpressionArticleIdentity(candidates ?? [], expression.normalized_key)
             : null;
         }
         await processSourceCheck(supabase, check);
 
+        }, check.source === 'NAOB' ? {
+          load: async () => {
+            const {data,error}=await supabase.rpc('d10_source_budget_http_get_v1',{p_check_id:check.id});
+            if(error)throw new Error('SOURCE_CHECKPOINT_READ_FAILED:'+error.message);
+            return Array.isArray(data)?data:[];
+          },
+          save: async rows => {
+            const {error}=await supabase.rpc('d10_source_budget_http_put_v1',{p_check_id:check.id,p_claimed_at:check.claimed_at,p_responses:rows});
+            if(error)throw new Error('SOURCE_CHECKPOINT_SAVE_FAILED:'+error.message);
+          },
+        } : undefined);
+        if (completedNormally === false) continue;
         results.push({
+          duration_ms: Date.now() - startedAt,
           id: check.id,
           job_id: check.job_id,
           item_id: check.item_id,
@@ -192,7 +220,16 @@ Deno.serve(async (req) => {
           ok: true,
         });
       } catch (err) {
+        if (isSourceDeferred(err)) {
+          if (err.reason === 'source_quota') {
+            await release([check], err.retryAt); quotaDeferred++;
+            results.push({id:check.id,source:check.source,deferred:true,reason:err.reason,retry_at:err.retryAt,duration_ms:Date.now()-startedAt});
+            continue;
+          }
+          await release(claimed.slice(index)); budgetExhausted = true; break;
+        }
         results.push({
+          duration_ms: Date.now() - startedAt,
           id: check.id,
           job_id: check.job_id,
           item_id: check.item_id,
@@ -209,6 +246,9 @@ Deno.serve(async (req) => {
         ok: true,
         job_id: jobId,
         claimed: checks?.length ?? 0,
+        budget_exhausted: budgetExhausted,
+        quota_deferred: quotaDeferred,
+        completed: results.filter(r => r.ok === true).length,
         results,
       }),
       {

@@ -18,6 +18,7 @@ export async function lookupSource(
   check: SourceCheck,
   // C-1117-17: where the Lexin check hands its full Ukrainian answer (the Lexin response cache)
   lexinOptions: LexinCheckOptions = {},
+  onExpressionArticle?: (payload: any, articleId: string) => Promise<Record<string, unknown>>,
 ): Promise<LookupResult> {
   if (check.stage !== 'lemma') {
     return {
@@ -33,6 +34,13 @@ export async function lookupSource(
 
     // D10 07.11.2026 (D10_naob_family_v4): NAOB uttrykk of the head word's article.
     if (check.source === 'NAOB' && check.naob_registered_expression?.slugs?.length) {
+      if (check.naob_registered_expression.proof_kind === 'usage') {
+        const proof=check.naob_registered_expression;
+        return normalizeSourceLookupResult({source:'NAOB',checked:true,found:true,quality:'usage_example_match',
+          registered_entry:false,whole_unit_match:true,component_match:false,usage_match:true,
+          urls:proof.url?[proof.url]:[],evidence_label:'NAOB: exact expression in source example or citation (2 stars)',
+          raw_preview:{usage_records:proof.usage_records??[],naob_slugs:proof.slugs},pos_scope:posScope(null,[],null)} as PosScopedLookup);
+      }
       const registered = check.naob_registered_expression;
       return normalizeSourceLookupResult({
         source: 'NAOB',
@@ -46,7 +54,7 @@ export async function lookupSource(
         urls: registered.url ? [registered.url] : [],
         evidence_label: 'NAOB uttrykk in the head word article',
         note: 'D10_naob_family_v4: expression registered as uttrykk of NAOB article(s) ' + registered.slugs.join(', '),
-        raw_preview: { naob_slugs: registered.slugs, naob_uttrykk: true },
+        raw_preview: { naob_slugs: registered.slugs, naob_uttrykk: true, records: registered.records ?? [] },
         pos_scope: posScope(null, [], null),
       } as PosScopedLookup);
     }
@@ -58,7 +66,7 @@ export async function lookupSource(
           ? await checkOrdbokeneLive(query, query, check.pos, check.expected_expression_article, check.bound_token_article_ids,
               check.cached_search_article_ids?.length
                 ? { articleIds: check.cached_search_article_ids, checkedAt: check.cached_search_checked_at ?? null }
-                : null)
+                : null, onExpressionArticle)
           : check.source === 'Wiktionary'
             ? await checkWiktionaryLive(query, query, check.pos)
             : check.source === 'Språkrådet'

@@ -1,6 +1,10 @@
 import { selectNorwegianExample } from '../supabase/functions/_shared/example-evidence';
+import { lexemeLookupKeys, canonicalExpressionLookup, resolveLookupCardIds } from './lexemeLookupKeys';
 import { supabase } from './supabase';
 import { getCurrentUserId } from '@/store/authStore';
+import { getCachedServerRating } from './serverStars';
+import { loadCardHelp, getCachedCardHelp } from './cardHelp';
+import { getCachedDefinitionRows } from './definitionHint';
 import { fetchFormsMap, type FormsBundle } from './formReadModel';
 import { buildV2Bundles, type V2FormRow } from './formReadModelCore';
 
@@ -252,6 +256,7 @@ async function mapLexemeRows(rows: any[]) {
           p_lexeme_ids: validRows.filter((r) => r.pos === 'expression').map((r) => r.id),
         })
       : Promise.resolve({ data: [], error: null } as any)),
+    timed('verification_help', loadCardHelp(lexemeIds, true)),
   ]);
 
   const formsMap = formsState.status === 'fulfilled'
@@ -298,6 +303,9 @@ async function mapLexemeRows(rows: any[]) {
         ? (homonymState.value.data ?? []).filter((h: any) => (row.homonym_card_ids ?? []).includes(h.id))
         : undefined;
       if (mapped) {
+        mapped.card_help = getCachedCardHelp(row.id) ?? null;
+        mapped.server_rating = getCachedServerRating(row.id) ?? null;
+        mapped.definition_rows = getCachedDefinitionRows(row.id) ?? null;
         mapped.ua_approx = approx.has(`${row.id}:uk`);
         mapped.en_approx = approx.has(`${row.id}:en`);
         mapped.expression_category = expressionCategories.get(row.id) || '';
@@ -909,7 +917,7 @@ export async function saveReviewToSupabase(payload: {
   wordId?:    string;
 }) {
   const userId   = payload.user || getCurrentUserId();
-  const lexemeId = payload.lexemeId || payload.wordId;
+  const lexemeId = (await resolveLookupCardIds(supabase,[payload.lexemeId || payload.wordId || '']))[0];
   if (!lexemeId) throw new Error('Missing lexemeId');
 
   const { error: reviewError } = await supabase.from('reviews').insert({
@@ -1098,12 +1106,13 @@ export async function getReadingLexemesFromSupabase(preferredUser?: string) {
 // Hydrate exact resolver/360 IDs through the same forms, translations and
 // examples read model used by the reading list. Never resolve by lemma here.
 export async function getLexemesByIdsFromSupabase(ids: string[]): Promise<any[]> {
-  const unique = [...new Set(ids.filter(Boolean))];
+  const unique = await resolveLookupCardIds(supabase,ids);
   if (!unique.length) return [];
   const rows: any[] = [];
   for (let start = 0; start < unique.length; start += 100) {
     const { data, error } = await supabase.from('lexemes')
-      .select(LEXEME_SELECT).in('id', unique.slice(start, start + 100));
+      .select(LEXEME_SELECT).in('id', unique.slice(start, start + 100))
+      .or('dictionary_status.is.null,dictionary_status.eq.active');
     if (error) throw new Error(error.message);
     rows.push(...(data || []));
   }
@@ -1119,7 +1128,7 @@ export async function addLexemeToLearningFromSupabase(params: {
   lexemeId:        string;
 }) {
   const userId   = params.preferred_user || getCurrentUserId();
-  const lexemeId = params.lexemeId;
+  const lexemeId = (await resolveLookupCardIds(supabase,[params.lexemeId]))[0];
   if (!lexemeId) throw new Error('Missing lexemeId');
 
   const { data: lexemeRow, error: lexemeError } = await supabase
@@ -1236,16 +1245,14 @@ export async function boostReadingLexemeHitsInSupabase(params: {
 // ============================================================
 
 export async function searchLexemeInSupabase(query: string): Promise<any> {
-  const original       = String(query || '').trim();
-  const normalized     = normalizeLexemeSearchKey(original);
-  const withoutPrefix  = normalizeLexemeSearchKey(
-    original
-      .replace(/^å\s+/i, '')
-      .replace(/^(en|ei|et)\s+/i, '')
-  );
-
-  const keys = Array.from(new Set([original, normalized, withoutPrefix].filter(Boolean)));
+  const keys = lexemeLookupKeys(query,normalizeLexemeSearchKey);
   if (!keys.length) return { found: false, item: null, items: [] };
+  const expressionKey=normalizeLexemeSearchKey(String(query??'').trim().replace(/^å\s+/i,''));
+  const canonical=await canonicalExpressionLookup(supabase,expressionKey,LEXEME_SELECT);
+  if(canonical){
+    const items=await mapLexemeRows([canonical]);
+    return {found:items.length>0,item:items[0]??null,items};
+  }
 
   for (const key of keys) {
     const { data, error } = await supabase

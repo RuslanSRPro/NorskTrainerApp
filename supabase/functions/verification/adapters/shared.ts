@@ -1,3 +1,4 @@
+import { sourceFetch } from '../../_shared/source-request.ts';
 export type SourceName =
   | 'NAOB'
   | 'Ordbokene'
@@ -75,7 +76,7 @@ export async function fetchWithTimeout(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await fetch(url, {
+    return await sourceFetch(url, {
       ...init,
       signal: controller.signal,
       headers: {

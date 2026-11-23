@@ -1,8 +1,28 @@
+import { expressionUsageEvidence } from '../_shared/expression-source-usage.ts';
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+// Expand explicit slash alternatives within a token, never infer synonyms or other senses.
+export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
+  // C-1122-02: both the source and the card can contain explicit alternatives.
+  // Every card variant must be covered: sharing just one component/variant is not proof.
+  const expand = (text: unknown): string[] => {
+    const value = norm(text).replace(/^å\s+/, '');
+    if (!value) return [];
+    let variants = [''];
+    for (const token of value.split(' ')) {
+      const choices = token.split('/');
+      if (choices.some(x => !x) || variants.length * choices.length > 32) return [];
+      variants = variants.flatMap(prefix => choices.map(choice => (prefix + ' ' + choice).trim()));
+    }
+    return variants;
+  };
+  const source = new Set(expand(form));
+  const targets = expand(lemma);
+  return targets.length > 0 && targets.every(target => source.has(target));
+}
 export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
 export const NO_DEFINITION_STATUS = 'ai_reviewed_no_definition';
 export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for this expression (no_definition). ' +
@@ -68,7 +88,7 @@ export function needsNaobReferenceGlosses(row: any): boolean {
   const raw = row?.raw_sources ?? {};
   if (typeof raw.definition_preview === 'string' && raw.definition_preview.trim()) return false;
   const glosses = Array.isArray(raw.glosses) ? raw.glosses : [];
-  return !glosses.some((g: any) => g?.type === 'direct' && norm(g.naob_form) === norm(row?.lemma) &&
+  return !glosses.some((g: any) => g?.type === 'direct' && sameNaobExpression(g.naob_form, row?.lemma) &&
     typeof g.gloss === 'string' && g.gloss.trim() && !/^\s*se\s/i.test(g.gloss));
 }
 
@@ -81,7 +101,7 @@ export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor
   const out: Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> = [];
   for (const g of list) {
     const gloss = typeof g?.gloss_text === 'string' ? g.gloss_text.trim() : '';
-    if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || norm(g.expression_lemma) !== norm(row?.lemma) ||
+    if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || !sameNaobExpression(g.expression_lemma, row?.lemma) ||
         typeof g.naob_slug !== 'string' || !g.naob_slug.trim() || seen.has(norm(gloss))) continue;
     seen.add(norm(gloss));
     out.push({ slug: g.naob_slug, anchor_id: g.anchor_id ?? null, gloss,
@@ -92,13 +112,21 @@ export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor
 
 // Only definitions belonging to this catalog entry; never the parent word's preview.
 export function expressionContext(row: any): string {
-  const raw = row.raw_sources ?? {};
+  const raw = row.ordbokene_snapshot ? {} : row.raw_sources ?? {};
   const evidence = row.verification_evidence ?? {};
   const definitions: string[] = [];
   const sources: Record<string, unknown>[] = [];
   const examples: string[] = [];
   const ob = evidence.Ordbokene;
-  const article = String(ob?.article_id ?? ob?.evidence?.article_id ?? '');
+  const article = String(ob?.article_id ?? ob?.evidence?.article_id ?? ob?.evidence?.raw_preview?.article_id ?? '');
+  if (row.ordbokene_snapshot && ob?.status === 'done' && ob?.whole_unit_match === true &&
+      String(row.ordbokene_snapshot.article_id) === article) {
+    definitions.push(...row.ordbokene_snapshot.definitions);
+    examples.push(...row.ordbokene_snapshot.examples);
+    sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article,
+      snapshot: row.ordbokene_snapshot.snapshot });
+  }
+
   if (raw.source === 'Ordbokene' && raw.source_type === 'sub_article' &&
       ob?.status === 'done' && ob?.whole_unit_match === true && /^\d+$/.test(article) &&
       article === String(raw.article_id) && String(raw.dictionary_code).toLowerCase() === 'bm' &&
@@ -106,6 +134,21 @@ export function expressionContext(row: any): string {
     definitions.push(raw.definition_preview.trim());
     sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article });
     examples.push(...(Array.isArray(raw.examples) ? raw.examples : []).filter((x: unknown) => typeof x === 'string' && x.trim()));
+  }
+  // Bound candidate content is independent of the catalog's original raw_sources owner.
+  if (ob?.status === 'done' && ob?.whole_unit_match === true && /^\d+$/.test(article)) {
+    for (const record of Array.isArray(row.ordbokene_own_records) ? row.ordbokene_own_records : []) {
+      if (String(record.candidate_article_id) !== article ||
+          String(record.candidate_dictionary_code).toLowerCase() !== 'bm' ||
+          !sameNaobExpression(record.lemma, row.lemma) ||
+          typeof record.definition_preview !== 'string' || !record.definition_preview.trim()) continue;
+      definitions.push(record.definition_preview.trim());
+      sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article,
+        parent_article_id: String(record.parent_article_id), candidate_id: record.id,
+        extracted_at: record.updated_at });
+      examples.push(...(Array.isArray(record.examples) ? record.examples : [])
+        .filter((x: unknown) => typeof x === 'string' && x.trim()));
+    }
   }
   const naob = evidence.NAOB;
   // C-1119-03 (agreed 19.11.2026): the unit is confirmed by NAOB itself or by Ordbokene as a whole unit. NAOB's own
@@ -115,11 +158,20 @@ export function expressionContext(row: any): string {
     (ob?.status === 'done' && ob?.whole_unit_match === true);
   if (raw.source === 'NAOB' && raw.source_type === 'uttrykk' && unitConfirmed && Array.isArray(raw.glosses)) {
     for (const g of raw.glosses) {
-      if (g?.type !== 'direct' || norm(g.naob_form) !== norm(row.lemma) ||
+      if (g?.type !== 'direct' || !sameNaobExpression(g.naob_form, row.lemma) ||
           typeof g.gloss !== 'string' || !g.gloss.trim() || typeof g.slug !== 'string' || !g.slug.trim() ||
           /^\s*se\s/i.test(g.gloss)) continue;   // C-1119-03: «se …» is a reference, not an explanation
       definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss.trim());
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null });
+    }
+  }
+  if (naob?.status==='done' && naob?.whole_unit_match===true && naob?.registered_entry===true) {
+    for(const record of naob?.evidence?.raw_preview?.records??[]) {
+      if(record?.registration_kind!=='meaning_headword'||!sameNaobExpression(record.expression_lemma,row.lemma)||
+        !record.anchor_id||!record.source_html_sha256||!record.source_fetched_at||!record.definition?.trim()) continue;
+      definitions.push(record.definition.trim());
+      sources.push({provider:'NAOB',slug:record.slug,anchor_id:record.anchor_id,
+        source_fetched_at:record.source_fetched_at,source_html_sha256:record.source_html_sha256});
     }
   }
   // C-1119-03: the record only points elsewhere («se glid», «se mote»): NAOB's explanation of the SAME expression on
@@ -150,6 +202,12 @@ export function expressionContext(row: any): string {
           'and nothing distinguishes them.'] : []),
         'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
+  const usage=definitions.length?[]:expressionUsageEvidence(evidence,row.lemma);
+  if(usage.length) return JSON.stringify({basis:'expression',expression_id:row.id,lemma:row.lemma,pos:'expression',
+    definitions:[],examples:usage.map(r=>r.text),sources:usage,no_definition:true,usage_context_only:true,
+    translation_constraints:['This unit is attested only by the exact source usage (2 stars), not by an own definition.',
+      'Translate only the meaning established by these source examples/citations; do not substitute a guessed common meaning.',
+      'If these contexts do not establish one reliable equivalent, return empty fields. Independently review both equivalents and example pair.']});
   if (!definitions.length) {
     // D10 09.11.2026 (agreed, NAOB 2): a dictionary confirmed this expression
     // as a whole unit, but neither Ordbøkene nor NAOB (also after following
@@ -159,8 +217,8 @@ export function expressionContext(row: any): string {
     if (ob?.status === 'done' && ob?.whole_unit_match === true) {
       confirmed.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: /^\d+$/.test(article) ? article : null });
     }
-    // C-1116-03 (decided 16.11.2026): NAOB confirms the expression as a unit only by its registered "uttrykk"; an exact
-    // phrase found on a page is a mention (2 stars) and gives no translation (decided: mention -> for review)
+    // C-1122-10: fingerprinted examples/citations are handled above (2 stars, approximate translation).
+    // An unstructured mention/search signal without that exact usage proof still stays on review.
     if (naob?.status === 'done' && naob?.whole_unit_match === true && naob?.registered_entry === true) {
       confirmed.push({ provider: 'NAOB' });
     }
@@ -194,6 +252,10 @@ export function expressionContext(row: any): string {
     if (!confirmed.length) throw new Error('AI_EXPRESSION_OWN_DEFINITION_REQUIRED');
     return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
       pos: row.pos ?? 'expression', definitions: [], examples: [], sources: confirmed, no_definition: true,
+      usage_hints: (Array.isArray(raw.glosses) ? raw.glosses : [])
+        .filter((g: any) => sameNaobExpression(g.naob_form, row.lemma) && typeof g.context === 'string' && g.context.trim())
+        .map((g: any) => ({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null,
+          text: g.context.trim(), kind: 'usage_context' })),
       translation_constraints: [NO_DEFINITION_CONSTRAINT, ...rootConstraints,
         'Translate the whole expression, not its individual words.',
         'The example and its Ukrainian translation must illustrate the same sense as the equivalent.'] });

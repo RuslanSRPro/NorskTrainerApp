@@ -61,8 +61,8 @@ test('shared reviewer separates accepted and rejected expressions in one batch',
     const body = JSON.parse(String(request?.body));
     assert.match(body.contents[0].parts[0].text, /whole expressions/);
     return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([
-      { ref: 0, lemma: row.lemma, pos: row.pos, supported: true, reason: 'Matches definition' },
-      { ref: 1, lemma: row.lemma, pos: row.pos, supported: false, reason: 'Literal translation changes meaning' }
+      { ref: 0, lemma: row.lemma, pos: row.pos, supported: true, translation_supported: true, example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, reason: 'Matches definition' },
+      { ref: 1, lemma: row.lemma, pos: row.pos, supported: false, translation_supported: false, example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, reason: 'Literal translation changes meaning' }
     ]) }] } }] }), { status: 200 });
   };
   try {
@@ -73,4 +73,51 @@ test('shared reviewer separates accepted and rejected expressions in one batch',
     assert.equal(decisions.get(1), 'AI_POS_SENSE_REVIEW_REJECTED');
     assert.deepEqual(accepted, [0]); assert.deepEqual(rejected, [1]);
   } finally { globalThis.fetch = originalFetch; (globalThis as any).Deno = originalDeno; }
+});
+
+test('explicit NAOB slash variant supplies the same expression, never another phrase', () => {
+  const r = { ...row, lemma: 'gi tål', raw_sources: {},
+    verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true } },
+    naob_reference_glosses: [{ naob_slug: 'tål', expression_lemma: 'ha/gi tål',
+      gloss_type: 'direct', gloss_text: 'vise tålmodighet' },
+      { naob_slug: 'tål', expression_lemma: 'slå seg til tåls', gloss_type: 'direct', gloss_text: 'wrong' }] };
+  assert.deepEqual(JSON.parse(expressionContext(r)).definitions, ['vise tålmodighet']);
+});
+test('usage context survives without pretending to be a definition', () => {
+  const r = { ...row, raw_sources: { glosses: [{ naob_form: row.lemma, type: 'no_gloss',
+    slug: 'root', context: 'brukt om et voldsomt inngrep' }] },
+    verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true } } };
+  const c = JSON.parse(expressionContext(r));
+  assert.deepEqual(c.definitions, []);
+  assert.equal(c.no_definition, true);
+  assert.equal(c.usage_hints[0].text, 'brukt om et voldsomt inngrep');
+});
+
+test('initial infinitive marker does not hide the same NAOB expression', () => {
+  const r = { ...row, lemma: 'å være glad i', raw_sources: {},
+    verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true } },
+    naob_reference_glosses: [
+      { naob_slug: 'glad', expression_lemma: 'være glad i', gloss_type: 'direct', gloss_text: 'holde av' },
+      { naob_slug: 'glad', expression_lemma: 'være glad til', gloss_type: 'direct', gloss_text: 'wrong' }] };
+  assert.deepEqual(JSON.parse(expressionContext(r)).definitions, ['holde av']);
+});
+
+test('Ordbokene own bound definition reaches an originally NAOB card', () => {
+  const r = { ...row, lemma: 'å gripe inn',
+    verification_evidence: { Ordbokene: { status: 'done', whole_unit_match: true, article_id: '123' } },
+    ordbokene_own_records: [
+      { id: 'own', lemma: 'gripe inn', candidate_article_id: 123, candidate_dictionary_code: 'bm',
+        parent_article_id: 10, definition_preview: 'gå imellom', examples: ['Hun grep inn.'] },
+      { id: 'other', lemma: 'gripe inn', candidate_article_id: 456, candidate_dictionary_code: 'bm',
+        definition_preview: 'wrong' }] };
+  const c = JSON.parse(expressionContext(r));
+  assert.deepEqual(c.definitions, ['gå imellom']);
+  assert.deepEqual(c.examples, ['Hun grep inn.']);
+  assert.equal(c.sources[0].candidate_id, 'own');
+});
+test('unconfirmed Ordbokene candidate cannot supply a definition', () => {
+  const r = { ...row, raw_sources: {}, ordbokene_own_records: [
+    { lemma: row.lemma, candidate_article_id: 123, candidate_dictionary_code: 'bm', definition_preview: 'wrong' }],
+    verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true } } };
+  assert.deepEqual(JSON.parse(expressionContext(r)).definitions, []);
 });

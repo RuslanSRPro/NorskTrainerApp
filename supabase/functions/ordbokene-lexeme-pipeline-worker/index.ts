@@ -1,3 +1,4 @@
+import { sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { OrdbokeneClient, isOrdbokeneServerError } from '../_shared/authoritative-morphology-v2/client.ts';
 import {
@@ -86,7 +87,7 @@ async function invokeFunction(
   let data: unknown;
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch { throwIfSourceDeferred();
     data = { raw: text };
   }
 
@@ -134,7 +135,7 @@ async function lookupOrdbokeneArticleId(
   let data: any;
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch { throwIfSourceDeferred();
     throw new Error(`Ordbokene lookup returned non-JSON response: ${text}`);
   }
 
@@ -440,7 +441,7 @@ async function promoteStandaloneExpression(args: {
   };
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method === 'OPTIONS') {
       return new Response('ok', { headers: corsHeaders });
@@ -505,7 +506,7 @@ serve(async (req) => {
       let directIdentity = false;
       try {
         lookup = await client.lookup(inputLemma, ['bm']);
-      } catch (searchError) {
+      } catch (searchError) { throwIfSourceDeferred();
         if (!isOrdbokeneServerError(searchError)) throw searchError;
         lookup = await client.lookupKnownArticles(inputLemma, [articleId], ['bm']);
         directIdentity = true;
@@ -1022,7 +1023,7 @@ serve(async (req) => {
       note:
         'v4 supports lexeme mode and standalone expression mode. Lexical verification is still not included.',
     });
-  } catch (err) {
+  } catch (err) { throwIfSourceDeferred();
     return jsonResponse(
       {
         ok: false,
@@ -1038,4 +1039,4 @@ serve(async (req) => {
       500,
     );
   }
-});
+}));

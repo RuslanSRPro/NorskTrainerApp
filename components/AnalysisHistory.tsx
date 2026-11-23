@@ -112,7 +112,9 @@ async function readJob(jobId: string): Promise<JobView> {
     const stopReason = state === 'stopped' && typeof r?.summary?.supervisor_last_error === 'string'
       ? r.summary.supervisor_last_error : null;
     // C-1114-10: a job is never shown inside itself (C-1114-06 on the server; here too, for safety)
-    const childJobs = Array.isArray(r?.child_jobs) ? r.child_jobs.filter((c: any) => c?.id && String(c.id) !== jobId)
+    const childJobs = Array.isArray(r?.child_jobs) ? r.child_jobs.filter((c: any) => c?.id && String(c.id) !== jobId &&
+        c.relationship !== 'reused_prior' &&
+        Date.parse(String(c.created_at)) >= Date.parse(String(r?.job?.created_at)))
       .map((c: any) => ({ id: String(c.id), created_at: String(c.created_at ?? ''),
         reused: c.relationship === 'reused_prior' ||
           Date.parse(String(c.created_at)) < Date.parse(String(r?.job?.created_at)) })) : [];

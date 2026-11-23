@@ -1,3 +1,4 @@
+import { sourceFetch, sourceHandler, throwIfSourceDeferred, isSourceDeferred } from '../_shared/source-request.ts';
 // naob-forms-worker (D10 16.10.2026, agreed: "если нет форм в Ordbøkene то
 // смотреть в НАОБ"; 24.10.2026: division by NAOB articles)
 //
@@ -56,7 +57,7 @@ const ALLOWED_POS = new Set(['noun', 'verb', 'adjective']);
 const SPLIT_POS = new Set(['noun']);
 const NAOB = 'https://naob.no';
 
-type Supa = ReturnType<typeof createClient>;
+type Supa = ReturnType<typeof createClient<any>>;
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export type LexemeResult = {
@@ -66,7 +67,7 @@ export type LexemeResult = {
   detail?: unknown;
 };
 
-export async function fetchNaobPage(url: string, fetchImpl: FetchLike = fetch): Promise<string> {
+export async function fetchNaobPage(url: string, fetchImpl: FetchLike = sourceFetch): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -158,7 +159,7 @@ async function bindingOf(supabase: Supa, lexemeId: string): Promise<{ slug: stri
 export async function processLexeme(
   supabase: Supa,
   lexeme: { id: string; lemma: string; pos: string },
-  fetchImpl: FetchLike = fetch,
+  fetchImpl: FetchLike = sourceFetch,
 ): Promise<LexemeResult> {
   const base = { lexemeId: lexeme.id, lemma: lexeme.lemma };
   if (!ALLOWED_POS.has(lexeme.pos)) return { ...base, status: 'pos_not_supported' };
@@ -228,7 +229,7 @@ export async function processSplit(
   supabase: Supa,
   lexeme: { id: string; lemma: string; pos: string },
   jobId: string | null,
-  fetchImpl: FetchLike = fetch,
+  fetchImpl: FetchLike = sourceFetch,
 ): Promise<LexemeResult & { added: number }> {
   const base = { lexemeId: lexeme.id, lemma: lexeme.lemma, added: 0 };
   if (!SPLIT_POS.has(lexeme.pos)) return { ...base, status: 'pos_not_supported' };
@@ -285,7 +286,7 @@ export async function processSplit(
 export async function processAll(
   supabase: Supa,
   lexemes: Array<{ id: string; lemma: string; pos: string }>,
-  fetchImpl: FetchLike = fetch,
+  fetchImpl: FetchLike = sourceFetch,
   now: () => number = Date.now,
 ): Promise<LexemeResult[]> {
   const started = now();
@@ -297,7 +298,8 @@ export async function processAll(
     }
     try {
       results.push(await processLexeme(supabase, lexeme, fetchImpl));
-    } catch (e) {
+    } catch (e) { throwIfSourceDeferred();
+      if (isSourceDeferred(e)) throw e;
       results.push({ lexemeId: lexeme.id, lemma: lexeme.lemma, status: 'error',
         detail: e instanceof Error ? e.message : String(e) });
     }
@@ -311,7 +313,7 @@ export async function processAll(
 export async function processSplitJob(
   supabase: Supa,
   jobId: string,
-  fetchImpl: FetchLike = fetch,
+  fetchImpl: FetchLike = sourceFetch,
   now: () => number = Date.now,
 ): Promise<{ ok: boolean; added: number; has_more: boolean; results: LexemeResult[] }> {
   const { data, error } = await supabase.rpc('d10_naob_split_candidates_for_job_v1', {
@@ -329,7 +331,8 @@ export async function processSplitJob(
     let result: LexemeResult & { added?: number };
     try {
       result = await processSplit(supabase, lexeme, jobId, fetchImpl);
-    } catch (e) {
+    } catch (e) { throwIfSourceDeferred();
+      if (isSourceDeferred(e)) throw e;
       result = { lexemeId: lexeme.id, lemma: lexeme.lemma, status: 'error',
         detail: e instanceof Error ? e.message : String(e) };
     }
@@ -346,7 +349,7 @@ export async function processSplitJob(
 }
 
 if (import.meta.main) {
-  Deno.serve(async (request: Request) => {
+  Deno.serve(sourceHandler(async (request: Request) => {
     if (request.method !== 'POST') return json({ ok: false, error: 'Use POST' }, 405);
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
     if (!hasInternalSecretApiKey(request.headers.get('apikey'), Deno.env.get('SUPABASE_SECRET_KEYS')) &&
@@ -373,10 +376,10 @@ if (import.meta.main) {
       const results = await processAll(supabase, (lexemes ?? []) as any[]);
       return json({ ok: results.every((r) => r.status !== 'error'), worker: WORKER_NAME,
         processed: results.length, results });
-    } catch (e) {
+    } catch (e) { throwIfSourceDeferred();
       return json({ ok: false, worker: WORKER_NAME, error: e instanceof Error ? e.message : String(e) }, 500);
     }
-  });
+  }));
 }
 
 function json(payload: unknown, status = 200): Response {

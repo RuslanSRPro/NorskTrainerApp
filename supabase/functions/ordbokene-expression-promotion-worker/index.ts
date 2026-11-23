@@ -1,3 +1,4 @@
+import { unitIdentityKey } from '../_shared/unit-identity.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -206,9 +207,7 @@ serve(async (req) => {
     }
 
     for (const candidate of (candidates ?? []) as any[]) {
-      const normalizedKey = normalizeKey(
-        candidate.normalized_key ?? candidate.lemma,
-      );
+      const normalizedKey = unitIdentityKey(candidate.normalized_key ?? candidate.lemma);
 
       const tokens = tokenCount(candidate.lemma);
 

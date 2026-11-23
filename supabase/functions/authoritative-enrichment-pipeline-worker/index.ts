@@ -1,4 +1,5 @@
-﻿import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
+import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import type { EnrichmentInput } from './types.ts';
 import { runNaobPipeline, runOrdbokenePipeline } from './source-runners.ts';
@@ -807,7 +808,7 @@ async function promoteExpressionIfVerified(
 
 // ── Main handler ──────────────────────────────────────────────────────────────
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   try {
     if (req.method !== 'POST') {
       return json({ error: 'Method not allowed' }, 405);
@@ -865,7 +866,7 @@ serve(async (req) => {
       evidence,
       promotion,
     });
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return json({
       ok: false,
       worker: 'authoritative-enrichment-pipeline-worker',
@@ -873,7 +874,7 @@ serve(async (req) => {
       error: error instanceof Error ? error.message : String(error),
     }, 500);
   }
-});
+}));
 
 function validateInput(input: EnrichmentInput) {
   if (!input.item_type) {

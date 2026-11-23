@@ -1,3 +1,4 @@
+import { requestDeadline, sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { runHomographStep } from '../_shared/d10-homograph-cards.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -31,7 +32,7 @@ async function captureJobContentBefore(jobId: string, stage: string): Promise<vo
     const { data, error } = await supabase.rpc('d10_capture_job_content_before_v1', { p_job_id: jobId });
     if (error) console.warn('[content-versioning] capture failed', jobId, stage, error.message ?? error);
     else if (data === -1) console.warn('[content-versioning] capture returned -1', jobId, stage);
-  } catch (e) {
+  } catch (e) { throwIfSourceDeferred();
     console.warn('[content-versioning] capture threw', jobId, stage, e instanceof Error ? e.message : e);
   }
 }
@@ -79,7 +80,7 @@ async function resolveSurfaceProbes(jobId: string): Promise<{
         outcome = decision.outcome;
         pos = decision.pos;
         evidence = decision.evidence;
-      } catch (lookupError) {
+      } catch (lookupError) { throwIfSourceDeferred();
         outcome = 'retry';
         evidence = { query: word, error: lookupError instanceof Error ? lookupError.message : String(lookupError),
           version: 'd10_surface_probe_v1' };
@@ -145,7 +146,7 @@ function safeStringify(value: unknown): string {
     if (value instanceof Error) return value.message;
     if (typeof value === 'string') return value;
     return JSON.stringify(value, null, 2);
-  } catch {
+  } catch { throwIfSourceDeferred();
     return String(value);
   }
 }
@@ -153,7 +154,7 @@ function safeStringify(value: unknown): string {
 async function safeJson(response: Response) {
   try {
     return await response.json();
-  } catch (e) {
+  } catch (e) { throwIfSourceDeferred();
     return {
       ok: false,
       error: safeStringify(e),
@@ -194,7 +195,7 @@ type LexicalWorkerRunResult = {
   remaining: number;
 };
 
-async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> {
+async function runLexicalWorker(jobId: string, deadline: number): Promise<LexicalWorkerRunResult> {
   const batches = [];
   const warnings: string[] = [];
 
@@ -208,7 +209,7 @@ async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> 
     let workerResponse: Response;
 
     try {
-      workerResponse = await fetch(
+      workerResponse = await sourceFetch(
         `${SUPABASE_URL}/functions/v1/lexical-worker`,
         {
           method: 'POST',
@@ -219,10 +220,11 @@ async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> 
           body: JSON.stringify({
             limit: 20,
             job_id: jobId,
+            deadline_at: new Date(Math.min(deadline - 6000, Date.now() + 30000)).toISOString(),
           }),
         },
       );
-    } catch (fetchError) {
+    } catch (fetchError) { throwIfSourceDeferred();
       warnings.push(
         `lexical-worker request failed for job ${jobId} on round ${round}: ${safeStringify(
           fetchError,
@@ -231,7 +233,7 @@ async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> 
 
       try {
         await rpcOrThrow<number>('reset_stuck_source_checks', { p_job_id: jobId });
-      } catch (resetError) {
+      } catch (resetError) { throwIfSourceDeferred();
         console.error(
           'runLexicalWorker: reset_stuck_source_checks after fetch failure failed for job',
           jobId,
@@ -266,7 +268,7 @@ async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> 
 
       try {
         await rpcOrThrow<number>('reset_stuck_source_checks', { p_job_id: jobId });
-      } catch (resetError) {
+      } catch (resetError) { throwIfSourceDeferred();
         console.error(
           'runLexicalWorker: reset_stuck_source_checks after non-ok response failed for job',
           jobId,
@@ -295,10 +297,13 @@ async function runLexicalWorker(jobId: string): Promise<LexicalWorkerRunResult> 
       break;
     }
 
+    if (workerJson.budget_exhausted || workerJson.quota_deferred) {
+      return { batches, warnings, incomplete: true, remaining };
+    }
     if (!workerJson.claimed || workerJson.claimed === 0) {
       try {
         await rpcOrThrow<number>('reset_stuck_source_checks', { p_job_id: jobId });
-      } catch (resetError) {
+      } catch (resetError) { throwIfSourceDeferred();
         console.error(
           'runLexicalWorker: mid-loop reset_stuck_source_checks failed for job',
           jobId,
@@ -339,7 +344,7 @@ async function runSemanticAuditWorker(jobId: string) {
   const batches = [];
 
   for (let i = 0; i < 5; i++) {
-    const workerResponse = await fetch(
+    const workerResponse = await sourceFetch(
       `${SUPABASE_URL}/functions/v1/semantic-audit-worker`,
       {
         method: 'POST',
@@ -395,7 +400,7 @@ async function callFamilyWorker(name: string, payload: Record<string, unknown>, 
   detail: Record<string, unknown>;
 }> {
   try {
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
+    const response = await sourceFetch(`${SUPABASE_URL}/functions/v1/${name}`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
@@ -413,7 +418,7 @@ async function callFamilyWorker(name: string, payload: Record<string, unknown>, 
         ? { http_status: response.status }
         : { http_status: response.status, body: safeStringify(json).slice(0, 2000) },
     };
-  } catch (workerError) {
+  } catch (workerError) { throwIfSourceDeferred();
     return { ok: false, json: null, detail: { error: safeStringify(workerError).slice(0, 2000) } };
   }
 }
@@ -440,7 +445,7 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
     });
     if (error) throw error;
     page = data;
-  } catch (pageError) {
+  } catch (pageError) { throwIfSourceDeferred();
     console.error('job-orchestrator: family dictionary roots failed for job', jobId, safeStringify(pageError));
     return { processed: 0, remaining: 0, roots: [] };
   }
@@ -466,7 +471,7 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
           p_ok: result.ok,
           p_detail: result.detail,
         });
-      } catch (recordError) {
+      } catch (recordError) { throwIfSourceDeferred();
         console.error('job-orchestrator: family dictionary record failed for job', jobId, safeStringify(recordError));
       }
       if (!result.ok) console.warn('job-orchestrator: family dictionary step failed for root', jobId, root.lemma, safeStringify(result.detail));
@@ -487,7 +492,7 @@ async function runFamilyDictionaryStep(jobId: string): Promise<{
             ? { status: answer?.status ?? null, bind: answer?.bind ?? null }
             : result.detail,
         });
-      } catch (recordError) {
+      } catch (recordError) { throwIfSourceDeferred();
         console.error('job-orchestrator: family NAOB record failed for job', jobId, safeStringify(recordError));
       }
       if (!result.ok) console.warn('job-orchestrator: family NAOB step failed for root', jobId, root.lemma, safeStringify(result.detail));
@@ -518,7 +523,7 @@ async function rpcOrThrow<T = unknown>(
   return result.data as T;
 }
 
-serve(async (req) => {
+serve(sourceHandler(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', {
       headers: corsHeaders,
@@ -537,6 +542,7 @@ serve(async (req) => {
     // pipeline-supervisor sets this after family injection failed 3 times for
     // the job: the job continues without new family members, and the skipped
     // step is listed in the final needs_manual_review report.
+    const sourceDeadline = requestDeadline(body.deadline_at, 37000);
     const skipFamilyInjection = body.skip_family_injection === true;
     // D10 stage D2: lets pipeline-supervisor or a manual call skip second cards.
     const skipHomographCards = body.skip_homograph_cards === true;
@@ -699,10 +705,12 @@ serve(async (req) => {
           warnings: lexicalWarnings,
           incomplete: orchestratorIncomplete,
           remaining: sourceChecksRemaining,
-        } = await runLexicalWorker(jobId);
+        } = await runLexicalWorker(jobId, sourceDeadline);
 
-        if (orchestratorIncomplete) {
+        if (orchestratorIncomplete || Date.now() >= sourceDeadline - 8000) {
           processedJobs.push({
+            budget_exhausted: Date.now() >= sourceDeadline - 8000,
+            quota_deferred: lexicalBatches.some((b:any) => Number(b?.quota_deferred) > 0),
             job_id: jobId,
             lexical_batches: lexicalBatches,
             lexical_warnings: lexicalWarnings.length ? lexicalWarnings : undefined,
@@ -754,7 +762,7 @@ serve(async (req) => {
               p_job_id: jobId,
             },
           );
-        } catch (expandError) {
+        } catch (expandError) { throwIfSourceDeferred();
           // Не роняем весь job из-за сбоя этого не-критичного шага —
           // просто логируем и идём дальше без расширения на этом тике;
           // если это временный сбой, следующий тик подхватит остаток
@@ -827,7 +835,7 @@ serve(async (req) => {
           if (gray && (gray.created > 0 || gray.linked > 0)) {
             console.log('job-orchestrator: grey POS clone cards', jobId, safeStringify(gray));
           }
-        } catch (grayError) {
+        } catch (grayError) { throwIfSourceDeferred();
           console.error(
             'job-orchestrator: grey POS clone step failed for job',
             jobId,
@@ -880,7 +888,7 @@ serve(async (req) => {
                 typeof familyPage.has_more !== 'boolean') {
               throw new Error(`FAMILY_INJECTION_INVALID_RESPONSE:${safeStringify(familyPage)}`);
             }
-          } catch (familyError) {
+          } catch (familyError) { throwIfSourceDeferred();
             processedJobs.push({
               job_id: jobId,
               promoted_count: promotedCount,
@@ -916,13 +924,13 @@ serve(async (req) => {
             homograph = await runHomographStep(
               (name, args) => supabase.rpc(name, args),
               async (url) => {
-                const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+                const response = await sourceFetch(url, { signal: AbortSignal.timeout(8000) });
                 if (!response.ok) throw new Error(`HTTP_${response.status}`);
                 return response.json();
               },
               jobId,
             );
-          } catch (homographError) {
+          } catch (homographError) { throwIfSourceDeferred();
             console.error(
               'job-orchestrator: homograph step failed for job',
               jobId,
@@ -955,7 +963,7 @@ serve(async (req) => {
         if (!skipHomographCards) {
           let naobSplit: { added?: number; has_more?: boolean; results?: unknown } | null = null;
           try {
-            const response = await fetch(`${SUPABASE_URL}/functions/v1/naob-forms-worker`, {
+            const response = await sourceFetch(`${SUPABASE_URL}/functions/v1/naob-forms-worker`, {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
@@ -969,7 +977,7 @@ serve(async (req) => {
               console.error('job-orchestrator: NAOB division failed for job', jobId, safeStringify(naobSplit));
               naobSplit = null;
             }
-          } catch (naobError) {
+          } catch (naobError) { throwIfSourceDeferred();
             console.error('job-orchestrator: NAOB division failed for job', jobId, safeStringify(naobError));
           }
           if (naobSplit && (Number(naobSplit.added ?? 0) > 0 || naobSplit.has_more === true)) {
@@ -1120,7 +1128,7 @@ serve(async (req) => {
         headers: corsHeaders,
       },
     );
-  } catch (error) {
+  } catch (error) { throwIfSourceDeferred();
     return Response.json(
       {
         ok: false,
@@ -1132,4 +1140,4 @@ serve(async (req) => {
       },
     );
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { throwIfSourceDeferred } from '../_shared/source-request.ts';
 import type {
   AuthoritativeRelationCandidate,
   SourceCheck,
@@ -146,6 +147,19 @@ export async function processSourceCheck(
       });
       if (error) console.warn('lexical-worker: Lexin cache write failed', check.query, error.message);
     },
+  }, async (payload, articleId) => {
+    const { error } = await supabase.rpc('save_ordbokene_article_cache', {
+      p_article_id: Number(articleId), p_dictionary_code: 'bm',
+      p_lemma: payload.lemmas?.[0]?.lemma ?? check.query,
+      p_word_class: payload.word_class ?? null, p_payload: payload,
+    });
+    if (error) throw new Error('ORDBOKENE_EXPRESSION_CACHE_WRITE_FAILED: ' + error.message);
+    const { data: stored, error: readError } = await supabase.from('ordbokene_article_cache')
+      .select('payload,fetched_at').eq('article_id', Number(articleId)).eq('dictionary_code', 'bm').single();
+    if (readError || !stored?.payload) throw new Error('ORDBOKENE_EXPRESSION_CACHE_READ_FAILED');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(stored.payload)));
+    return { fetched_at: stored.fetched_at,
+      json_sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') };
   });
   // D10 15.10.2026: a failed lookup (source down) and an outage-fallback
   // result (articles fetched by known numbers, not a real search) no longer
@@ -154,6 +168,7 @@ export async function processSourceCheck(
   const outageFallback = Boolean((result.evidence as any)?.raw_preview?.lookup_fallback);
   if (result.status !== 'failed' && !outageFallback) await saveLookupCache(supabase, check, result);
 
+  throwIfSourceDeferred();
   const evidence = {
     ...sanitizeEvidence(result.evidence),
 
