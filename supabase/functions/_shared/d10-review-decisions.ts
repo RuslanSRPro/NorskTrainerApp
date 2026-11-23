@@ -35,6 +35,15 @@ export const ENRICHMENT_REVIEW_CODES: readonly string[] = [
   // D10 11.11.2026 (agreed after 442): an expression no dictionary confirmed as a whole unit and without an own
   // explanation is not translated by AI (rule of 09.11) - a decision about that expression, not a job failure.
   'AI_EXPRESSION_OWN_DEFINITION_REQUIRED',
+  // C-1123-12 (23.11.2026, query 665: kjenne noun, and an expression in the bli jobs of 23.11 morning): the AI review
+  // decisions that ai-enrichment-worker already retried once in the same call (REVIEW_RETRY_REASONS) were not in this
+  // list, so the batch worker counted them as a permanent error -> "1 enrichment items failed". They are a decision
+  // about one card (the word is marked for review, the translation of an example-only rejection is kept), not a
+  // failure of the job - recorded as no data / ai_review_rejected like the codes above.
+  'AI_EXAMPLE_REVIEW_REJECTED',
+  'AI_SENSE_AMBIGUOUS',
+  'AI_SENSE_REF_UNKNOWN',
+  'AI_MAIN_SENSE_UNDETERMINED',
 ];
 
 export const ENRICHMENT_REVIEW_PATTERN = new RegExp(ENRICHMENT_REVIEW_CODES.join('|'));

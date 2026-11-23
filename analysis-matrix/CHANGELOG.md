@@ -1835,3 +1835,16 @@
   ("bli av med") retried ~1 min later. Seen too, to check in the gap review: NAOB proof of "bli av" points to the
   article "noen", of "bli med barn" to "jente" (expression found inside another article).
 - If timeouts stay: next step is a deadline inside ai-enrichment-worker (no in-call retry when the time is short).
+
+## 2026-11-23 C-1123-12 — an AI review decision is not a job failure
+- Query 665 (kjenne 18:50, e83eb209): `authoritative_ai_fallback` of the card kjenne (noun) ended `failed /
+  permanent_batch_error` with AI_EXAMPLE_REVIEW_REJECTED ("wrong indefinite article for this neuter noun") -> the job
+  report "1 enrichment items failed"; the same code in the expression chain of the bli jobs of the morning.
+- Cause: the review decisions that ai-enrichment-worker retries once in the same call (REVIEW_RETRY_REASONS) were
+  missing in `ENRICHMENT_REVIEW_CODES` (`_shared/d10-review-decisions.ts`), the batch worker read them as a permanent
+  error. Added AI_EXAMPLE_REVIEW_REJECTED, AI_SENSE_AMBIGUOUS, AI_SENSE_REF_UNKNOWN, AI_MAIN_SENSE_UNDETERMINED: outcome
+  no data / ai_review_rejected, the card stays marked for review (problem list), the job is not "with failures".
+- Test `d10-review-decisions` 5/5 (+1). Deploy: job-enrichment-batch-worker, job-completion-auditor, ai-enrichment-worker.
+- Kjenne 18:50 vs 18:12: job 9 min (was 16), expression AI 2.7 min (was 10); one part of 3 still timed out once ->
+  next: a deadline inside ai-enrichment-worker (no in-call retry when time is short). For the gap review: the noun card
+  "kjenne" itself looks doubtful.

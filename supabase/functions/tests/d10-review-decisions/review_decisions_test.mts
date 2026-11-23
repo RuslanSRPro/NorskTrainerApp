@@ -41,3 +41,12 @@ test('function words: rejected by design, neither review nor blocker', () => {
   assert.equal(rd.isGateReviewItem(fw), false);
   assert.equal(rd.isFunctionWordItem(gate('function_word_pronoun')), false, 'only when rejected');
 });
+
+test('C-1123-12: AI review decisions retried once in the call are review, not a job failure', () => {
+  for (const s of ['{"error":"AI_EXAMPLE_REVIEW_REJECTED","review_reason":"wrong indefinite article"}',
+    'AI_SENSE_AMBIGUOUS', 'AI_SENSE_REF_UNKNOWN 3:1', 'AI_MAIN_SENSE_UNDETERMINED'])
+    assert.equal(rd.ENRICHMENT_REVIEW_PATTERN.test(s), true, s);
+  // real failures stay failures
+  for (const s of ['The signal has been aborted', 'HTTP 503 high demand', 'AI_IDENTITY_MISSING'])
+    assert.equal(rd.ENRICHMENT_REVIEW_PATTERN.test(s), false, s);
+});
