@@ -178,7 +178,11 @@ const NAOB_BATCH_TIMEOUT_MS = 40000;
 // enrichmentWorkerPageLimit) = parallel calls of 5. Was 8: a call of 8 stood at
 // the 40 s limit (ta 37 s max; gå 391a22d6: timeouts "signal has been aborted"
 // -> batch split 8 -> 4). 5 per call = ~18-20 s.
-const AI_EXPRESSION_CALL_SIZE = 5;
+// C-1123-11 (agreed 23.11.2026, query 663, job kjenne 8247449e): calls of 5 expressions took over 40 s (generation +
+// review + the in-call retry of a rejected example) -> "signal has been aborted", the whole call (also the expressions
+// already done) went to retry, 10 minutes of retries with a pause each. 3 per call stays inside 40 s; the parts still
+// run in parallel, so the page (10) costs about the same time.
+const AI_EXPRESSION_CALL_SIZE = 3;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body, null, 2), {

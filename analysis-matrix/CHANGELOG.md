@@ -1822,3 +1822,16 @@
 - Seen in the same runs (not changed here): first time-budget yield works (source-checkpoint, budget_exhausted);
   expression AI 55 s for ONE item (Gemini slow, retried, then ok); stage2-synonyms statement timeout 57014 (12:24 job,
   retried ok); one expression with permanent_batch_error in the morning jobs.
+
+## 2026-11-23 C-1123-11 — expression AI retries (job kjenne 8247449e) and orchestrator deadline
+- Query 663: the expression AI chain ran 18:17-18:27 (10 of 16 minutes of the job): the first two pages timed out
+  ("signal has been aborted", 40 s per call) - each call of 5 expressions does generation + review + the in-call retry
+  of a rejected example; a timeout has no item attribution, so all its expressions (also the ones already done) went to
+  retry in smaller batches, each with a pause (~1 min per step). Not review rejections: those close in the same call.
+- `job-enrichment-batch-worker`: AI expressions per call 5 -> 3 (parts still in parallel; page 10 = 3+3+3+1).
+- `pipeline-supervisor`: orchestrator deadline 37 s -> 32 s (query 660: orchestrator steps with source checks took
+  42-47 s - it does its own work after the checks).
+- Query 664: the 1-2 min wait with "source_checks_remaining = 1" (bli e8b29cad) was one NAOB expression check
+  ("bli av med") retried ~1 min later. Seen too, to check in the gap review: NAOB proof of "bli av" points to the
+  article "noen", of "bli med barn" to "jente" (expression found inside another article).
+- If timeouts stay: next step is a deadline inside ai-enrichment-worker (no in-call retry when the time is short).

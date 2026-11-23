@@ -1146,7 +1146,9 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
   if (state.stage === 'orchestrator') {
     const result = await callWorker('job-orchestrator', {
       job_id: jobId,
-      deadline_at: new Date(Date.now() + 37000).toISOString(),
+      // C-1123-11 (query 660: orchestrator steps with source checks took 42-47 s): the orchestrator does its own work
+      // after the source checks, so it gets 32 s (was 37 s) to stay inside the 45 s worker wait
+      deadline_at: new Date(Date.now() + 32000).toISOString(),
       // C-1114-03: in stage 1 the family step waits for stage 2
       ...(state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1 ||
           state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] === 1 ||
