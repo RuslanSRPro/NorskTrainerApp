@@ -2014,3 +2014,13 @@
   write fails, old behaviour. Answer has `error_recorded`.
 - Syntax checked; no unit test (module imports the Supabase client by URL). Deploy: lexical-worker. Next run: the
   real NAOB error of such expressions in lexeme_source_checks.error_message (error_code worker_error).
+
+## 2026-11-24 C-1123-24 — NAOB search answering 404 = no hits, not a failed expression check
+- Found by C-1123-23 (697, job 48e0229b): NAOB checks of "gjøre seg godt av", "gjøre seg klar", "gjøre seg til
+  gode" failed with worker_error "HTTP 404" on every attempt (deterministic) -> retries with backoff kept the job in
+  source checks, then failed -> check_incomplete. Cause: `naob-expression-proof.ts` searches NAOB by the parent word
+  and by the whole phrase through `fetchText`, which throws on any non-2xx; 404 there means no hits.
+  ("sette seg inn i" NAOB_EXPRESSION_FRESH_PAGE_REQUIRED succeeded on retry - transient, not changed.)
+- `naobSearchOrEmpty`: 404 -> empty page (no candidates / no listing), both searches; any other status and network
+  errors stay errors (retry). Result for such expressions: no NAOB proof (found = false), not a failed check.
+- Test: new `tests/naob-search-404.test.mts` 4/4 (esm.sh stubbed like the read-preview tests). Deploy: lexical-worker.

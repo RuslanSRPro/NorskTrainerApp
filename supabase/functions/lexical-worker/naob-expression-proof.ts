@@ -7,6 +7,14 @@ import { parseNaobSearch, parseNaobArticle } from '../_shared/d10-naob-forms.ts'
 import { fetchText } from '../verification/adapters/shared.ts';
 
 // Old glosses locate candidate pages only. Confirmation uses the refreshed page.
+// C-1123-24 (query 697: "gjøre seg godt av / klar / til gode" NAOB checks failed with "HTTP 404"): a NAOB search that
+// answers 404 means "no hits", not a failed check - the search reads as an empty page (no candidates) and the proof
+// goes on. Every other HTTP status / network error stays an error, as before.
+export async function naobSearchOrEmpty(search: (url: string) => Promise<string>, url: string): Promise<string> {
+  try { return await search(url); }
+  catch (e) { if (e instanceof Error && /^HTTP 404$/.test(e.message)) return ''; throw e; }
+}
+
 export async function refreshNaobExpressionProof(db: any, expression: string, jobId: string, knownSlugs: string[] = [], parentSearch: (url:string)=>Promise<string> = fetchText) {
   const { data: job, error: jobError } = await db.from('lexeme_processing_jobs')
     .select('created_at').eq('id', jobId).single();
@@ -22,7 +30,7 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
   }
   // Candidate discovery is not proof: each page still must be refreshed and match its own anchored unit.
   if (!slugs.size) for (const parent of expressionParentQueries(expression)) {
-    const html=await parentSearch(`https://naob.no/s%C3%B8k?q=${encodeURIComponent(parent)}`);
+    const html=await naobSearchOrEmpty(parentSearch,`https://naob.no/s%C3%B8k?q=${encodeURIComponent(parent)}`);
     const article=parseNaobArticle(html);
     if(article.status==='ok'&&article.headword===parent&&['verb','adjektiv'].includes(article.pos??'')) {slugs.add(parent);continue;}
     const listing=parseNaobSearch(html);
@@ -89,7 +97,7 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
   // Whole-phrase search only locates candidate articles. Up to three real pages
   // are read through the same fresh-cache loader, without Edge->Edge calls.
   if (!records.length && !usage.length) {
-    const listing=parseNaobSearch(await parentSearch(`https://naob.no/s%C3%B8k?q=${encodeURIComponent(bare)}`));
+    const listing=parseNaobSearch(await naobSearchOrEmpty(parentSearch,`https://naob.no/s%C3%B8k?q=${encodeURIComponent(bare)}`));
     for(const entry of listing.entries.filter(e=>!slugs.has(e.slug)).slice(0,3)) {
       const loaded=await fetchOrLoadNaobArticle({supabase:db,naobSlug:entry.slug,forceRefresh:false,freshSince:job.created_at});
       const {data:page,error}=await db.from('naob_article_cache').select('html,url,fetched_at')
