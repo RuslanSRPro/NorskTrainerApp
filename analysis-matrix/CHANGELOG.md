@@ -2001,3 +2001,16 @@
   expected, else exception, nothing changed); old texts in private.d10_duplicate_policy_backup_v1
   (key ...:c1123_22_before). Display only.
 - Syntax checked; device check in the next run's progress window.
+
+## 2026-11-24 C-1123-23 — a source check that throws gets the normal error path with its real message
+- Found (696, job 32e8fa69): NAOB checks of "holde hodet over vannet" and "den åpne dørs politikk" ended
+  `failed` "Check stayed in processing status past timeout and reached max_attempts after reset; giving up" ->
+  problem row check_incomplete; all other sources answered. In `lexical-worker` a thrown error (not time budget /
+  quota) left the check 'processing'; only the 2-minute stale reset (reset_stuck_source_checks, +1 attempt) moved
+  it on, the error repeated until max_attempts, and the real message was only in the worker answer (not stored).
+- `lexical-worker/index.ts`: such an error now calls `update_lexeme_source_check_status(p_status 'error',
+  error_code 'worker_error', real message)` -> retry with backoff / failed at max_attempts - only while the check is
+  still this worker's claim (status processing, updated_at = claim stamp, as d10_release_source_budget_v1). If the
+  write fails, old behaviour. Answer has `error_recorded`.
+- Syntax checked; no unit test (module imports the Supabase client by URL). Deploy: lexical-worker. Next run: the
+  real NAOB error of such expressions in lexeme_source_checks.error_message (error_code worker_error).

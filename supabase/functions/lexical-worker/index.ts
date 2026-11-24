@@ -228,6 +228,24 @@ Deno.serve(async (req) => {
           }
           await release(claimed.slice(index)); budgetExhausted = true; break;
         }
+        // C-1123-23 (query 696: NAOB checks of 2 expressions ended "stayed in processing past timeout ... giving up"):
+        // an error thrown here left the check 'processing'; only the 2-minute stale reset moved it on (+1 attempt), the
+        // same error repeated until max_attempts and the real error was never stored. Now the check gets the usual
+        // error path at once (update_lexeme_source_check_status 'error': retry with backoff, failed at max_attempts)
+        // with the real message - only while it is still this worker's claim (status processing, same claim stamp).
+        const message = err instanceof Error ? err.message : String(err);
+        let recorded = false;
+        try {
+          const { data: current } = await supabase.from('lexeme_source_checks')
+            .select('status, updated_at').eq('id', check.id).maybeSingle();
+          if (current?.status === 'processing' && Date.parse(String(current.updated_at)) === Date.parse(String(check.claimed_at))) {
+            const { error: recordError } = await supabase.rpc('update_lexeme_source_check_status', {
+              p_check_id: check.id, p_status: 'error', p_error_code: 'worker_error',
+              p_error_message: message.slice(0, 1000),
+            });
+            recorded = !recordError;
+          }
+        } catch { /* keep the old behaviour: the stale reset moves the check on */ }
         results.push({
           duration_ms: Date.now() - startedAt,
           id: check.id,
@@ -236,7 +254,8 @@ Deno.serve(async (req) => {
           source: check.source,
           query: check.query,
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: message,
+          error_recorded: recorded,
         });
       }
     }
