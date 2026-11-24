@@ -1946,3 +1946,17 @@
 - Other sources from 687 (next): NAOB page cache rewrites identical HTML on every fresh fetch (counts are
   cumulative since a stats reset - not proven twice per job); problem-card refresh every 5 min (mean 3.4 s before
   C-1123-15, 7.1 s now) and synonym maintenance every 5 min (1.9 s, writes) during analysis -> C-1123-19/20.
+
+## 2026-11-24 C-1123-19 — background cron jobs quiet during analysis; problem-card refresh at night
+- Agreed 24.11 (user): pause background cron jobs while a text analysis runs; the problem list is refreshed for
+  the analysed cards at job end (existing `d10_problem_cards_refresh_job_v1`) and in full at night only.
+- Migration `20261124180000_d10_cron_quiet_during_analysis_v1.sql` (applied by query 690):
+  `private.d10_analysis_active_v1()` = supervisor stage not done/needs_manual_review and updated < 30 min ago, or
+  a job < 10 min old without a supervisor row. `d10-problem-cards-refresh`: schedule */5 01-03 UTC (36 steps of
+  300 cards per night, a full cycle needs ~17), skipped while active. `d10-synonym-bm-tick` (after-analysis
+  synonym maintenance; whole-base walk already off): same schedule, skipped while active. Functions unchanged; the
+  live command is read and only wrapped (live schedule was */5, migrations had */2 - changed by hand earlier);
+  unexpected command -> exception, nothing changed. Old schedule/command saved in
+  `private.d10_cron_command_backup_v1`; rollback query at the end of the migration file.
+- Not tested on a DB copy (no access); guarded. Check: the SELECT at the end of the migration shows the new
+  schedule/commands; then cron.job_run_details during the next analysis (687/686 section 2).
