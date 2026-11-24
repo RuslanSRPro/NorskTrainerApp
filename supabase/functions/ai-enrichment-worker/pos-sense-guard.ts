@@ -889,7 +889,9 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
         provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: row.reason,
         example_target:exampleTargetEvidence(input),
-        highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported), reviewed_at: new Date().toISOString(),
+        highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported,
+          { code_error: targetHighlightError(input), model_verdict: row.highlights_supported, model_reason: row.reason }),
+        reviewed_at: new Date().toISOString(),
         approved_proposal: {context: JSON.parse(input.context), missing: [...input.missing],
           answer: JSON.parse(JSON.stringify(input.answer))} });
     }

@@ -1861,3 +1861,56 @@
 - Checked: the answer text is retryable (`isResidueRetryable`) and not a review decision (`ENRICHMENT_REVIEW_PATTERN`).
   An item deferred 3 times in a row would end as failed (the usual attempt limit) - not expected: the next call is
   smaller and its retry fits. Deploy: ai-enrichment-worker.
+
+## 2026-11-23 C-1123-14 — which example a card shows (one sentence once, translated first)
+- Migration `20261123200000_d10_example_display_rule_v1.sql`: new body of `get_lexeme360_examples_v1` (same signature
+  and columns, top 3 per card/expression). Read rule only, no data changed or deleted.
+- The same sentence (case and spaces ignored) is shown once - the best row wins. Found by 669: 122 sentences stored
+  twice (mostly ordbokene + ai_fallback); the card showed the untranslated source copy first and the AI copy below.
+- Only translated examples are shown; an example without a Ukrainian translation is a failed translation and is shown
+  only when the card/expression has no translated example at all (670: 466 such cards, unchanged on screen).
+- Order: expression - 1 Lexin with proof (`d10_example_evidence_v1`/`source_extracted`), 2 AI accepted by
+  `d10_expression_review_v2`, 3 other source examples, 4 other AI; card - 1 Lexin, 3 other sources, 4 AI; then newest
+  (`updated_at`). 671: Lexin with proof has a translation only in 2 of 146 rows, so for now the reviewed AI example
+  leads on expressions.
+- Not here: problem-list mark "example without translation" (C-1123-15, 1065 of 3512 cards by 670); writing the
+  translation into the source example instead of a new AI row (after C-1123-15). 669 C ("se ..." glosses, 4128) is
+  not a defect: `gloss_type='reference'`, used by the family worker, skipped by the AI reader.
+
+## 2026-11-23 C-1123-15 — problem list: examples without a Ukrainian translation
+- Migration `20261123210000_d10_problem_example_translation_v1.sql` (applied by query 674, check 675). Guard: stops
+  without changes if refresh_step/refresh_job do not write through `d10_problem_cards_apply_v1`.
+- Cache `private.d10_problem_cards_cache_v1` + `no_translated_example` (examples exist, none translated - enrichment
+  is made for this: AI writes one translated example; 670: 466 cards) and `untranslated_sentences` (a translated
+  example exists, another sentence has no translated copy; 670: 599). By design (agreed 23.11): a card has ONE main
+  example, reviewed (retry, else problem list); other dictionary sentences are not translated and are hidden by
+  C-1123-14. The mark is information only; translating all source examples (proposed as C-1123-16) is cancelled -
+  it would repeat the existing review with the same reviewers (words Gemini / OpenAI retry, expressions OpenAI). Computed by new `chunk_v2` inside the existing
+  `d10-problem-cards-refresh` step via `apply_v1` - no new cron job; `chunk_v1` kept unused.
+- `d10_problem_cards_v4` / `count_v3` (old app builds): old list only. New `d10_problem_cards_v5(limit, offset, group)`
+  and `d10_problem_cards_count_v4(group)`: 'main' = old problems + no_translated_example (re-run allowed),
+  'sentences' = only untranslated_sentences.
+- App: `services/api.ts` uses v5/count_v4; `reading.tsx` shows the two marks and a collapsed read-only group
+  "some examples without translation" (not in the button counter, no re-run). Order: migration first, then the app.
+  Type check could not run on the PC (tsc out of memory) - the app build shows errors, if any.
+
+## 2026-11-24 C-1123-16 — diagnostics: why a highlight stays pending, where the step time goes (no behaviour change)
+- Found (677-682): after 23.11 16:45 kjenne etter / kjenne på seg / kjenne ut og inn / bli til are highlight_pending in
+  every job although the example is written again each time (ai_example_written) and repair runs; the reason was
+  stored nowhere (pending = status + version 0 only; worker answer in the ledger cut at 2000 chars). Steps still
+  take 42-56 s although the worker deadline is 32/37 s (source-checkpoint success with budget_exhausted; one
+  orchestrator abort at 45 s) - not known whether the worker answers late or the supervisor spends the time.
+- `_shared/example-highlights.ts`: `highlightReview(answer, supported, diagnostic?)` adds, only when pending,
+  `diagnostic` {source fragments|code_check|model_review, fragment_error, code_error, model_verdict, model_reason,
+  proposed_nb/uk}; `reviewedHighlights` stores it as `example_highlights.pending_reason` (+ `repair`). Status,
+  version 0 and rendering unchanged (renderers need version 1).
+- `expression-ai.ts`, `pos-sense-guard.ts`: pass the model highlight verdict/reason and the code check error.
+- `ai-enrichment-worker/index.ts`: `repairAcceptedHighlights(inputs, failures?)` returns a trace per unrepaired ref
+  (literal alignment skipped/rejected, model repair proposal/skip/review decision, error); kept in
+  `highlight_review.repair` of the review -> `pending_reason.repair`. Decisions unchanged.
+- `pipeline-supervisor`: step log `result.worker_calls` [{worker, started_at (from step start), ms, deadline_ms,
+  over_deadline_ms, status, timeout}], per job (jobs of a tick run in parallel), at most 12 per step.
+- Tests: new `tests/highlight-pending-reason.test.mts` 5/5; the other 30 test files give the same result as before
+  the change (pre-existing failures: expression-rewrite-v2 1, lexin-check-english 3, naob-expression-proof 1 - not
+  analysed). Syntax of changed files checked; full type check not possible on the PC. Deploy: ai-enrichment-worker,
+  pipeline-supervisor (+ lexin-example-translation-worker for the reason on Lexin examples). Read: query 683.

@@ -91,7 +91,9 @@ ${noDefinitionNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_q
     const evidence = { version: QUALITY_VERSION, status: ok ? 'accepted' : 'rejected', provider: 'openai', model,
       effort: 'low', policy_version: EXPRESSION_POLICY, reason: exampleTargetError(input) ?? v?.reason ?? 'missing_or_mismatched_verdict',
       checks: v ?? null, example_target:exampleTargetEvidence(input),
-      highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : v?.highlights), reviewed_at: new Date().toISOString(),
+      highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : v?.highlights,
+        { code_error: targetHighlightError(input), model_verdict: v?.highlights, model_reason: v?.example_reason || v?.reason }),
+      reviewed_at: new Date().toISOString(),
       approved_proposal: { context: JSON.parse(input.context), missing: [...input.missing], answer: input.answer } };
     if (ok) accepted?.(input.ref, evidence); else rejected?.(input.ref, evidence);
   }

@@ -494,6 +494,21 @@ function safeStringify(value: unknown): string {
   }
 }
 
+// C-1123-16 (diagnostics only): the worker calls of the current step of each job (jobs of a tick run in parallel,
+// so per job id). processJobForTick resets it before a step and writes it into the step log as worker_calls.
+const stepWorkerCalls = new Map<string, Array<Record<string, unknown>>>();
+function recordWorkerCall(name: string, payload: Record<string, unknown>, startedAt: number, status: number,
+  timedOut: boolean): void {
+  const jobId = typeof payload.job_id === 'string' ? payload.job_id : null;
+  const calls = jobId ? stepWorkerCalls.get(jobId) : undefined;
+  if (!calls || calls.length >= 12) return;
+  const endedAt = Date.now();
+  const deadline = Date.parse(String(payload.deadline_at ?? ''));
+  calls.push({ worker: name, started_at: startedAt, ms: endedAt - startedAt,
+    deadline_ms: Number.isFinite(deadline) ? deadline - startedAt : null,
+    over_deadline_ms: Number.isFinite(deadline) ? endedAt - deadline : null, status, timeout: timedOut });
+}
+
 async function callWorker(
   name: string,
   payload: Record<string, unknown>,
@@ -501,6 +516,7 @@ async function callWorker(
 ): Promise<WorkerCallResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const callStartedAt = Date.now();
 
   try {
     const response = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
@@ -522,12 +538,14 @@ async function callWorker(
       data = { raw: text };
     }
 
+    recordWorkerCall(name, payload, callStartedAt, response.status, false);
     return {
       ok: response.ok && data?.ok !== false,
       status: response.status,
       data,
     };
   } catch (fetchError) {
+    recordWorkerCall(name, payload, callStartedAt, 0, true);
     return {
       ok: false,
       status: 0,
@@ -1976,12 +1994,16 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         if (renewError) break;
       }
       const startedAt = Date.now();
+      stepWorkerCalls.set(jobId, []);
       let result: Record<string, unknown>;
       try {
         result = await processOneStep(jobId);
       } catch (stepError) {
         result = { job_id: jobId, error: safeStringify(stepError) };
       }
+      // C-1123-16: worker calls of this step, start relative to the step start (diagnostics only)
+      const workerCalls = (stepWorkerCalls.get(jobId) ?? []).map(c => ({ ...c, started_at: Number(c.started_at) - startedAt }));
+      stepWorkerCalls.delete(jobId);
       steps.push(result);
       log.push({
         job_id: jobId, tick_id: tickId, step_no: stepNo,
@@ -1991,7 +2013,7 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         classification: typeof result.classification === 'string' ? result.classification : null,
         processed: Number.isFinite(Number(result.processed)) ? Number(result.processed)
           : Number.isFinite(Number(result.items_checked)) ? Number(result.items_checked) : null,
-        result: compactResult(result),
+        result: workerCalls.length ? { ...compactResult(result), worker_calls: workerCalls } : compactResult(result),
       });
       if (!continueAfterStep(result)) break;
       if (result.orchestrator_incomplete === true) {

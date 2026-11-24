@@ -32,11 +32,27 @@ export function proposalHighlights(answer: any) {
   return { version: 1, nb: { text: nb, fragments: answer.example_highlights_nb },
     uk: { text: uk, fragments: answer.example_highlights_uk } };
 }
-export function highlightReview(answer: any, supported: unknown) {
+// C-1123-16: why highlights stay pending - diagnostics only, no decision reads these fields.
+export type HighlightDiagnosticInput = { code_error?: string | null; model_verdict?: unknown; model_reason?: unknown };
+export function highlightReview(answer: any, supported: unknown, diagnostic: HighlightDiagnosticInput = {}) {
   let valid = false;
-  try { proposalHighlights(answer); valid = true; } catch { /* malformed highlights remain pending */ }
-  return { status: supported === true && valid ? 'accepted' : 'pending',
-    reason: !valid ? 'invalid_fragments' : supported === true ? '' : 'review_rejected' };
+  let fragmentError: string | null = null;
+  try { proposalHighlights(answer); valid = true; } catch (e) { /* malformed highlights remain pending */
+    fragmentError = e instanceof Error ? e.message : String(e); }
+  const status = supported === true && valid ? 'accepted' : 'pending';
+  return { status, reason: !valid ? 'invalid_fragments' : supported === true ? '' : 'review_rejected',
+    ...(status === 'pending' ? { diagnostic: pendingHighlightDiagnostic(answer, fragmentError, diagnostic) } : {}) };
+}
+function pendingHighlightDiagnostic(answer: any, fragmentError: string | null, d: HighlightDiagnosticInput) {
+  const text = (v: unknown) => typeof v === 'string' && v.trim() ? v.slice(0, 400) : null;
+  const list = (v: unknown) => Array.isArray(v) ? v.slice(0, 16).map(x => typeof x === 'string' ? x.slice(0, 120) : x) : null;
+  return {
+    source: fragmentError ? 'fragments' : d.code_error ? 'code_check' : 'model_review',
+    fragment_error: fragmentError, code_error: d.code_error ?? null,
+    model_verdict: typeof d.model_verdict === 'boolean' ? d.model_verdict : null,
+    model_reason: text(d.model_reason),
+    proposed_nb: list(answer?.example_highlights_nb), proposed_uk: list(answer?.example_highlights_uk),
+  };
 }
 export function reviewedHighlights(review: any, nb: string, uk: string | null) {
   if (review?.status !== 'accepted') throw new Error('AI_EXAMPLE_HIGHLIGHTS_NOT_REVIEWED');
@@ -46,8 +62,11 @@ export function reviewedHighlights(review: any, nb: string, uk: string | null) {
       throw new Error('AI_EXAMPLE_HIGHLIGHTS_TEXT_CHANGED');
     }
     // Version 0 explicitly carries no approved spans; existing renderers do not highlight it.
+    // C-1123-16: pending_reason keeps why (first review + the last repair attempt) - diagnostics only.
+    const hr = review.highlight_review;
     return { version: 0, status: 'pending', nb: { text: nb.trim(), fragments: [] },
-      uk: { text: uk?.trim(), fragments: [] } };
+      uk: { text: uk?.trim(), fragments: [] },
+      pending_reason: { reason: hr?.reason ?? null, ...(hr?.diagnostic ?? {}), repair: hr?.repair ?? null } };
   }
   const h = proposalHighlights(review?.approved_proposal?.answer);
   if (h.nb.text !== nb.trim() || h.uk.text !== uk?.trim()) throw new Error('AI_EXAMPLE_HIGHLIGHTS_TEXT_CHANGED');

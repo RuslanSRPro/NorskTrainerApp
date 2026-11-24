@@ -26,18 +26,28 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   return new Map(results.flatMap(x => [...x]));
 }
 // Preserve accepted text if repair or its independent review fails.
-async function repairAcceptedHighlights(inputs: ReviewInput[]) {
+// C-1123-16: failures (optional) gets, per ref not repaired, what was tried and why it failed - diagnostics only.
+async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<number, Record<string, unknown>>) {
   const accepted = new Map<number, { answer: any; review: any }>();
   if (!inputs.length) return accepted;
+  const trace = new Map<number, Record<string, unknown>>(inputs.map(i => [i.ref, { at: new Date().toISOString() }]));
+  const note = (ref: number, key: string, value: unknown) => { const t = trace.get(ref); if (t) t[key] = value; };
+  const reviewNote = (decision: unknown, review: any) => ({
+    decision: typeof decision === 'string' ? decision.slice(0, 300) : decision === null ? 'accepted' : null,
+    highlight: review?.highlight_review ? { status: review.highlight_review.status, reason: review.highlight_review.reason,
+      diagnostic: review.highlight_review.diagnostic ?? null } : null });
   try {
     // Cheap structural candidates still require the same independent semantic review.
     const structural:ReviewInput[]=[];
-    for(const input of inputs)try {structural.push({...input,answer:literalHighlightRepair(input.answer)});}catch { throwIfSourceDeferred(); /* model repair below */ }
+    for(const input of inputs)try {structural.push({...input,answer:literalHighlightRepair(input.answer)});}catch (e) { throwIfSourceDeferred(); /* model repair below */
+      note(input.ref, 'literal', { skipped: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200) }); }
     if(structural.length) {
       const evidence=new Map<number,any>();
       const decisions=await reviewAll(structural,(ref,review)=>evidence.set(ref,review),undefined,'openai');
       for(const input of structural)if(decisions.get(input.ref)===null&&evidence.get(input.ref)?.highlight_review?.status==='accepted')
         accepted.set(input.ref,{answer:input.answer,review:evidence.get(input.ref)});
+        else note(input.ref, 'literal', { proposed_nb: input.answer?.example_highlights_nb ?? null,
+          proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), evidence.get(input.ref)) });
     }
     const remaining=inputs.filter(i=>!accepted.has(i.ref));
     if(!remaining.length)return accepted;
@@ -50,7 +60,10 @@ async function repairAcceptedHighlights(inputs: ReviewInput[]) {
       try {
         const repair = repairs.get(input.ref);
         if (repair) proposed.push({ ...input, answer: applyHighlightRepair(input.answer, repair) });
-      } catch { throwIfSourceDeferred(); /* keep accepted text with pending highlights */ }
+        else note(input.ref, 'model', { skipped: 'no_repair_proposal' });
+      } catch (e) { throwIfSourceDeferred(); /* keep accepted text with pending highlights */
+        note(input.ref, 'model', { skipped: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200),
+          proposal: repairs.get(input.ref) ?? null }); }
     }
     const evidence = new Map<number, any>();
     const decisions = await reviewAll(proposed, (ref, review) => evidence.set(ref, review), undefined, 'openai');
@@ -58,12 +71,21 @@ async function repairAcceptedHighlights(inputs: ReviewInput[]) {
       const review = evidence.get(input.ref);
       if (decisions.get(input.ref) === null && review?.highlight_review?.status === 'accepted') {
         accepted.set(input.ref, { answer: input.answer, review });
-      }
+      } else note(input.ref, 'model', { proposed_nb: input.answer?.example_highlights_nb ?? null,
+        proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), review) });
     }
   } catch (error) { throwIfSourceDeferred();
     console.warn('highlight repair remains pending', error instanceof Error ? error.message : String(error));
+    for (const input of inputs) if (!accepted.has(input.ref))
+      note(input.ref, 'error', error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300));
   }
+  if (failures) for (const [ref, t] of trace) if (!accepted.has(ref)) failures.set(ref, t);
   return accepted;
+}
+// C-1123-16: the repair trace goes into the kept review (read only by reviewedHighlights -> pending_reason)
+function withRepairTrace(review: any, trace: Record<string, unknown> | undefined) {
+  if (!trace || !review?.highlight_review) return review;
+  return { ...review, highlight_review: { ...review.highlight_review, repair: trace } };
 }
 import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } from '../_shared/example-evidence.ts';
 import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
@@ -2350,11 +2372,13 @@ async function processCandidatesBatch(
     for(let ref=0;ref<chunk.length;ref++)if(reviews.get(ref)!==null&&chunk[ref].missing.includes('example')&&
         releaseRejectedExample(chunk[ref],reviews.get(ref)))releasedPairs.add(ref);
 
+    const repairFailures = new Map<number, Record<string, unknown>>();
     const repaired = await repairAcceptedHighlights(chunk.flatMap((p, ref) =>
       reviews.get(ref) === null && p.missing.includes('example') &&
       (p.candidate.qualityReview?.highlight_review as any)?.status === 'pending'
         ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
-          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref) }] : []));
+          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref) }] : []), repairFailures);
+    for (const [ref, trace] of repairFailures) chunk[ref].candidate.qualityReview = withRepairTrace(chunk[ref].candidate.qualityReview, trace);
     for (const [ref, fixed] of repaired) {
       byRef.set(ref, fixed.answer);
       chunk[ref].candidate.qualityReview = fixed.review;
@@ -2975,9 +2999,11 @@ async function processSingleCandidate(
     }
   }
   if (missing.includes('example') && (candidate.qualityReview?.highlight_review as any)?.status === 'pending') {
+    const repairFailures = new Map<number, Record<string, unknown>>();
     const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
-      context: candidate.selectedContext!, missing, answer: ai }])).get(0);
+      context: candidate.selectedContext!, missing, answer: ai }], repairFailures)).get(0);
     if (fixed) { ai = fixed.answer; candidate.qualityReview = fixed.review; }
+    else candidate.qualityReview = withRepairTrace(candidate.qualityReview, repairFailures.get(0));
   }
   return writeAiResult(supabase, candidate, missing, needsReview, existingEnglishTranslation, ai);
 }

@@ -1842,20 +1842,24 @@ export async function getJobProblemItems(jobId: string): Promise<Array<{
 // with an unknown part of speech (they go to the database audit).
 // D10 27.10.2026 (D10_synonym_child_job_v1): v2 adds the cards made from NAOB
 // synonym candidates without family 360 / own synonyms (deferred_by_policy).
-export async function getProblemCardsFromSupabase(limit = 300, offset = 0): Promise<Array<{
+// D10 23.11.2026 (C-1123-15): v5 with a group. 'main' = old problems + no_translated_example (a card with examples,
+// none translated - enrichment fixes it); 'sentences' = only untranslated_sentences (a translated example exists, some
+// other sentence has none - read only until source examples are translated).
+export async function getProblemCardsFromSupabase(limit = 300, offset = 0, group: 'main' | 'sentences' = 'main'): Promise<Array<{
   lexeme_id: string; lemma: string; pos: string | null; display_form: string | null; homograph_key: string;
   missing_translation: boolean; missing_example: boolean; review_reason: string | null; legacy: boolean;
   deferred_by_policy?: boolean; deferred_facets?: string[] | null;
   synonym_status?: string | null; synonym_checked_at?: string | null;
+  no_translated_example?: boolean; untranslated_sentences?: boolean;
 }>> {
-  const { data, error } = await supabase.rpc('d10_problem_cards_v4', { p_limit: limit, p_offset: offset });
+  const { data, error } = await supabase.rpc('d10_problem_cards_v5', { p_limit: limit, p_offset: offset, p_group: group });
   if (error) throw new Error(error.message);
   return (data ?? []) as any[];
 }
 
 // D10 25.10.2026: the real number of problem cards for the button (max 1000).
-export async function getProblemCardsCountFromSupabase(): Promise<number | null> {
-  const { data, error } = await supabase.rpc('d10_problem_cards_count_v3');
+export async function getProblemCardsCountFromSupabase(group: 'main' | 'sentences' = 'main'): Promise<number | null> {
+  const { data, error } = await supabase.rpc('d10_problem_cards_count_v4', { p_group: group });
   if (error) { console.warn('[problem cards] count failed', error.message); return null; }
   return Number(data ?? 0);
 }

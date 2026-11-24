@@ -241,6 +241,11 @@ const PROBLEM_UI:Record<string,Record<AppLanguage,string>>={
   title:{ua:"Картки без перекладу, прикладу або не повністю оброблені",en:"Cards without a translation or example, or not fully processed",no:"Kort uten oversettelse eller eksempel, eller ikke ferdig behandlet"},
   no_translation:{ua:"немає перекладу українською або англійською",en:"Ukrainian or English translation missing",no:"ukrainsk eller engelsk oversettelse mangler"},
   no_example:{ua:"немає прикладу",en:"no example",no:"ingen eksempel"},
+  // D10 23.11.2026 (C-1123-15): examples without a Ukrainian translation
+  no_translated_example:{ua:"приклад без перекладу",en:"example without translation",no:"eksempel uten oversettelse"},
+  untranslated_sentences:{ua:"частина прикладів без перекладу",en:"some examples without translation",no:"noen eksempler uten oversettelse"},
+  sentences_title:{ua:"Частина прикладів без перекладу",en:"Some examples without translation",no:"Noen eksempler uten oversettelse"},
+  sentences_note:{ua:"Довідка: на картці показується перевірений приклад з перекладом, а ці словникові речення без перекладу приховані. Повторний прогін їх не перекладає.",en:"For information: the card shows a checked example with a translation; these dictionary sentences without a translation are hidden. A re-run does not translate them.",no:"Til informasjon: kortet viser et kontrollert eksempel med oversettelse; disse ordbokssetningene uten oversettelse er skjult. Ny kjøring oversetter dem ikke."},
   deferred:{ua:"сімейство 360: обробку відкладено",en:"360 family: processing deferred",no:"360-familie: behandling utsatt"},
   synonym_error:{ua:"синоніми: перевірку не завершено",en:"synonyms: verification incomplete",no:"synonymer: kontroll ikke fullført"},
   synonym_waiting:{ua:"синоніми: очікується обробка",en:"synonyms: processing pending",no:"synonymer: venter på behandling"},
@@ -543,6 +548,9 @@ export default function ReadingScreen() {
   const [problemMessage,setProblemMessage]=useState("");
   const [problemCount,setProblemCount]=useState<number|null>(null);
   const [problemPageBusy,setProblemPageBusy]=useState(false);
+  const [sentenceCards,setSentenceCards]=useState<any[]>([]);
+  const [sentenceCount,setSentenceCount]=useState<number|null>(null);
+  const [showSentenceCards,setShowSentenceCards]=useState(false);
   const problemOffset=useRef(0);
   const [synProblems,setSynProblems]=useState<SynonymProblem[]>([]);
   const [synSelected,setSynSelected]=useState<Set<string>>(new Set());
@@ -605,6 +613,10 @@ export default function ReadingScreen() {
       setProblemCards(Array.from(new Map(rows.map(c=>[c.lexeme_id,c])).values()));}
     catch(e:any){console.warn('[problem cards] load failed',e?.message||e);}
     setProblemCount(await getProblemCardsCountFromSupabase().catch(()=>null));
+    // D10 23.11.2026 (C-1123-15): read-only group "some examples without translation"
+    try{setSentenceCards(await getProblemCardsFromSupabase(300,0,'sentences'));}
+    catch(e:any){console.warn('[problem cards] sentences load failed',e?.message||e);}
+    setSentenceCount(await getProblemCardsCountFromSupabase('sentences').catch(()=>null));
     // D10 28.10.2026: NAOB synonyms without a card (own list, own re-run)
     try{setSynProblems(await getSynonymProblemsFromSupabase(300));}
     catch(e:any){console.warn('[synonym problems] load failed',e?.message||e);}
@@ -1623,12 +1635,21 @@ export default function ReadingScreen() {
             {problemCards.filter((c:any)=>!c.legacy).map((c:any)=>{const id=String(c.lexeme_id);const on=problemSelected.has(id);return(
               <Pressable key={id} style={[s.clearBtn,{backgroundColor:on?T.accentBg:T.card,borderColor:T.border,borderWidth:1,marginTop:6}]}
                 onPress={()=>setProblemSelected(prev=>{const n=new Set(prev);if(n.has(id))n.delete(id);else n.add(id);return n;})}>
-                <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{on?"☑ ":"☐ "}{c.lemma||c.display_form}{c.homograph_key?` ${c.homograph_key}`:""} ({posUi(c.pos||"",lang)}) — {[c.missing_translation?PROBLEM_UI.no_translation[lang]:"",c.missing_example?PROBLEM_UI.no_example[lang]:"",c.deferred_by_policy?PROBLEM_UI.deferred[lang]:"",c.synonym_status==="error"?PROBLEM_UI.synonym_error[lang]:c.synonym_status==="waiting"?PROBLEM_UI.synonym_waiting[lang]:c.synonym_status==="deferred"?PROBLEM_UI.synonym_deferred[lang]:""].filter(Boolean).join(", ")}</Text>
+                <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{on?"☑ ":"☐ "}{c.lemma||c.display_form}{c.homograph_key?` ${c.homograph_key}`:""} ({posUi(c.pos||"",lang)}) — {[c.missing_translation?PROBLEM_UI.no_translation[lang]:"",c.missing_example?PROBLEM_UI.no_example[lang]:"",c.no_translated_example?PROBLEM_UI.no_translated_example[lang]:"",c.untranslated_sentences?PROBLEM_UI.untranslated_sentences[lang]:"",c.deferred_by_policy?PROBLEM_UI.deferred[lang]:"",c.synonym_status==="error"?PROBLEM_UI.synonym_error[lang]:c.synonym_status==="waiting"?PROBLEM_UI.synonym_waiting[lang]:c.synonym_status==="deferred"?PROBLEM_UI.synonym_deferred[lang]:""].filter(Boolean).join(", ")}</Text>
                 {c.review_reason?<Text style={[s.exText,{color:T.textSecondary}]}>{reviewReasonText(c.review_reason,lang)}</Text>:null}
               </Pressable>);})}
             {problemCards.some((c:any)=>c.legacy)?(<View style={[s.msgBox,{backgroundColor:T.cardAlt,marginTop:10}]}>
               <Text style={[s.formLabel,{color:T.textMuted,marginBottom:4}]}>{PROBLEM_UI.legacy[lang]}</Text>
               <Text style={[s.exText,{color:T.textSecondary}]}>{problemCards.filter((c:any)=>c.legacy).map((c:any)=>c.lemma).join(", ")}</Text>
+            </View>):null}
+            {sentenceCards.length>0?(<View style={[s.msgBox,{backgroundColor:T.cardAlt,marginTop:10}]}>
+              <Pressable accessibilityRole="button" onPress={()=>setShowSentenceCards(v=>!v)}>
+                <Text style={[s.formLabel,{color:T.textMuted,marginBottom:4}]}>{showSentenceCards?"▾ ":"▸ "}{PROBLEM_UI.sentences_title[lang]} ({sentenceCount ?? sentenceCards.length})</Text>
+              </Pressable>
+              {showSentenceCards?(<>
+                <Text style={[s.exText,{color:T.textSecondary,marginBottom:4}]}>{PROBLEM_UI.sentences_note[lang]}</Text>
+                <Text style={[s.exText,{color:T.textSecondary}]}>{sentenceCards.map((c:any)=>`${c.lemma||c.display_form}${c.homograph_key?` ${c.homograph_key}`:""}`).join(", ")}{sentenceCount!==null&&sentenceCount>sentenceCards.length?" …":""}</Text>
+              </>):null}
             </View>):null}
             {problemCount!==null&&problemOffset.current<problemCount?(
               <Pressable disabled={problemPageBusy} onPress={loadMoreProblemCards}
