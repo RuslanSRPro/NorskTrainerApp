@@ -1987,3 +1987,17 @@
 - Database search stays Ukrainian (no Russian translations stored); a Russian word Lexin does not know is not
   found. Tests: d10-read-preview cards 16/16 (3 new), preview 5/5; app functions checked by hand only.
   Deploy: read-word-preview + app reload.
+
+## 2026-11-24 C-1123-22 — job progress report layout; synonyms and confirmations split into words / expressions
+- Found: the stage title used the form-label style (`formLabel`, width 90) -> "✓ Етап 1 —\nготово" wrapped every 2-3
+  words; synonyms (stage 2) and the Ordbøkene / NAOB confirmations were one number for words + expressions.
+- `reading.tsx`: own styles `stageTitle` / `stageLine`; title on one line ("Етап 2 · 40%"), the current chain step on
+  its own line ("Ланцюжок 2/12 — NAOB: статті виразів"), counts per line, synonyms "Синоніми: слова a/b · вирази
+  c/d" (old total if the server has no split); a multi-line chain label: first line title, others small lines.
+- Migration `20261124200000_d10_job_progress_report_split_v1.sql` (query 693, after the running analysis):
+  `get_job_stage_progress_v1` + `synonym_words` / `synonym_expressions` (old `synonyms` kept);
+  `get_job_chain_progress` source-check label one fact per line, Ordbøkene / NAOB confirmations split by
+  match_type = 'token' (same split as the words / expressions counts). Guarded like 20261123094304 (live text ==
+  expected, else exception, nothing changed); old texts in private.d10_duplicate_policy_backup_v1
+  (key ...:c1123_22_before). Display only.
+- Syntax checked; device check in the next run's progress window.

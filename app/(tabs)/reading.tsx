@@ -1761,18 +1761,28 @@ export default function ReadingScreen() {
                       {[1,2].map(n=>{
                         const st=n===1?jobStage.stage1:jobStage.stage2;
                         const items=st?.items??{};
-                        const kinds=n===1?["words","expressions","proverbs","homonyms"]:["family","proverbs","synonyms"];
-                        const counts=kinds.filter(k=>Number(items?.[k]?.total??0)>0)
-                          .map(k=>`${(STAGE_UI as any)[k][lang]} ${items[k].checked}/${items[k].total}`).join(" · ");
+                        // C-1123-22 (agreed 24.11): title on one line (was the 90 px form-label width), the current step on
+                        // its own line, synonyms as words / expressions when the server gives them
+                        const cap=(x:string)=>x?x.charAt(0).toLocaleUpperCase()+x.slice(1):x;
+                        const part=(k:string,label:string)=>Number(items?.[k]?.total??0)>0?`${label} ${items[k].checked}/${items[k].total}`:"";
+                        const kinds=n===1?["words","expressions","proverbs","homonyms"]:["family","proverbs"];
+                        const countLines:string[]=[kinds.map(k=>part(k,cap((STAGE_UI as any)[k][lang]))).filter(Boolean).join(" · ")];
+                        if(n===2){
+                          const split=[part("synonym_words",STAGE_UI.words[lang]),part("synonym_expressions",STAGE_UI.expressions[lang])].filter(Boolean);
+                          countLines.push(split.length?`${cap(STAGE_UI.synonyms[lang])}: ${split.join(" · ")}`:part("synonyms",cap(STAGE_UI.synonyms[lang])));
+                        }
                         const current=jobStage.job_stage===n&&st?.state==="running";
+                        const stepName=(STAGE_UI as any)[`step_${jobStage.step}`]?.[lang]??jobStage.step;
+                        const stepLine=current&&jobStage.step?`${cap(String(stepName??""))}${jobStage.step==="chains"?` ${Math.min(Number(jobStage.chain_index??0)+1,Number(jobStage.chain_total??12))}/${jobStage.chain_total??12}${jobStage.chain_label?` — ${jobStage.chain_label}`:""}`:""}`:"";
                         return (
-                          <View key={`stage-${n}`} style={{marginBottom:6}}>
-                            <Text style={[s.formLabel,{color:T.textPrimary}]}>
-                              {st?.state==="done"?"✓ ":current?"▶ ":"　"}{STAGE_UI.title[lang](n)} — {st?.state==="done"?STAGE_UI.done[lang]
-                                :current?`${st?.percent??0}% · ${(STAGE_UI as any)[`step_${jobStage.step}`]?.[lang]??jobStage.step}${jobStage.step==="chains"?` ${Math.min(Number(jobStage.chain_index??0)+1,Number(jobStage.chain_total??12))}/${jobStage.chain_total??12}${jobStage.chain_label?` (${jobStage.chain_label})`:""}`:""}`
-                                :STAGE_UI.waiting[lang]}
+                          <View key={`stage-${n}`} style={{marginBottom:8}}>
+                            <Text style={[s.stageTitle,{color:T.textPrimary}]}>
+                              {st?.state==="done"?"✓ ":current?"▶ ":"　"}{STAGE_UI.title[lang](n)} · {st?.state==="done"?STAGE_UI.done[lang]
+                                :current?`${st?.percent??0}%`:STAGE_UI.waiting[lang]}
                             </Text>
-                            {counts?<Text style={[s.exText,{color:T.textSecondary}]}>{counts}</Text>:null}
+                            {stepLine?<Text style={[s.stageLine,{color:T.textPrimary}]}>{stepLine}</Text>:null}
+                            {countLines.filter(Boolean).map((line,i)=>(
+                              <Text key={`stage-${n}-line-${i}`} style={[s.stageLine,{color:T.textSecondary}]}>{line}</Text>))}
                           </View>
                         );
                       })}
@@ -1781,9 +1791,12 @@ export default function ReadingScreen() {
                   {jobChainRows.map(row=>(
                     <View key={row.chain_key} style={[s.chainRow,{borderBottomColor:T.border},row.is_current&&{backgroundColor:T.cardAlt}]}>
                       <View style={{flex:1}}>
+                        {/* C-1123-22: the server label may have several lines - the first is the title */}
                         <Text style={[s.chainLabel,{color:T.textPrimary}]}>
-                          {row.is_current?"▶ ":row.is_complete?"✓ ":"　"}{row.display_label}
+                          {row.is_current?"▶ ":row.is_complete?"✓ ":"　"}{String(row.display_label??"").split("\n")[0]}
                         </Text>
+                        {String(row.display_label??"").split("\n").slice(1).map((line,i)=>(
+                          <Text key={`${row.chain_key}-l${i}`} style={[s.stageLine,{color:T.textSecondary,paddingLeft:18}]}>{line}</Text>))}
                       </View>
                       <Text style={[s.chainCount,{color:row.is_complete?T.accent:T.textMuted}]}>
                         {row.done_count}/{row.total_count}
@@ -1842,6 +1855,8 @@ const s=StyleSheet.create({
   jobStatusIcon:{fontSize:22},jobStatusText:{fontWeight:"800",fontSize:15,flex:1},
   chainRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:10,borderBottomWidth:0.5,borderRadius:8,paddingHorizontal:6},
   chainLabel:{fontSize:14,fontWeight:"700"},chainCount:{fontSize:13,fontWeight:"900"},
+  // C-1123-22: job progress report lines
+  stageTitle:{fontSize:14,fontWeight:"800",marginBottom:2},stageLine:{fontSize:13,fontWeight:"600",lineHeight:20,paddingLeft:18},
   wordInput:{borderWidth:1,borderRadius:16,padding:14,fontWeight:"700",marginBottom:14},
   textArea:{minHeight:100,borderWidth:1,borderRadius:16,padding:14,fontWeight:"600",marginBottom:14},
   actionsRow:{flexDirection:"row",gap:10,marginTop:4},actionsCol:{gap:10},
