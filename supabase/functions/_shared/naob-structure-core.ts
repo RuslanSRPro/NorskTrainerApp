@@ -228,6 +228,8 @@ export async function fetchOrLoadNaobArticle(args: {
 }) {
   const normalizedSlug = normalizeKey(args.naobSlug);
   const articleUrl = buildNaobArticleUrl(normalizedSlug);
+  // C-1123-20: the HTML already cached (stale copy) - a fresh fetch with the same HTML does not rewrite it
+  let cachedHtml: string | null = null;
 
   if (!args.forceRefresh) {
     const { data: cached, error } = await args.supabase
@@ -237,6 +239,7 @@ export async function fetchOrLoadNaobArticle(args: {
       .maybeSingle();
 
     if (error) throw error;
+    if (typeof cached?.html === 'string') cachedHtml = cached.html;
 
     const freshEnough = !args.freshSince || (cached?.fetched_at &&
       Date.parse(String(cached.fetched_at)) >= Date.parse(args.freshSince));
@@ -312,19 +315,28 @@ export async function fetchOrLoadNaobArticle(args: {
     );
   }
 
-  const { error: upsertError } = await args.supabase
-    .from('naob_article_cache')
-    .upsert(
-      {
-        lemma: normalizedSlug,
-        normalized_key: normalizedSlug,
-        url: response.url,
-        html,
-        fetched_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'normalized_key' },
-    );
+  // C-1123-20 (query 687: NAOB page cache writes): every analysis fetches its pages fresh (rule D15) and wrote the
+  // whole HTML again (~40 KB, TOAST + WAL) even when it had not changed. Same HTML -> only url / fetched_at /
+  // updated_at change (the stored HTML is not rewritten); new or changed HTML -> upsert as before.
+  const now = new Date().toISOString();
+  const { error: upsertError } = cachedHtml !== null && cachedHtml === html
+    ? await args.supabase
+      .from('naob_article_cache')
+      .update({ url: response.url, fetched_at: now, updated_at: now })
+      .eq('normalized_key', normalizedSlug)
+    : await args.supabase
+      .from('naob_article_cache')
+      .upsert(
+        {
+          lemma: normalizedSlug,
+          normalized_key: normalizedSlug,
+          url: response.url,
+          html,
+          fetched_at: now,
+          updated_at: now,
+        },
+        { onConflict: 'normalized_key' },
+      );
 
   if (upsertError) throw upsertError;
 

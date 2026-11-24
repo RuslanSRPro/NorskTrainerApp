@@ -1960,3 +1960,16 @@
   `private.d10_cron_command_backup_v1`; rollback query at the end of the migration file.
 - Not tested on a DB copy (no access); guarded. Check: the SELECT at the end of the migration shows the new
   schedule/commands; then cron.job_run_details during the next analysis (687/686 section 2).
+
+## 2026-11-24 C-1123-20 — NAOB page cache: a fresh fetch with the same HTML does not rewrite it
+- 687: `naob_article_cache` upserts 2198 calls / 1125 pages (dirtied 33k blocks, ~40 KB HTML each). Checked all
+  writers: per analysis every page is fetched fresh once (rule D15, fresh_since = job start) and written;
+  `naob-article-fetcher` writes only a missing page. So repeated writes = many analyses, not a double write within
+  one job (a rare race of two workers missing the same page at once is possible, not observed). The cost is that
+  every analysis rewrote the whole unchanged HTML (TOAST + WAL).
+- `_shared/naob-structure-core.ts` `fetchOrLoadNaobArticle`: the stale cached HTML (already read before the fetch)
+  is compared with the fetched one; same -> update url / fetched_at / updated_at only (HTML not rewritten); new or
+  changed -> upsert as before. D15 freshness, errors and miss cache unchanged.
+- Syntax checked; no unit test (the module imports the Supabase client by URL, not loadable in node). Live check:
+  query 691 (pg_stat_statements: short updates vs full HTML upserts). Deploy: naob-expression-batch-worker,
+  naob-structure-extractor, lexical-worker.
