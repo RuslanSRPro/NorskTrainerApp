@@ -22,6 +22,7 @@ import {
   getJobProgress, getJobChainProgress, getJobStatus,
   saveSelectedWordsToDatabase, type TextAnalysisMode, getProblemCardsFromSupabase,
   isCyrillicWord, searchLexemesByTranslationInSupabase, getProblemCardsCountFromSupabase,
+  cyrillicLanguage, norwegianLemmasFromRussian,
   previewWordFromSources, getSynonymProblemsFromSupabase, rerunSynonymCandidates, type SynonymProblem,
 } from "@/services/api";
 import { speakNorwegian, stopSpeech } from "@/services/speech";
@@ -269,7 +270,10 @@ const PROBLEM_UI:Record<string,Record<AppLanguage,string>>={
 // D10 25.10.2026 (agreed): reverse search, a note when the word was found as
 // an English word (Ukrainian input needs no note).
 const FOUND_AS_ENGLISH_UI:Record<AppLanguage,string>={ua:"знайдено як англійське слово",en:"found as an English word",no:"funnet som engelsk ord"};
+// D10 24.11.2026 (C-1123-21): the same note for a Russian word
+const FOUND_AS_RUSSIAN_UI:Record<AppLanguage,string>={ua:"знайдено як російське слово",en:"found as a Russian word",no:"funnet som russisk ord"};
 function withEnglishNote(message:string,items:any[],lang:AppLanguage){
+  if(items.some((i:any)=>i?.matchedLanguage==="ru"))return `${message} · ${FOUND_AS_RUSSIAN_UI[lang]}`;
   return items.some((i:any)=>i?.matchedLanguage==="en")?`${message} · ${FOUND_AS_ENGLISH_UI[lang]}`:message;
 }
 // D10 25.10.2026 (agreed): in the "choose part of speech" list, the form the
@@ -977,7 +981,23 @@ export default function ReadingScreen() {
     // exactly the word; Latin input -> Norwegian as before, English only when
     // nothing Norwegian was found. The list itself is unchanged.
     if(isCyrillicWord(query)){
-      try{return await searchLexemesByTranslationInSupabase(query,"uk");}catch(e){console.warn("Translation lookup failed:",e);return [];}
+      // D10 24.11.2026 (C-1123-21, agreed): Ukrainian first, as before (common letters too); a Russian word (or a
+      // common-letters word Ukrainian did not find) -> Norwegian word(s) through Lexin bokmål-russisk, then the
+      // usual Norwegian database search. Nothing in the database -> [] -> the usual preview path.
+      const language=cyrillicLanguage(query);
+      if(language!=="ru"){
+        try{const uk=await searchLexemesByTranslationInSupabase(query,"uk");if(uk.length||language==="uk")return uk;}
+        catch(e){console.warn("Translation lookup failed:",e);if(language==="uk")return [];}
+      }
+      try{
+        const lemmas=await norwegianLemmasFromRussian(query);
+        const out:any[]=[];
+        for(const lemma of lemmas){
+          const items=(await searchWordWithFormsNorwegian(lemma)).filter((i:any)=>!i?.isPreviewVariant);
+          out.push(...items.map((i:any)=>({...i,matchedTranslation:query,matchedLanguage:"ru"})));
+        }
+        return Array.from(new Map(out.map((i:any)=>[String(i?.id||i?.lemma||""),i])).values());
+      }catch(e){console.warn("Russian lookup failed:",e);return [];}
     }
     const norwegian=await searchWordWithFormsNorwegian(query);
     if(norwegian.length)return norwegian;

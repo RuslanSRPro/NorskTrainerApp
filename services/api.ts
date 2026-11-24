@@ -1539,6 +1539,30 @@ export function isCyrillicWord(query: string): boolean {
   return /[\u0400-\u04FF]/.test(String(query || ''));
 }
 
+// D10 24.11.2026 (C-1123-21, agreed): which Cyrillic language. Letters only Russian has (ы э ъ ё) -> 'ru'; letters
+// only Ukrainian has (і ї є ґ) -> 'uk'; only common letters -> 'either' (Ukrainian first, as before; Russian only
+// when the Ukrainian search found nothing).
+export function cyrillicLanguage(query: string): 'uk' | 'ru' | 'either' {
+  const q = String(query || '').toLocaleLowerCase('ru');
+  if (/[ыэъё]/.test(q)) return 'ru';
+  if (/[іїєґ]/.test(q)) return 'uk';
+  return 'either';
+}
+
+// C-1123-21: a Russian word -> the Norwegian word(s) whose own Lexin bokmål-russisk translation is exactly it.
+// Russian is used only for this step; the Norwegian words then go the usual way (database, then preview).
+export async function norwegianLemmasFromRussian(query: string): Promise<string[]> {
+  const word = String(query || '').trim();
+  if (!word) return [];
+  const { data, error } = await supabase.functions.invoke('read-word-preview', { body: { word, from: 'ru', lemmas_only: true } });
+  if (error) {
+    if (isNetworkFailure(error)) throw networkError('preview', error);
+    throw new Error(error.message);
+  }
+  const lemmas = Array.isArray(data?.reverse?.lemmas) ? data.reverse.lemmas : [];
+  return Array.from(new Set(lemmas.map((l: any) => String(l?.lemma ?? '').trim()).filter(Boolean))) as string[];
+}
+
 // Learning cards whose translation is exactly the Ukrainian / English word
 // ("книга" -> bok). Each item carries matchedTranslation.
 export async function searchLexemesByTranslationInSupabase(query: string, language: 'uk' | 'en'): Promise<any[]> {
@@ -1561,11 +1585,19 @@ function previewHasContent(preview: any): boolean {
 export async function inspectWordViaAppsScript(query: string) {
   // D10 25.10.2026: a Ukrainian word -> reverse preview only (it is never a
   // Norwegian lemma).
+  // C-1123-21: a Russian word (or a common-letters word Ukrainian did not find) -> the same reverse preview through
+  // Lexin bokmål-russisk; the cards of the Norwegian words are built as usual (Ordbøkene + Lexin bokmål-ukrainsk).
   if (isCyrillicWord(query)) {
+    const language = cyrillicLanguage(query);
     try {
-      const preview = await previewWordFromSources(query, 'uk');
-      return previewHasContent(preview)
-        ? { found: false, item: null, items: [], preview: { ...preview, matchedLanguage: 'uk' } }
+      if (language !== 'ru') {
+        const preview = await previewWordFromSources(query, 'uk');
+        if (previewHasContent(preview)) return { found: false, item: null, items: [], preview: { ...preview, matchedLanguage: 'uk' } };
+        if (language === 'uk') return { found: false, item: null, items: [] };
+      }
+      const russian = await previewWordFromSources(query, 'ru');
+      return previewHasContent(russian)
+        ? { found: false, item: null, items: [], preview: { ...russian, matchedLanguage: 'ru' } }
         : { found: false, item: null, items: [] };
     } catch (error) {
       if ((error as any)?.code === NETWORK_UNAVAILABLE) throw error;
@@ -1604,7 +1636,7 @@ const PREVIEW_POS_LABEL: Record<string, string> = {
 
 // Preview card of a word that is not in the database (shape of a word card:
 // forms through the same read model as the database forms).
-export async function previewWordFromSources(query: string, from?: 'uk' | 'en'): Promise<any> {
+export async function previewWordFromSources(query: string, from?: 'uk' | 'en' | 'ru'): Promise<any> {
   // from: the word is Ukrainian / English (reverse search through Lexin)
   const body = from ? { word: query, from } : { word: query };
   let { data, error } = await supabase.functions.invoke('read-word-preview', { body });

@@ -447,15 +447,19 @@ export async function buildPreview(word: string, fetchImpl?: FetchLike): Promise
 // ---------------------------------------------------------------------------
 const MAX_REVERSE_LEMMAS = 4;
 
-function foreignKey(value: string, from: 'uk' | 'en'): string {
-  let v = String(value ?? '').normalize('NFC').toLocaleLowerCase(from === 'uk' ? 'uk' : 'en').replace(/\s+/g, ' ').trim();
+// C-1123-21 (agreed 24.11): 'ru' = a Russian word, used ONLY to find the Norwegian word(s) through Lexin
+// bokmål-russisk (Ru-lem); every Norwegian word then goes the usual way (Ordbøkene + Lexin bokmål-ukrainsk).
+export type ReverseFrom = 'uk' | 'en' | 'ru';
+function foreignKey(value: string, from: ReverseFrom): string {
+  let v = String(value ?? '').normalize('NFC').toLocaleLowerCase(from).replace(/\s+/g, ' ').trim();
   if (from === 'en') v = v.replace(/^to\s+/, '');
   return v;
 }
 
-export async function reverseLexinLemmas(word: string, from: 'uk' | 'en', fetchImpl: FetchLike = fetch):
+export async function reverseLexinLemmas(word: string, from: ReverseFrom, fetchImpl: FetchLike = fetch):
   Promise<{ status: 'found' | 'not_found' | 'error'; lemmas: Array<{ lemma: string; pos: string | null }>; error?: string }> {
-  const url = `${LEXIN_URL}?searchWord=${encodeURIComponent(word)}&lang=bokm%C3%A5l-ukrainsk&page=1&selectLang=bokm%C3%A5l-ukrainsk&includeEngLang=1`;
+  const pair = from === 'ru' ? 'bokm%C3%A5l-russisk' : 'bokm%C3%A5l-ukrainsk';
+  const url = `${LEXIN_URL}?searchWord=${encodeURIComponent(word)}&lang=${pair}&page=1&selectLang=${pair}&includeEngLang=1`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
@@ -484,7 +488,7 @@ export async function reverseLexinLemmas(word: string, from: 'uk' | 'en', fetchI
       if (!head) continue;
       const lemma = String(head.text).trim().replace(/^å\s+/i, '').toLocaleLowerCase('nb-NO');
       if (!lemma || lemma.includes('~')) continue;
-      const type = from === 'uk' ? 'Ukr-lem' : 'B-lem';
+      const type = from === 'uk' ? 'Ukr-lem' : from === 'ru' ? 'Ru-lem' : 'B-lem';
       const variants = bucket.filter((e) => e.type === type && e.text?.trim())
         .flatMap((e) => cleanTranslationSenseGroups(String(e.text)).flat())
         .map((v) => foreignKey(v, from));
@@ -504,9 +508,9 @@ export async function reverseLexinLemmas(word: string, from: 'uk' | 'en', fetchI
   }
 }
 
-export type ReversePreview = WordPreview & { from: 'uk' | 'en'; reverse: Awaited<ReturnType<typeof reverseLexinLemmas>> };
+export type ReversePreview = WordPreview & { from: ReverseFrom; reverse: Awaited<ReturnType<typeof reverseLexinLemmas>> };
 
-export async function buildReversePreview(word: string, from: 'uk' | 'en', fetchImpl?: FetchLike): Promise<ReversePreview> {
+export async function buildReversePreview(word: string, from: ReverseFrom, fetchImpl?: FetchLike): Promise<ReversePreview> {
   const reverse = await reverseLexinLemmas(word, from, fetchImpl ?? fetch);
   const previews = await Promise.all(reverse.lemmas.map((l) => buildPreview(l.lemma, fetchImpl)));
   const cards: PreviewCard[] = [];

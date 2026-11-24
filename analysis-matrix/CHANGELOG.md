@@ -1973,3 +1973,17 @@
 - Syntax checked; no unit test (the module imports the Supabase client by URL, not loadable in node). Live check:
   query 691 (pg_stat_statements: short updates vs full HTML upserts). Deploy: naob-expression-batch-worker,
   naob-structure-extractor, lexical-worker.
+
+## 2026-11-24 C-1123-21 — search by a Russian word (only to find the Norwegian word)
+- Agreed 24.11 (user): Russian is used only to find the Norwegian word/expression; then everything as now
+  (database, preview through Ordbøkene + Lexin bokmål-ukrainsk, audit sends the Norwegian words).
+- `read-word-preview/preview.ts`: reverse search `from 'ru'` -> Lexin bokmål-russisk, exact `Ru-lem` among the
+  entry's own translations (definition/example matches and ~compounds dropped, as for 'uk'). `index.ts`:
+  accepts 'ru' and `lemmas_only` (just the Norwegian words, no cards).
+- `services/api.ts`: `cyrillicLanguage` (ы э ъ ё -> ru; і ї є ґ -> uk; common letters -> either),
+  `norwegianLemmasFromRussian`; preview: Ukrainian first, Russian only when Ukrainian found nothing and the word
+  is not clearly Ukrainian. `reading.tsx`: after an empty Ukrainian database search, Russian -> Norwegian words
+  -> the usual Norwegian database search (with forms); note "знайдено як російське слово". Audit path unchanged.
+- Database search stays Ukrainian (no Russian translations stored); a Russian word Lexin does not know is not
+  found. Tests: d10-read-preview cards 16/16 (3 new), preview 5/5; app functions checked by hand only.
+  Deploy: read-word-preview + app reload.

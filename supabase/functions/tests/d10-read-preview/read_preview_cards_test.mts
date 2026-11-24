@@ -215,3 +215,34 @@ test('reverse: nothing exact -> no cards, no error', async () => {
   assert.equal(r.reverse.status, 'not_found');
   assert.equal(r.cards.length, 0);
 });
+
+// ---------------------------------------------------------------- reverse search, Russian (C-1123-21, 24.11.2026)
+const REVERSE_RU_KNIGA = { result: [[
+  { id: 1, type: 'E-lem', text: 'bok' }, { id: 1, type: 'E-kat', text: 'substantiv' }, { id: 1, type: 'Ru-lem', text: 'книга' }, { id: 1, type: 'B-lem', text: 'book' },
+  { id: 2, type: 'E-lem', text: 'bibel' }, { id: 2, type: 'E-kat', text: 'substantiv' }, { id: 2, type: 'Ru-lem', text: 'библия' }, { id: 2, type: 'Ru-def', text: 'священная книга' },
+  { id: 3, type: 'E-lem', text: 'koke~bok' }, { id: 3, type: 'Ru-lem', text: 'книга' },
+]], resArray: { 0: { id: 1 } } };
+
+test('reverse ru: "книга" -> only bok through Lexin bokmål-russisk (Ru-lem exact); definition match and compounds dropped', async () => {
+  const s = site({ search: {}, articles: {}, lexin: { 'книга': REVERSE_RU_KNIGA } });
+  const r = await pv.reverseLexinLemmas('книга', 'ru', s.f as any);
+  assert.deepEqual(r.lemmas, [{ lemma: 'bok', pos: 'noun' }]);
+  assert.ok(s.calls.some((c) => decodeURIComponent(c).includes('lang=bokmål-russisk')));
+  assert.ok(!s.calls.some((c) => decodeURIComponent(c).includes('lang=bokmål-ukrainsk')));
+});
+
+test('reverse uk still asks bokmål-ukrainsk and reads Ukr-lem only (a Ru-lem match is not a Ukrainian match)', async () => {
+  const s = site({ search: {}, articles: {}, lexin: { 'книга': REVERSE_RU_KNIGA } });
+  const r = await pv.reverseLexinLemmas('книга', 'uk', s.f as any);
+  assert.equal(r.status, 'not_found');
+  assert.ok(s.calls.every((c) => !c.includes('editorportal') || decodeURIComponent(c).includes('lang=bokmål-ukrainsk')));
+});
+
+test('reverse preview ru: the cards of the Norwegian word are built the usual way (Lexin bokmål-ukrainsk translation)', async () => {
+  const s = site({ search: { 'bok|e': [6790, 106786] }, articles: { 6790: BOK, 106786: BOK_II },
+    lexin: { 'книга': REVERSE_RU_KNIGA, bok: LEXIN_BOK } });
+  const r = await pv.buildReversePreview('книга', 'ru', s.f as any);
+  assert.equal(r.from, 'ru');
+  assert.deepEqual(r.cards.map((c: any) => [c.lemma, c.role]), [['bok', 'main'], ['bok', 'second']]);
+  assert.deepEqual(r.cards[0].translation.uk, ['книжка']);
+});
