@@ -36,13 +36,29 @@ export function ordbokeneMorphology(payload: any, id: string, lemma: string, pos
 }
 
 // Only the lemma defines slots. Parenthesised arguments in a gloss never add a slot.
+// C-1123-17: an optional group of several words WITH a slot or seg, "(gjøre noe) til sin fordel", was ONE form
+// "gjøre noe" (searched literally, its slot lost, its first word never the head). Now each word of such a group is
+// its own optional part with the usual kind ("gjøre" fixed, "noe" slot); "(noen eller noe)" = alternatives of ONE
+// part; a group of plain words ("(et varmt)") stays one literal sequence as before.
+function patternPart(raw: string, expression: boolean, optional: boolean): Part {
+  const forms = raw.replace(/^[[(]|[)\]]$/g, '').split(/[|/]/).map(norm).filter(Boolean);
+  const kind = expression && forms.every(v => ['noen','noe','___'].includes(v)) ? 'slot' : expression && forms[0] === 'seg' ? 'reflexive' : 'fixed';
+  return { kind, forms: kind === 'reflexive' ? ['meg','deg','seg','oss','dere'] : forms, optional };
+}
 export function examplePattern(lemma: string, expression = true): Part[] {
   const text = norm(lemma).replace(/^å\s+/, '').replace(/noe\(n\)/g, 'noen/noe');
-  return (text.match(/\[[^\]]+\]|\([^)]*\)|[\p{L}\p{N}_]+(?:[|/][\p{L}\p{N}_]+)*/gu) ?? []).map(raw => {
+  return (text.match(/\[[^\]]+\]|\([^)]*\)|[\p{L}\p{N}_]+(?:[|/][\p{L}\p{N}_]+)*/gu) ?? []).flatMap(raw => {
     const optional = raw.startsWith('(');
-    const forms = raw.replace(/^[[(]|[)\]]$/g, '').split(/[|/]/).map(norm).filter(Boolean);
-    const kind = expression && forms.every(v => ['noen','noe','___'].includes(v)) ? 'slot' : expression && forms[0] === 'seg' ? 'reflexive' : 'fixed';
-    return { kind, forms: kind === 'reflexive' ? ['meg','deg','seg','oss','dere'] : forms, optional };
+    const inner = optional ? raw.slice(1, -1).trim() : '';
+    const groupWords = optional ? inner.split(/\s+/).filter(Boolean) : [];
+    if (!optional || groupWords.length < 2) return [patternPart(raw, expression, optional)];
+    if (groupWords.includes('eller')) {
+      // alternatives of one optional part ("(noen eller noe)"; a leading "eller" continues the previous part)
+      const alternatives = inner.replace(/^eller\s+/, '').split(/\s+eller\s+/).map(x => x.trim()).filter(Boolean);
+      return [patternPart(alternatives.join('|'), expression, true)];
+    }
+    if (!expression || !groupWords.some(w => ['noen','noe','___','seg'].includes(w))) return [patternPart(raw, expression, true)];
+    return groupWords.map(w => patternPart(w, expression, true));
   });
 }
 

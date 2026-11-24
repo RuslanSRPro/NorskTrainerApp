@@ -48,6 +48,17 @@ export function applyHighlightRepair(answer: any, repair: any) {
   proposalHighlights(updated);
   return updated;
 }
+// C-1123-17: a model repair whose fragment joins words split by another word ("dekket av bordet" in
+// "Etter middagen dekket vi av bordet") is split once by the same literal alignment as the first proposal
+// (only its own words, no new words, sentences unchanged). Still invalid -> the first error, as before.
+export function applyModelHighlightRepair(answer: any, repair: any) {
+  try { return applyHighlightRepair(answer, repair); }
+  catch (first) {
+    try { return literalHighlightRepair({ ...answer, example_highlights_nb: repair?.example_highlights_nb,
+      example_highlights_uk: repair?.example_highlights_uk }); }
+    catch { throw first; }
+  }
+}
 export async function generateHighlightRepairs(inputs: any[]): Promise<Map<number, any>> {
   const strings = { type: 'array', items: { type: 'string' } };
   const result = await openAiJson(

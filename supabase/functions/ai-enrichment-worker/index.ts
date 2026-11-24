@@ -5,7 +5,7 @@ import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview } from './example-target.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
-import { generateHighlightRepairs, applyHighlightRepair, literalHighlightRepair } from './highlight-repair.ts';
+import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { needsNaobReferenceGlosses, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
@@ -59,7 +59,8 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
     for (const input of remaining) {
       try {
         const repair = repairs.get(input.ref);
-        if (repair) proposed.push({ ...input, answer: applyHighlightRepair(input.answer, repair) });
+        // C-1123-17: a joined fragment of the model repair is split once by the literal alignment
+        if (repair) proposed.push({ ...input, answer: applyModelHighlightRepair(input.answer, repair) });
         else note(input.ref, 'model', { skipped: 'no_repair_proposal' });
       } catch (e) { throwIfSourceDeferred(); /* keep accepted text with pending highlights */
         note(input.ref, 'model', { skipped: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200),

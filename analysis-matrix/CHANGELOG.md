@@ -1914,3 +1914,22 @@
   the change (pre-existing failures: expression-rewrite-v2 1, lexin-check-english 3, naob-expression-proof 1 - not
   analysed). Syntax of changed files checked; full type check not possible on the PC. Deploy: ai-enrichment-worker,
   pipeline-supervisor (+ lexin-example-translation-worker for the reason on Lexin examples). Read: query 683.
+
+## 2026-11-24 C-1123-17 — optional word groups in expression lemmas; model highlight repair split once
+- Found by C-1123-16 diagnostics (683, 3 runs 24.11): two pending highlights, both `code_check /
+  target_words_or_slots_mismatch`. Steps: no step >= 40 s, all worker calls before their deadline, supervisor
+  0.1-0.3 s per step - the 42-56 s steps of 23.11 did not repeat.
+- `example-target.ts` `examplePattern`: a parenthesised group of several words WITH a slot or seg was ONE form
+  ("(gjøre noe)" searched literally as "gjøre noe": slot lost, head = "gjøre noe" -> no morphology; a highlight
+  with gjøre always a code mismatch). Now each word of such a group is its own optional part with the usual kind;
+  "(noen eller noe)" = alternatives of one part (leading "eller" continues the previous part); groups of plain
+  words ("(et varmt)") stay one literal sequence. 684: 17 such lemmas, all 17 patterns checked by hand.
+- `highlight-repair.ts` `applyModelHighlightRepair` (used in `repairAcceptedHighlights`): a model repair fragment
+  that joins words split by another word ("dekket av bordet" in "dekket vi av bordet") is split once by the
+  existing literal alignment (own words only); still invalid -> same error as before.
+- Not changed: "sin" in a lemma is a fixed word; "til min fordel" -> target uncertain -> model review (no false
+  rejection). (gjøre noe) til sin fordel now goes to the model highlight review, which contradicted itself in 683 -
+  it may stay pending, then as a reviewer decision, not a code error.
+- Tests: new `tests/example-pattern-groups.test.mts` 5/5; other 31 test files unchanged (3 old failures).
+  Deploy: ai-enrichment-worker, lexin-example-translation-worker (+ ai-example-review, ai-translation-review,
+  ordbokene-lexeme-pipeline-worker use the same parser). Check: query 683 after a run.
