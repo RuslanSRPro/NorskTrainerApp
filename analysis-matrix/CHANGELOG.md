@@ -1933,3 +1933,16 @@
 - Tests: new `tests/example-pattern-groups.test.mts` 5/5; other 31 test files unchanged (3 old failures).
   Deploy: ai-enrichment-worker, lexin-example-translation-worker (+ ai-example-review, ai-translation-review,
   ordbokene-lexeme-pipeline-worker use the same parser). Check: query 683 after a run.
+
+## 2026-11-24 C-1123-18 — latest expression source check read without a disk sort
+- Found (687, Disk IO budget warning 24.11, job gjør/gi > 1 h): the PostgREST read of `latestExpressionCheck`
+  (status, found, ..., evidence of up to 200 Ordbokene checks, ORDER BY last_checked_at LIMIT 1) spilled 551 078
+  temp blocks (~4.4 GB) in 444 calls, mean ~1.9 s - the largest disk consumer; called per expression by the AI
+  worker, so large families (NAOB 360) multiply it.
+- `ai-enrichment-worker/expression-source-check.ts`: step 1 selects only `id` with the same filter, order and
+  limit; step 2 reads that one row with its evidence. Same choice, same 200-item history limit, same errors.
+- Test: new `tests/expression-source-check.test.mts` 3/3 (fake client: light sort, read by id, empty, limit,
+  errors on both steps). Deploy: ai-enrichment-worker. Measure: query 688 (run measurement, new standard).
+- Other sources from 687 (next): NAOB page cache rewrites identical HTML on every fresh fetch (counts are
+  cumulative since a stats reset - not proven twice per job); problem-card refresh every 5 min (mean 3.4 s before
+  C-1123-15, 7.1 s now) and synonym maintenance every 5 min (1.9 s, writes) during analysis -> C-1123-19/20.
