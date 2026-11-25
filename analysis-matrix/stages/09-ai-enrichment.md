@@ -39,3 +39,29 @@ D8, D9, D10, D11, D12.
 
 ## История
 C-1110-01, C-1110-10, C-1111-01, -02, -03, -08, -11.
+
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-03 (M092): requested-field review. Проверка: synthetic verified.
+- 2026-11-22 C-1122-09 (M098): reviewer feedback survives expression retry. Проверка: code/type checked.
+- 2026-11-22 C-1122-10 (M099): 2-star exact source usage translates approximately. Проверка: real fixtures + live stars verified.
+- 2026-11-22 C-1122-12 (M101): empty success reason accepted. Проверка: reproduced locally.
+- 2026-11-22 C-1122-13 (M102): morphology/source-context compatibility. Проверка: source fixtures + regression tests.
+- 2026-11-22 C-1122-15 (M104): scoped expression check read; retain refusal. Проверка: mock query/error tests; focused EXPLAIN.
+- 2026-11-22 C-1122-17 (M106): release fixed pair after newer joint refusal. Проверка: 12 new + regression tests; type check.
+- 2026-11-22 C-1122-18 (M107): literal highlight repair and explicit repetition. Проверка: 106 tests + type check.
+- 2026-11-23 C-1123-11 (M124): expression AI call size 3; orchestrator deadline 32 s. Проверка: queries 663/664: retries 10 min -> 2.7 min.
+- 2026-11-23 C-1123-13 (M126): in-call AI retry only within 18 s of the call. Проверка: 683: expression AI avg 16 s, max below deadline.
+- 2026-11-24 C-1123-16 (M129): diagnostics: pending highlight reason, worker_calls. Проверка: tests/highlight-pending-reason 5/5; live 683 (3 runs).
+- 2026-11-24 C-1123-17 (M130): example pattern: optional groups with slot; model highlight repair split once. Проверка: tests/example-pattern-groups 5/5; 684: 17 lemmas; live pending.
+- 2026-11-24 C-1123-18 (M131): latest expression source check in two steps. Проверка: tests/expression-source-check 3/3; 687: ~4.4 GB temp before; live pending (688).
+- 2026-11-25 C-1123-26 (M139): highlights: kept-example repair, adjacent fragments merged, no infinitive å. Проверка: tests/highlight-tidy 5/5; live 683 pending.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-06 (M018): второй перевод — только для другого значения основы. Проверка: tests/second-translation.
+- 2026-11-17 C-1117-07/08 (M141): метки Ordbøkene по справочнику понятий; толкование из ссылок — see_also. Проверка: тесты на фикстурах lyse, ta, stråle.
+- 2026-11-17 C-1117-19 (M018): главное значение не выбирается предложением (флаг `MAIN_SENSE_BY_SENTENCE_ENABLED = false`). Проверка: tests/main-sense.
+- 2026-11-17 C-1117-21 (M069, M070): проверка частотности ИИ главного значения. Проверка: живая — sette → «ставити», vare → «товар».
+- 2026-11-17 C-1117-25/26 (M018, M143): прежнее главное значение держится только при принятой проверке, в основе, без дублей и ограничительной метки. Проверка: тесты; 611 / 612.
+- 2026-11-18 C-1117-29 (M076): пример выражения публикуется отдельно, если G7 сохранила переводы. Проверка: 614 (было 17 NOT_REVIEWED).
+- 2026-11-18 C-1117-30/31 (M018): ответ ИИ приводится к правилам; «;» в переводе → AI_SINGLE_TRANSLATION_REQUIRED. Проверка: тесты; 616 / 617.
+- 2026-11-18 C-1117-35/36 (M018): единое правило выделения; G7 сохраняет старые перевод и пример. Проверка: тесты; живая — после деплоя.

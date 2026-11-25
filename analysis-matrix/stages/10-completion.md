@@ -22,6 +22,14 @@
 ## История
 C-1111-04, C-1111-07.
 
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-23 C-1123-07 (M117): guard processing jobs against item-ready completion. Проверка: 13 tests including9 old cases.
+- 2026-11-23 C-1123-10 (M123): get-job-status: new job without supervisor row is running. Проверка: tests/completion-contract/job_status_policy_test.ts 2/2.
+- 2026-11-23 C-1123-12 (M125): AI review decisions are review, not job failure. Проверка: tests/d10-review-decisions 5/5; 677: no failed review rows in periods C/D.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-20 (M062): прогресс задачи — «прислів'я» отдельной строкой. Проверка: временная база.
+
 ## Итог задачи в `pipeline-supervisor` [проверено по коду 12.11]
 Правила `needs_manual_review` — см. `stages/08` («Конец цепочек и итог задачи»): блокирующие пункты на
 `admission_gate`, незавершённые после 2 проходов, **любой `failed` пункт / пропущенная страница / пропущенный шаг**,

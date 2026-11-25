@@ -2052,3 +2052,9 @@
   ga ... til ekte) or a form not in the sentence (gi på seg) - fragments stay separate and correct.
 - Tests: new `tests/highlight-tidy.test.mts` 5/5; highlight/example tests green. Deploy: ai-enrichment-worker
   (only it imports highlight-repair.ts; _shared/example-highlights.ts is unchanged).
+
+## 25.11.2026 — C-1118-09 (документы, сверка матрицы за сессию 17–18.11)
+- **C-1118-09** (analysis-matrix): довнесено то, что C-1118-01 пропустила. Новые строки M140 (expression-category-worker,
+  C-1117-11), M141 (метки Ordbøkene, C-1117-07/08), M142 (Lexeme 360: настройка пословиц и категории, C-1117-12/13),
+  M143 (homograph-scope, C-1117-26/27); заметки в M017 (C-1117-10) и M079 (история `d10_family_member_ok_v1`).
+  Разделы «История» этапов 05, 06, 07, 08, 09, 10, 13 — правки C-1117-06…36. Код не менялся.

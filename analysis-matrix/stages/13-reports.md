@@ -16,6 +16,19 @@
 ## История
 C-1110-07, C-1111-09.
 
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-23 C-1123-03 (M113): current stage and row arrows. Проверка: rollback running then terminal checks.
+- 2026-11-23 C-1123-05 (M115): exclude reused prior processing from current report. Проверка: synthetic mixed old self new foreign link check.
+- 2026-11-23 C-1123-06 (M116): prepared verification help with card batch. Проверка: 10 tests; authenticated live checks; empty and over-limit checks.
+- 2026-11-23 C-1123-15 (M128): problem cache marks no_translated_example / untranslated_sentences. Проверка: 670: 466 / 599 cards; check 675 pending.
+- 2026-11-24 C-1123-22 (M135): job progress report: layout, synonyms and confirmations split. Проверка: syntax only; migration applied (693); device confirmed 24.11 after eas update.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-09 (M068): только серверная оценка верификации. Проверка: typecheck.
+- 2026-11-17 C-1117-12/13 (M142): настройка «Показувати прислів'я», категории выражений 360 страницами по 300. Проверка: typecheck; нужна сборка.
+- 2026-11-17 C-1117-27 (M026): причина «Проблемні» `ai_main_sense_undetermined` с подробностями. Проверка: временная база.
+- 2026-11-18 C-1117-32/33 (M075, M068): справка — `expression_sources`, при открытии старая копия убирается. Проверка: временная база; нужна сборка.
+
 ## Три списка проблем в приложении — откуда данные [проверено по коду 12.11]
 | Где | Источник | Что входит | Чего нет |
 |---|---|---|---|

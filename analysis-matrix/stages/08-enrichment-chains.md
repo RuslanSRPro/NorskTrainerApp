@@ -157,3 +157,22 @@ batch → extractor на каждый вариант страницы до 9 →
 совпадения (`ta_1` не пробуется; глагол «ta» — `ta_2`, 1,87 МБ). Несуществующие страницы не кэшируются — каждый вызов
 спрашивает NAOB заново [решение: кэш промахов на задачу]. Не найдено и без å/ø/æ: `ta seg fram`; формы со скобками
 `ta vare (på)` — [этап «что не становится карточкой»].
+
+## История
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-23 C-1123-09 (M016): pipeline-supervisor — после задачи будит обработчики параллельно, размеры страниц. Проверка: 660 (119 с → ~5 с).
+- 2026-11-23 C-1123-08 (M119): _shared/source-request.ts (time budget, sourceFetch, sourceHandler). Проверка: tests/source-budget.test.mts 6/6.
+- 2026-11-23 C-1123-08 (M120): private.d10_naob_quota_v1 + d10_naob_request_slot_v1. Проверка: scratch DB: 30 allowed, 31st waits, cooldown honoured.
+- 2026-11-23 C-1123-08 (M121): d10_claim/release_source_budget_v1 + d10_claim/release_enrichment_budget_v1 + d10_source_budget_http_v1. Проверка: code read 23.11; live: query 659 block 0.
+- 2026-11-24 C-1123-20 (M133): NAOB page cache: same HTML not rewritten. Проверка: syntax only; 691: little effect (24 short updates vs 134 full writes) - HTML likely differs per fetch; follow-up: compare article content hash.
+- 2026-11-24 C-1123-23 (M136): source check error path in lexical-worker. Проверка: syntax only; live: 697 shows real error texts (HTTP 404 -> C-1123-24; FRESH_PAGE_REQUIRED transient).
+- 2026-11-24 C-1123-24 (M137): NAOB expression proof: search 404 = no hits. Проверка: tests/naob-search-404 4/4; live pending.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-10 (M017): цепочка authoritative для слова не вызывает Ordbøkene повторно. Проверка: по коду.
+- 2026-11-17 C-1117-14/16 (M072): новый формат статей Lexin (N-mor, «el», N-idi). Проверка: тесты.
+- 2026-11-17 C-1117-17 (M071, M002): ответ Lexin bokmål-ukrainsk + английский в кэше, цепочка 3 читает из кэша. Проверка: живой анализ.
+- 2026-11-17 C-1117-18 (M072, M070): записи Lexin в порядке Lexin, метки hom-N / pol-N. Проверка: 603 / 607.
+- 2026-11-17 C-1117-22 (M073): цепочка 8 ранжирует группу целиком, без одинаковых рангов. Проверка: tests/aspect-ranks; 606 (trekke — исправится перепрогоном).
+- 2026-11-18 C-1117-28 (M017): забор остатка ≤ 30 пунктов. Проверка: живая задача (было INVALID_ENRICHMENT_RESIDUE_CLAIM на 32).
+- 2026-11-18 C-1117-34 (M072): идиомы Lexin по sub_id (`pairLexinIdioms`). Проверка: tests/lexin-idiom-pairs; 618.

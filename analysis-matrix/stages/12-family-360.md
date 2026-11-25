@@ -33,3 +33,11 @@ hete: привязки NAOB перемешаны (см. 06). Проверка: �
   карточки; разборщик добавляет родню корня в расчёт сам (один раз за проход), занятую родню ставит на следующий
   проход. Тест 484: 1 строка → 99 карточек, 0 расхождений.
 
+## История
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-20 (M108): prefix-equivalent canonical expression lookup. Проверка: 6 tests + type check; own DB IDs audited.
+- 2026-11-22 C-1122-19 (M109): canonical example follows explicit displayed sense. Проверка: live stri RPC + rollback fixture checks.
+- 2026-11-22 C-1122-19 (M110): dictionary translation beats current expression AI. Проверка: rollback expression priority check.
+- 2026-11-23 C-1123-02 (M112): secure expression lookup and cached ID resolution. Проверка: 11 client tests; role checks.
+- 2026-11-23 C-1123-14 (M127): get_lexeme360_examples_v1 display rule. Проверка: live 672 (kjenne + 5 duplicate cards).
+- 2026-11-24 C-1123-21 (M134): search by a Russian word. Проверка: d10-read-preview 16/16 + 5/5; device confirmed 24.11 after eas update.

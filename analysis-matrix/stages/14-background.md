@@ -66,6 +66,13 @@
 ## История
 C-1110-06, C-1111-09, C-1111-10.
 
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-23 C-1123-04 (M114): archive removal audit. Проверка: arrows counter and shared highlighter checked.
+- 2026-11-23 2026-11-23 observati (M118): job-orchestrator timeout in parallel bli audits. Проверка: both grew from1 to18 items; still processing.
+- 2026-11-23 C-1123-09 (M122): pipeline-supervisor after-job wakes / page sizes. Проверка: query 660: after-job wakes 119 s -> ~5 s.
+- 2026-11-24 C-1123-19 (M132): cron quiet during analysis; problem-card refresh at night. Проверка: guarded migration; live check pending.
+- 2026-11-25 C-1123-25 (M138): supervisor waits inside a tick for a close moment. Проверка: supervisor_tick_test 8/8; live 694 pending.
+
 ## Платформа: лимит вызовов функция → функция (найдено 12.11, P1)
 С 06.03.2026 Supabase ограничивает вызовы одной нашей функции другой (30 на цепочку за 60 с); лимит ввели после
 инцидента платформы 28.02, вызванного именно цепочками функций. Цепочка NAOB давала ~6 таких вызовов на выражение.

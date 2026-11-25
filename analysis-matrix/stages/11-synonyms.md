@@ -63,3 +63,6 @@ D13; D9 (синоним NAOB как опора «≈» выражения).
 - **С 12.11 (C-1112-18):** `d10_synonym_dispatch_v1` считает дочернюю задачу идущей, пока стадия супервизора не
   `done` / `needs_manual_review` (раньше — по `finished_at` / статусу, которые пересчёт ставит до конца обогащения).
 
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-11 (M100): freeze stage2 synonyms; manual unresolved. Проверка: DB rollback tests + type check + 5 tests.
+- 2026-11-22 C-1122-16 (M105): synonym lookup excludes inactive cards. Проверка: live eligibility + function guards.

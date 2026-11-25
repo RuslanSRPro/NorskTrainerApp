@@ -105,3 +105,8 @@ D1, D4, D5, D13 (сеть 360), W9.
 - 27.10 пробы «форма как лемма» для `word_list`.
 - 07.11 правило пропуска для текста (`20261107120000_d10_analysis_skip_since_v1`, skip_since = 08.11).
 - 12.11 этап описан по коду (C-1112-02).
+
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-02 (M091): explicit NAOB expression alternatives. Проверка: synthetic verified.
+- 2026-11-22 C-1122-08 (M097): discover own expression source record. Проверка: real source fixtures verified.
+- 2026-11-22 C-1122-14 (M103): catalog alternatives stay whole. Проверка: 3 parser regressions.

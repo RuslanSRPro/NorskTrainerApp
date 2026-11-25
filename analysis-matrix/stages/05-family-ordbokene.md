@@ -28,6 +28,12 @@ registered, whole_unit, ровно один `article_id` (или `article_select
 ## История
 C-1111-05.
 
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-04 (M093): Lexin own-card NAOB form comparison. Проверка: synthetic verified.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-11 (M140, M079): семейство существительного — член только со своим толкованием, не пословица и с ответом ИИ «ядро»; ответ приходил после задачи, семейство — только в следующем анализе. Заменено C-1118-05 (по источнику, без ИИ). Проверка: живой анализ hånd 18.11 — разрыв найден.
+
 ## Цепочка `ordbokene` (этап 08) и ошибка `has_expression_relations` — 12.11
 `ordbokene-lexeme-pipeline-worker` (v4, `force_refresh: true` из цепочки): для слова-родителя вызывает по очереди
 `ordbokene-sub-article-relation-worker` (шаг `has_expression_relations`), `ordbokene-article-ref-relation-worker`,

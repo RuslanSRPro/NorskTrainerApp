@@ -47,3 +47,7 @@ D1, D2.
 
 ## История
 C-1110-08, C-1110-09.
+
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-22 C-1122-05 (M094): NAOB decision refresh R8/R9. Проверка: transaction verified live.
+- 2026-11-22 C-1122-06/07 (M096): own article binding is not shared form projection. Проверка: pure + transaction verified.

@@ -32,3 +32,11 @@ SQL `d10_homograph_candidates_for_job_v1` (живой отбор: `promotion_sta
 
 ## Правила
 D6, D7.
+
+## История
+Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
+- 2026-11-23 C-1123-01 (M111): confirmed duplicate lifecycle separate from R8/R9. Проверка: rollback identity history cycle and R8/R9 checks.
+
+Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
+- 2026-11-17 C-1117-26 (M143): карточка-омоним получает только свои строки Lexin и привязанную статью NAOB; без Wiktionary, Lexin_ru и сырого фрагмента Lexin. Проверка: tests/homograph-scope; bok (611).
+- 2026-11-17 C-1117-27 (M143, M026): привязанная NAOB без толкования → `NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION`; 18.11 пользователь вынес проверку в `boundNaobSource` — решение открыто. Проверка: тесты.
