@@ -2550,6 +2550,9 @@ async function processCandidatesBatch(
           const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
             p_lexeme_id: p.candidate.id, p_reason: rejection,
             p_detail: { review: p.candidate.qualityDiagnostic ?? null, attempts: attempt + 1,
+              // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
+              proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
+                example_nb: qd?.approved_proposal?.answer?.example_nb ?? null, example_uk: qd?.approved_proposal?.answer?.example_translation_ua ?? null },
               ...(labelBlock ? { label_block: labelBlock } : {}) },
           });
           if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
@@ -2594,7 +2597,9 @@ async function processCandidatesBatch(
           });
         }
         // D10 15.10.2026: an accepted translation removes a "for review" mark.
-        if (p.candidate.kind === 'lexeme' && Number(entry.translations_written ?? 0) > 0) {
+        // C-1123-34: an accepted example too (bry 25.11: only the example was missing; the accepted example did not
+        // remove the mark of an earlier refusal).
+        if (p.candidate.kind === 'lexeme' && (Number(entry.translations_written ?? 0) > 0 || entry.example_written === true)) {
           const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: p.candidate.id });
           if (clearError) console.error('ai-enrichment-worker: review mark clear failed', p.candidate.id, safeStringify(clearError));
         }

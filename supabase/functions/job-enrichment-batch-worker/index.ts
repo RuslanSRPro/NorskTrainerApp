@@ -7,6 +7,7 @@ import {aggregateItemOutcome,enrichmentWorkerPageLimit,selectAggregateBatch} fro
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 // C-1123-30: a grey card whose part of speech the fresh check did not confirm is not sent to the AI translation
 import { isPosUnconfirmedItem, POS_UNCONFIRMED_SKIPPED } from '../_shared/d10-pos-unconfirmed.ts';
+import { SAME_CARD_OTHER_ITEM, splitSameCardItems } from '../_shared/d10-same-card-items.ts';
 
 // ============================================================================
 // job-enrichment-batch-worker (v3)
@@ -504,6 +505,35 @@ async function writeBatchOutcome(
     p_evidence: {}, p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
   });
   if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
+}
+
+// C-1123-34 (25.11.2026): one AI pass per card per analysis. Only the primary item of a card goes to the AI chain;
+// another item of the same card in this job (a duplicate redirected to its main card, a word and its form in one
+// text) is recorded done / same_card_other_item without an AI call. Before: both were sent (one page -> [bry, bry],
+// another page -> a later audit-rewrite pass whose refusal marked a card that already had its accepted example).
+// Fail open: if the primary rule cannot be read, every item stays primary (the old behaviour).
+async function settleSameCardItems<T extends { id: string }>(jobId: string, chain: Chain, items: T[]):
+  Promise<{ primary: T[]; twinsDone: number }> {
+  if (items.length === 0) return { primary: items, twinsDone: 0 };
+  const { data, error } = await supabase.rpc('d10_same_card_primary_items_v1', {
+    p_job_id: jobId, p_chain: chain, p_item_ids: items.map((item) => item.id),
+  });
+  if (error) {
+    console.error('job-enrichment-batch-worker: same-card primary rule unavailable', chain, safeStringify(error));
+    return { primary: items, twinsDone: 0 };
+  }
+  const primaryOf = new Map<string, string>(((data ?? []) as Array<{ item_id: string; primary_item_id: string }>)
+    .map((row) => [String(row.item_id), String(row.primary_item_id)]));
+  const { primary, twins } = splitSameCardItems(items, primaryOf);
+  let twinsDone = 0;
+  if (twins.length) {
+    const claimed = await claimBatchResidue(jobId, chain, twins.slice(0, RESIDUE_CLAIM_MAX));
+    for (const item of claimed) {
+      await writeBatchOutcome(jobId, chain, item.id, 'done', SAME_CARD_OTHER_ITEM, { primary_item_id: primaryOf.get(item.id) });
+      twinsDone++;
+    }
+  }
+  return { primary, twinsDone };
 }
 
 async function residueCounts(jobId: string, chain: Chain, ids: string[]) {
@@ -1059,8 +1089,11 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   // ai-enrichment-worker as parallel calls of up to 5 (AI_EXPRESSION_CALL_SIZE)
   // - well inside one call's 40 s (8 per call stood at the limit). Each part keeps its own ledger, retry and batch shrinking
   // (runAggregateResidue); the parts hold different items.
+  // C-1123-34: one AI pass per card per analysis - before, twins could even run in two parallel parts
+  const same = await settleSameCardItems(jobId, 'expression_ai_fallback', items);
+  const primaryItems = same.primary;
   const parts: typeof items[] = [];
-  for (let i = 0; i < items.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(items.slice(i, i + AI_EXPRESSION_CALL_SIZE));
+  for (let i = 0; i < primaryItems.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(primaryItems.slice(i, i + AI_EXPRESSION_CALL_SIZE));
   const partStats = await Promise.all(parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
@@ -1073,6 +1106,7 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
     residueWaiting: sum.residueWaiting + s.residueWaiting, residueFailed: sum.residueFailed + s.residueFailed,
   }), { successful: 0, failed: 0, retryable: 0, permanent: 0, errors: [] as Record<string, unknown>[],
     residueWaiting: 0, residueFailed: 0 });
+  stats.successful += same.twinsDone;
 
   return buildResult(items.length, stats, count, offset, limit);
 }
@@ -1174,7 +1208,11 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
       skippedDone++;
     }
   }
-  const aiItems = items.filter((item) => !isPosUnconfirmedItem(item.result_summary));
+  const notGrey = items.filter((item) => !isPosUnconfirmedItem(item.result_summary));
+  // C-1123-34: one AI pass per card per analysis (see settleSameCardItems)
+  const same = await settleSameCardItems(jobId, 'authoritative_ai_fallback', notGrey);
+  skippedDone += same.twinsDone;
+  const aiItems = same.primary;
   if (aiItems.length === 0) {
     return buildResult(items.length, { successful: skippedDone, failed: 0, retryable: 0, permanent: 0, errors: [] },
       count, offset, limit);
