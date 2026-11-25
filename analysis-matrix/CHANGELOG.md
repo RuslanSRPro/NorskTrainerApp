@@ -2024,3 +2024,16 @@
 - `naobSearchOrEmpty`: 404 -> empty page (no candidates / no listing), both searches; any other status and network
   errors stay errors (retry). Result for such expressions: no NAOB proof (found = false), not a failed check.
 - Test: new `tests/naob-search-404.test.mts` 4/4 (esm.sh stubbed like the read-preview tests). Deploy: lexical-worker.
+
+## 2026-11-25 C-1123-25 — the supervisor waits inside a tick for a close moment instead of the next minute
+- Found (694, job 32e8fa69): 60 of 96 min between steps = 29 min NAOB quota waits + 30 min "orchestrator
+  incomplete, next tick" (remaining checks only waited for their retry -> tick stopped -> next cron tick up to a
+  minute later). 700 (estimate): repeated NAOB parent searches per analysis are few (max 16) - a search cache was
+  not worth it and is not done.
+- `_shared/d10-supervisor-tick.ts` `waitInsideTickMs`: wait only if the next step still starts within the
+  step-start budget (40 s from the tick start) and the job lock stays younger than lock stale - 15 s.
+- `pipeline-supervisor`: (1) a quota-wait step whose retry_at is close -> wait, then the next step in the same tick;
+  (2) orchestrator incomplete with unchanged remaining -> nearest source-check moment (pending = now, else the
+  earliest next_retry_at; item ids first, then checks) -> wait if close. Max 6 waits per tick; tick length unchanged
+  (start budget + one step); step log `waited_in_tick_ms`.
+- Tests: supervisor_tick_test 8/8 (5 new). Deploy: pipeline-supervisor. Measure: 694 after a run.

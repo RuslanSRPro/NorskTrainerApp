@@ -27,3 +27,23 @@ test('stop at a terminal stage or when there is nothing to do', () => {
   assert.equal(t.continueAfterStep({ stage: 'audit', action: 'no-op', classification: 'success' }), false);
   assert.equal(t.continueAfterStep(null), false);
 });
+
+// C-1123-25: wait inside the tick for a close moment (quota window / next retry of a source check)
+const base = { tickStartMs: 0, stepStartBudgetMs: 40000, lockStaleMs: 60000 };
+test('a close moment inside the step-start budget -> wait for it (plus a small margin)', () => {
+  assert.equal(t.waitInsideTickMs({ ...base, nowMs: 10000, lastLockRenewMs: 8000, dueAtMs: 18000 }), 8300);
+});
+test('due already -> only the margin', () => {
+  assert.equal(t.waitInsideTickMs({ ...base, nowMs: 10000, lastLockRenewMs: 9000, dueAtMs: 5000 }), 300);
+});
+test('the next step would start after the step-start budget -> no wait (next cron tick, as before)', () => {
+  assert.equal(t.waitInsideTickMs({ ...base, nowMs: 35000, lastLockRenewMs: 34000, dueAtMs: 41000 }), 0);
+});
+test('safety net: the lock would grow too old before the next renewal -> no wait', () => {
+  // with the real constants (budget 40 s < lock 60 s - 15 s) the budget check already prevents it
+  assert.equal(t.waitInsideTickMs({ ...base, lockStaleMs: 40000, nowMs: 20000, lastLockRenewMs: 0, dueAtMs: 26000 }), 0);
+});
+test('no known moment -> no wait', () => {
+  assert.equal(t.waitInsideTickMs({ ...base, nowMs: 1000, lastLockRenewMs: 0, dueAtMs: null }), 0);
+  assert.equal(t.waitInsideTickMs({ ...base, nowMs: 1000, lastLockRenewMs: 0, dueAtMs: Number.NaN }), 0);
+});

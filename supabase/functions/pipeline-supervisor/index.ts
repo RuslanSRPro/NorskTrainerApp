@@ -13,7 +13,7 @@ import {
 import { enrichmentPageStep, enrichmentWorkerPageLimit, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
 import { isFunctionWordItem, isGateReviewItem, isSurfaceProbeItem } from '../_shared/d10-review-decisions.ts';
 // D10 27.10.2026 (agreed, speed): several steps per tick
-import { continueAfterStep } from '../_shared/d10-supervisor-tick.ts';
+import { continueAfterStep, waitInsideTickMs } from '../_shared/d10-supervisor-tick.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -1969,6 +1969,24 @@ function compactResult(result: Record<string, unknown>): Record<string, unknown>
   return out;
 }
 
+// C-1123-25: when the nearest unfinished source check of the job may run again: now for a pending check, else the
+// earliest next_retry_at of retry_scheduled checks; null = none (or the read failed -> no in-tick wait).
+// Item ids first, then the checks (no embedded join over the whole history, C-1122-15).
+async function nearestSourceRetryMs(jobId: string): Promise<number | null> {
+  const { data: items, error: itemsError } = await supabase.from('lexeme_processing_items').select('id').eq('job_id', jobId).limit(1000);
+  if (itemsError || !items?.length) return null;
+  const { data: checks, error: checksError } = await supabase.from('lexeme_source_checks')
+    .select('status, next_retry_at').in('item_id', items.map((r: any) => r.id))
+    .in('status', ['pending', 'retry_scheduled']).limit(1000);
+  if (checksError || !checks?.length) return null;
+  let nearest: number | null = null;
+  for (const c of checks as any[]) {
+    const at = c.status === 'pending' || !c.next_retry_at ? Date.now() : Date.parse(String(c.next_retry_at));
+    if (Number.isFinite(at) && (nearest === null || at < nearest)) nearest = at;
+  }
+  return nearest;
+}
+
 // All steps of one job within one tick (under one lock, renewed per step).
 async function processJobForTick(jobId: string, tickId: string, tickStart: number):
   Promise<Record<string, unknown>> {
@@ -1984,6 +2002,10 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   // calling the orchestrator twice a second (job c0452b5a: ~60 calls in 1 min).
   let lastRemaining: number | null = null;
   let stalled = false;
+  // C-1123-25: when the lock was last renewed (claimJob at the start of the tick), for the in-tick wait
+  let lastLockRenewMs = Date.now();
+  let inTickWaits = 0;
+  let pendingWaitMs = 0;
   try {
     for (let stepNo = 1; stepNo <= MAX_STEPS_PER_TICK; stepNo++) {
       if (stepNo > 1) {
@@ -1992,6 +2014,7 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         const { error: renewError } = await supabase.from('pipeline_supervisor_state')
           .update({ locked_at: new Date().toISOString() }).eq('job_id', jobId);
         if (renewError) break;
+        lastLockRenewMs = Date.now();
       }
       const startedAt = Date.now();
       stepWorkerCalls.set(jobId, []);
@@ -2013,13 +2036,25 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         classification: typeof result.classification === 'string' ? result.classification : null,
         processed: Number.isFinite(Number(result.processed)) ? Number(result.processed)
           : Number.isFinite(Number(result.items_checked)) ? Number(result.items_checked) : null,
-        result: workerCalls.length ? { ...compactResult(result), worker_calls: workerCalls } : compactResult(result),
+        result: { ...compactResult(result), ...(workerCalls.length ? { worker_calls: workerCalls } : {}),
+          ...(pendingWaitMs > 0 ? { waited_in_tick_ms: pendingWaitMs } : {}) },
       });
-      if (!continueAfterStep(result)) break;
+      pendingWaitMs = 0;
+      if (!continueAfterStep(result)) {
+        // C-1123-25: a quota wait whose moment is close -> wait inside this tick, then the next step
+        if (result.retry_after_cooldown === true && typeof result.retry_at === 'string' &&
+            await sleepInsideTick(Date.parse(result.retry_at))) continue;
+        break;
+      }
       if (result.orchestrator_incomplete === true) {
         const remaining = Number(result.source_checks_remaining);
         if (Number.isFinite(remaining)) {
-          if (lastRemaining !== null && remaining >= lastRemaining) { stalled = true; break; }
+          if (lastRemaining !== null && remaining >= lastRemaining) {
+            // C-1123-25: nothing moved because the remaining checks wait for their retry; if the nearest one is
+            // due soon, wait for it inside this tick (was: stop the tick, next cron tick up to a minute later)
+            if (await sleepInsideTick(await nearestSourceRetryMs(jobId))) { lastRemaining = null; continue; }
+            stalled = true; break;
+          }
           lastRemaining = remaining;
         }
       } else {
@@ -2029,6 +2064,18 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   } finally {
     await releaseJob(jobId);
     await writeStepLog(log);
+  }
+  // C-1123-25: wait inside the tick when the moment is close enough (see waitInsideTickMs); the wait is recorded
+  // in the step log of the next step (result.waited_in_tick_ms)
+  async function sleepInsideTick(dueAtMs: number | null): Promise<boolean> {
+    if (inTickWaits >= 6) return false;
+    const wait = waitInsideTickMs({ nowMs: Date.now(), tickStartMs: tickStart, stepStartBudgetMs: STEP_START_BUDGET_MS,
+      lastLockRenewMs, lockStaleMs: LOCK_STALE_SECONDS * 1000, dueAtMs });
+    if (wait <= 0) return false;
+    inTickWaits++;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    pendingWaitMs += wait;
+    return true;
   }
   // the last step as before (same shape for anyone reading the tick response),
   // plus how many steps this tick made
