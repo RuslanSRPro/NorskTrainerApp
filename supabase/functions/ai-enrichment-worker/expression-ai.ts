@@ -65,6 +65,11 @@ One equivalent need cover only ONE attested sense or one of the dictionary's syn
 alternatives, not every definition. Do not reject acting wrongly just because choosing wrongly
 is another attested alternative. Preserve arguments within the chosen sense. Use that same sense
 consistently in both equivalents and the example pair.
+KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
+that translation next to the example: the example must illustrate exactly its sense, and the Ukrainian example
+translation must render the expression by the kept Ukrainian equivalent (a suitable grammatical form) or, only where
+that would be unnatural, by a close equivalent of the same sense; another sense -> example_sense false. Do not judge
+the kept equivalents themselves (meaning_uk, meaning_en, natural_uk stay true when they are not requested).
 Examples must be natural, without markup brackets inserted for highlighting.
 ${HIGHLIGHT_RULE}
 ${EXAMPLE_TARGET_RULE}

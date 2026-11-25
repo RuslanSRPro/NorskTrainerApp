@@ -17,6 +17,7 @@ import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
 import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput } from './pos-sense-guard.ts';
+import { pickCardTranslation, withCardTranslation } from './card-translation-anchor.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
   rejected?: (ref: number, evidence: Record<string, unknown>) => void, wordProvider: 'gemini' | 'openai' = 'gemini') {
@@ -1459,6 +1460,9 @@ type EntityCandidate = {
   g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any }>; reason: string };
   // C-1116-09: true while the kept translation is written again (its example is made right after, not removed)
   g7KeepingNow?: boolean;
+  // C-1123-35: the card's own translation an example must illustrate (kept AI translation or a dictionary one);
+  // set once - the generation context and the review answer carry it
+  keptTranslation?: { uk: string[]; en: string[]; senseRefs: string[] };
   diagnoseOnly?: boolean;
 };
 
@@ -2288,6 +2292,8 @@ async function processCandidatesBatch(
   // sense of the kept translation. Refused -> generation as before; if the new one is refused too, the old translation
   // stays but is marked unconfirmed ("≈", low confidence, for review).
   await reviewExistingTranslations(supabase, pending, processed, errors);
+  // C-1123-35: an example-only card - the example follows the card's own translation
+  await anchorExampleToCardTranslation(supabase, pending, processed, errors);
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].missing.length === 0) pending.splice(i, 1);
 
   // D10 27.10.2026: AI translations written in this run, per card id; the
@@ -2359,7 +2365,7 @@ async function processCandidatesBatch(
     try {
       reviews = await reviewAll(chunk.flatMap((p, ref) =>
         [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
-          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref),
+          context: p.candidate.selectedContext!, missing: p.missing, answer: withCardTranslation(byRef.get(ref), p),
           ...(p.missing.includes('example') && p.candidate.genderRule
             ? { gender_alternatives: genderAlternativeLabels(p.candidate.genderRule) } : {}) }]),
         (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
@@ -2798,6 +2804,8 @@ async function reviewExistingTranslations(
         if (p.missing.includes('example')) {
           // the new example must show the sense of the kept translation
           c.selectedContext = withKeptSense(c.selectedContext!, answer.translation_ua as string[], answer.translation_en as string[]);
+          c.keptTranslation = { uk: answer.translation_ua as string[], en: answer.translation_en as string[],
+            senseRefs: ((answer.sense_refs ?? []) as unknown[]).map(String) };
         }
       } catch (e) { throwIfSourceDeferred();
         errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
@@ -2815,7 +2823,10 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
   let parsed: any;
   try { parsed = JSON.parse(context); } catch { throwIfSourceDeferred(); return context; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
-  const constraint = `The card keeps its translation «${uk[0] ?? ''}» / «${en[0] ?? ''}»: the example and its Ukrainian translation must illustrate exactly that sense.`;
+  const constraint = `The card keeps its translation «${uk[0] ?? ''}» / «${en[0] ?? ''}»: the example and its Ukrainian translation must illustrate exactly that sense.`
+    // C-1123-35: the learner sees the card's translation next to the example (bry: «турбувати» on the card, «напружувати»
+    // in the example of another sense)
+    + ` In the Ukrainian example translation render the target by «${uk[0] ?? ''}» in a suitable grammatical form; a close synonym of the same sense only where that would be unnatural. A fixed phrase or another sense of the article is not an example of this card.`;
   // C-1116-11: the kept sense is the sense of THIS lemma in THIS part of speech, not of a related word
   const posConstraint = parsed.lemma && parsed.pos
     ? `The Norwegian example must use «${parsed.lemma}» itself as ${parsed.pos}; a related word of another part of speech (for example a verb form for an adverb) is not allowed.`
@@ -2823,6 +2834,92 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
   parsed.translation_constraints = [...(Array.isArray(parsed.translation_constraints) ? parsed.translation_constraints : []), constraint,
     ...(posConstraint ? [posConstraint] : [])];
   return JSON.stringify(parsed);
+}
+
+// C-1123-35 (agreed 25.11.2026): the example follows the card's translation. G7 above anchors a NEW example to a
+// kept OLD AI translation; a card whose translation is not rewritten (a dictionary translation, or one already
+// confirmed) got its example without that translation: generation and review saw only the article and could take
+// another sense of it (bry: card «турбувати», example «Bry hjernen…» = «Напружуй мозок…»). Now, when only the
+// example is requested: (1) the card's current translation is read and given to the generation and the review
+// (withKeptSense + keptTranslation); (2) in the audit the card's old AI example is reviewed together with that
+// translation first (cheaper than a generation) and kept when approved; otherwise a new example is made for that
+// translation. A dictionary translation is never replaced because of an example.
+async function currentCardTranslation(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate):
+  Promise<{ uk: string; en: string | null; senseRef: string | null } | null> {
+  const column = c.kind === 'expression' ? 'expression_id' : 'lexeme_id';
+  let query = supabase.from('entity_translations')
+    .select('language_code, translation, canonical_translation, source, translation_rank, translation_type, enrichment_evidence')
+    .eq(column, c.id).in('language_code', ['uk', 'en']);
+  if (c.kind !== 'expression') query = query.is('expression_id', null);
+  const { data, error } = await query;
+  if (error) throw new Error(`CARD_TRANSLATION_READ_FAILED: ${error.message}`);
+  return pickCardTranslation(data ?? []);
+}
+
+async function anchorExampleToCardTranslation(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
+  processed: Record<string, unknown>[],
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  const eligible: Array<{ p: typeof pending[number]; answer: Record<string, unknown> }> = [];
+  for (const p of pending) {
+    const c = p.candidate;
+    if (c.diagnoseOnly || !c.selectedContext || c.keptTranslation) continue;
+    if (!p.missing.includes('example') || p.missing.includes('translation_ua')) continue;
+    try {
+      const t = await currentCardTranslation(supabase, c);
+      if (!t) continue;
+      c.keptTranslation = { uk: [t.uk], en: t.en ? [t.en] : [], senseRefs: t.senseRef ? [t.senseRef] : [] };
+      c.selectedContext = withKeptSense(c.selectedContext, [t.uk], t.en ? [t.en] : []);
+      // in the audit the old AI example does not count as present; it is reviewed with the card's translation first
+      const oldExample = c.revalidateAi ? await existingAiExample(supabase, c) : null;
+      if (oldExample) eligible.push({ p, answer: withCardTranslation({ lemma: c.lemma, kept_example: true, ...oldExample }, p) });
+    } catch (e) { throwIfSourceDeferred();
+      errors.push({ id: c.id, lemma: c.lemma, error: `CARD_TRANSLATION_ANCHOR: ${safeStringify(e)}` });
+    }
+  }
+  if (!eligible.length) return;
+  let decisions = new Map<number, string | null>();
+  try {
+    decisions = await reviewAll(eligible.map((x, ref) => ({ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
+        context: x.p.candidate.selectedContext!, missing: ['example'], answer: x.answer })),
+      (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; });
+  } catch (e) { throwIfSourceDeferred();
+    // the review itself failed: nothing is kept, the example is made new for the card's translation
+    errors.push({ error: `EXAMPLE_KEEP_REVIEW_FAILED: ${safeStringify(e)}` });
+    for (const x of eligible) { x.p.candidate.qualityReview = undefined; x.p.candidate.qualityDiagnostic = undefined; }
+    return;
+  }
+  for (let ref = 0; ref < eligible.length; ref++) {
+    const { p, answer } = eligible[ref];
+    const c = p.candidate;
+    if (decisions.get(ref) === null) {
+      try {
+        let keptAnswer: any = answer;
+        if ((c.qualityReview as any)?.highlight_review?.status === 'pending') {
+          const repairFailures = new Map<number, Record<string, unknown>>();
+          const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
+            missing: ['example'], answer }], repairFailures)).get(0);
+          if (fixed) { keptAnswer = fixed.answer; c.qualityReview = fixed.review; }
+          else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
+        }
+        const entry = await writeAiResult(supabase, c, ['example'], p.needsReview, p.existingEnglishTranslation, keptAnswer);
+        processed.push({ ...entry, kept_existing_example: true });
+        p.missing = p.missing.filter((f) => f !== 'example');
+        if (c.kind === 'lexeme') {
+          const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: c.id });
+          if (clearError) console.error('ai-enrichment-worker: review mark clear failed', c.id, safeStringify(clearError));
+        }
+      } catch (e) { throwIfSourceDeferred();
+        errors.push({ id: c.id, lemma: c.lemma, error: `EXAMPLE_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
+      }
+    }
+    // refused: the example is generated new below, for the card's translation (withKeptSense is in the context)
+    c.qualityReview = undefined;
+    c.qualityDiagnostic = undefined;
+  }
 }
 
 async function markOldTranslationUnconfirmed(

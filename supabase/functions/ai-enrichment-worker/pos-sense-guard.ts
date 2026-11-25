@@ -810,6 +810,12 @@ A source-attested Norwegian example with a wrong Ukrainian translation must stil
 If rejecting such a pair, identify whether the translation changes the meaning or the source
 identity is mismatched; a bare claim that the attested example lacks support is insufficient.
 Check its Ukrainian translation if provided, and notes if requested.
+KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
+that translation next to the example. The Norwegian example must use the lemma in exactly the sense of
+answer.translation_ua / translation_en, and the Ukrainian example translation must render the target by the kept
+Ukrainian translation (a suitable grammatical form) or, only where that would be unnatural, by a close synonym of the
+same sense. An example of another sense of the article, or a fixed phrase with its own meaning, is wrong:
+example_supported false, and say which sense the example shows. Do not judge the kept translation itself.
 Require semantic equivalence, not just related meanings: preserve a period versus a moment,
 a process versus a result, and whole versus part. A waxing/growing-moon period is not
 an exact equivalent of the astronomical instant of new moon. Check translation_constraints. An adjective use of
