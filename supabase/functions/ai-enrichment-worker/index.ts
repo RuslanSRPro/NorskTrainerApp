@@ -5,7 +5,7 @@ import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview } from './example-target.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
-import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair } from './highlight-repair.ts';
+import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { needsNaobReferenceGlosses, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
@@ -2336,6 +2336,8 @@ async function processCandidatesBatch(
         if (chunk[ref].acceptedExample && byRef.get(ref)) {
           byRef.set(ref, withAcceptedExample(byRef.get(ref), chunk[ref].acceptedExample!));
         }
+        // C-1123-26: adjacent fragments as one, no infinitive «å» - before the first review (fewer pending highlights)
+        if (byRef.get(ref) && chunk[ref].missing.includes('example')) byRef.set(ref, tidyHighlightAnswer(byRef.get(ref)));
         const current = byRef.get(ref);
         if (current && chunk[ref].candidate.selectedContext) {
           byRef.set(ref, normalizeSenseAnswer(chunk[ref].candidate.selectedContext!, chunk[ref].missing, current));
@@ -2766,11 +2768,22 @@ async function reviewExistingTranslations(
     const c = p.candidate;
     if (decisions.get(ref) === null) {
       try {
+        // C-1123-26 (683: «drive med», «gi inn», «gi på seg», «gi sitt ord», «gi til ekte», «å vaske seg» kept pending
+        // with no repair trace): the kept old example re-reviewed with a pending highlight now gets the same repair
+        // as a new example (literal tidy, then model repair, each reviewed); failed -> pending with its trace.
+        let keptAnswer: any = answer;
+        if (reviewed.includes('example') && (c.qualityReview as any)?.highlight_review?.status === 'pending') {
+          const repairFailures = new Map<number, Record<string, unknown>>();
+          const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
+            missing: reviewed, answer }], repairFailures)).get(0);
+          if (fixed) { keptAnswer = fixed.answer; c.qualityReview = fixed.review; }
+          else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
+        }
         // the same values with today's review (binding to the current context)
         c.g7KeepingNow = true;
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
-          p.existingEnglishTranslation, answer as any).finally(() => { c.g7KeepingNow = false; });
+          p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; });
         processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
         p.missing = p.missing.filter((f) => !reviewed.includes(f));
         if (c.kind === 'lexeme') {

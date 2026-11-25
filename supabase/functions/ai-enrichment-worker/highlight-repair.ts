@@ -36,10 +36,39 @@ export function repairLiteralFragments(text: string, fragments: unknown): string
   return out;
 }
 export function literalHighlightRepair(answer:any) {
-  return applyHighlightRepair(answer,{
+  return tidyHighlightAnswer(applyHighlightRepair(answer,{
     example_highlights_nb:repairLiteralFragments(String(answer?.example_nb??''),answer?.example_highlights_nb),
     example_highlights_uk:repairLiteralFragments(String(answer?.example_translation_ua??''),answer?.example_highlights_uk),
-  });
+  }));
+}
+
+// C-1123-26 (683, 24.11: reviewers asked again and again to group adjacent words - «driver» + «med», «ga» + «til ekte»,
+// «satte» + «stolen» + «for» + «døra» - and «å vaske seg» was marked with the infinitive marker the target pattern never
+// has): a deterministic tidy of VALID fragments of the same sentence - (1) a leading Norwegian infinitive «å» is left
+// out of a fragment (examplePattern drops it from the lemma too), (2) fragments separated only by spaces become one
+// fragment. Only own words, sentences unchanged; if the result is not valid the original fragments stay.
+export function tidyFragments(text: string, fragments: unknown, dropInfinitiveMarker: boolean): string[] | null {
+  const ranges = fragmentRanges(text, fragments);
+  if (!ranges?.length) return null;
+  const adjusted = ranges.map(r => ({ ...r }));
+  if (dropInfinitiveMarker) for (const r of adjusted) {
+    const m = /^å\s+/iu.exec(text.slice(r.start, r.end));
+    if (m && r.start + m[0].length < r.end) r.start += m[0].length;
+  }
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const r of adjusted) {
+    const last = merged[merged.length - 1];
+    if (last && r.start >= last.end && /^\s+$/.test(text.slice(last.end, r.start))) last.end = r.end;
+    else merged.push({ ...r });
+  }
+  const out = merged.map(r => text.slice(r.start, r.end));
+  return fragmentRanges(text, out) ? out : null;
+}
+export function tidyHighlightAnswer(answer: any) {
+  if (!answer || typeof answer !== 'object') return answer;
+  const nb = tidyFragments(String(answer.example_nb ?? ''), answer.example_highlights_nb, true);
+  const uk = tidyFragments(String(answer.example_translation_ua ?? ''), answer.example_highlights_uk, false);
+  return { ...answer, ...(nb ? { example_highlights_nb: nb } : {}), ...(uk ? { example_highlights_uk: uk } : {}) };
 }
 
 export function applyHighlightRepair(answer: any, repair: any) {
@@ -52,7 +81,7 @@ export function applyHighlightRepair(answer: any, repair: any) {
 // "Etter middagen dekket vi av bordet") is split once by the same literal alignment as the first proposal
 // (only its own words, no new words, sentences unchanged). Still invalid -> the first error, as before.
 export function applyModelHighlightRepair(answer: any, repair: any) {
-  try { return applyHighlightRepair(answer, repair); }
+  try { return tidyHighlightAnswer(applyHighlightRepair(answer, repair)); }
   catch (first) {
     try { return literalHighlightRepair({ ...answer, example_highlights_nb: repair?.example_highlights_nb,
       example_highlights_uk: repair?.example_highlights_uk }); }

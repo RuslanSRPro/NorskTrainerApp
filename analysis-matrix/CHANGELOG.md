@@ -2037,3 +2037,18 @@
   earliest next_retry_at; item ids first, then checks) -> wait if close. Max 6 waits per tick; tick length unchanged
   (start budget + one step); step log `waited_in_tick_ms`.
 - Tests: supervisor_tick_test 8/8 (5 new). Deploy: pipeline-supervisor. Measure: 694 after a run.
+
+## 2026-11-25 C-1123-26 — highlights: repair on the kept-example path, adjacent fragments as one, no infinitive «å»
+- Found (683): kept examples (G7 path in reviewExistingTranslations) were written with a pending highlight and no
+  repair attempt; many pending reasons were "split into adjacent fragments" or "leading å".
+- `ai-enrichment-worker/highlight-repair.ts`: `tidyFragments(text, fragments, dropInfinitiveMarker)` and
+  `tidyHighlightAnswer(answer)`: fragments separated only by spaces in the sentence merge into one; a leading «å»
+  is dropped from NB fragments (UK untouched); words come only from the sentence; if the result is not valid the
+  original fragments stay. Used in literalHighlightRepair and applyModelHighlightRepair.
+- `ai-enrichment-worker/index.ts`: the batch answer for a new example is tidied before the first highlight review;
+  the G7 keep path now runs repairAcceptedHighlights (literal, then model, each reviewed) when the kept example's
+  highlight is pending, with the repair trace saved.
+- Not fixed by code: reviewer asks for a fragment that is not contiguous in the sentence (driver ... med,
+  ga ... til ekte) or a form not in the sentence (gi på seg) - fragments stay separate and correct.
+- Tests: new `tests/highlight-tidy.test.mts` 5/5; highlight/example tests green. Deploy: ai-enrichment-worker
+  (only it imports highlight-repair.ts; _shared/example-highlights.ts is unchanged).
