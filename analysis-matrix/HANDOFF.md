@@ -1,3 +1,10 @@
+## Начать отсюда — 25.11.2026
+- Полная сводка сессии 23–25.11 (правила, что сделано, что открыто, нумерация): `sessions/D10_handoff_2026-11-25.md`.
+- Следующее: fôre / jobbe (G7_KEEP_WRITE_FAILED: AI_REVIEWED_CONTENT_MISMATCH) → выражения с вариантами в
+  квадратных скобках → best (SELECTED_BM_ARTICLE_REQUIRED) → прилагательные семейство 360. Пакет порций — при
+  перезаписи базы. Правка `C-1123-27`, запрос `701`.
+- Разделы ниже до «22.11 — C-1122-02–05, актуальное продолжение» — история.
+
 ## Current package — C-1123-07 (23.11)
 - Local premature-ready fix requires get-job-status deployment. Processing jobs can have ready item snapshots while supervisor continues; this now stays processing. 13 tests pass.
 - Two bli jobs aeb44609 and7af69350 are actually running, not skipped. Last observation18 items each with job-orchestrator timeout; cause/outcome open. No third launch needed.
