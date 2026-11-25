@@ -9,6 +9,8 @@ export type TrainingTask = {
   word: any;
   prompt?: string;
   expected?: string;
+  // C-1123-31: further right answers (cloze: the words blanked in the example)
+  alsoAccepted?: string[];
   options?: string[];
   formLabel?: string;
 };

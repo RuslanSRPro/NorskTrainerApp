@@ -8,6 +8,7 @@ import {
   normalizeExpression,
   tokenize,
 } from '../_shared/nlp/normalize.ts';
+import { expandExpressionVariants, hasSpellingVariants } from '../_shared/expression-variants.ts';
 import {
   planItems,
   type ExpressionRow,
@@ -246,7 +247,8 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
     const key = normalizeExpression(rawKey);
 
     if (!key) return;
-    // Catalog alternatives (kikke/se, på/i) are whole expressions, not independent tokens.
+    // Ukrainian letters in the key: a translation, not a Norwegian expression (spellings with alternatives
+    // are expanded below, C-1123-31).
     if (/[гґ]/i.test(key)) return;
 
     const tokenLen = tokenize(key).length;
@@ -265,6 +267,30 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
 
     if (!item.id) return;
 
+    // C-1123-31: the entry's own text travels with every match (normalized_lemma of the item, the query of the
+    // source checks): "[få|ha] fram", not the search key with its brackets stripped ("få|ha fram", found nowhere)
+    const notation = String(row.lemma || '').toLowerCase().trim().replace(/^å\s+/, '');
+    if (/[\[(]/.test(notation) || hasSpellingVariants(notation)) item.normalized_key = notation;
+
+    putKey(key, item);
+
+    // C-1123-31: one dictionary entry with several spellings ("[være|bli] skilt", "gå (under) seil",
+    // "kikke/se på"): every spelling leads to the same card. They are added after all main keys, so a short
+    // spelling never takes the place of another expression's own key.
+    const source = String(row.lemma || row.display_form || rawKey);
+    if (/[\[(\/]/.test(source)) {
+      for (const variant of expandExpressionVariants(source, { slash: true, edgeOptional: 'both' })) {
+        const variantKey = normalizeExpression(variant);
+        if (variantKey && variantKey !== key && tokenize(variantKey).length >= 2) {
+          pendingVariantKeys.push([variantKey, { ...item, token_len: tokenize(variantKey).length }]);
+        }
+      }
+    }
+  }
+
+  const pendingVariantKeys: Array<[string, ExpressionRow]> = [];
+
+  function putKey(key: string, item: ExpressionRow) {
     if (!dict.has(key)) {
       dict.set(key, item);
     }
@@ -278,7 +304,8 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
         if (variant !== key && !dict.has(variant)) {
           dict.set(variant, {
             ...item,
-            normalized_key: variant,
+            // an entry with alternatives keeps its own text (C-1123-31)
+            normalized_key: item.normalized_key === key ? variant : item.normalized_key,
           });
         }
       }
@@ -385,11 +412,16 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
     });
   }
 
+  // C-1123-31: spellings of entries with alternatives, after every main key (see addExpression)
+  for (const [variantKey, item] of pendingVariantKeys) putKey(variantKey, item);
+  const variantKeys = pendingVariantKeys.length;
+
   console.log('[LOAD EXPRESSIONS]', {
     total: dict.size,
     trusted_rows: trustedData.length,
     catalog_rows: catalogData.length,
     legacy_rows: lexemeExpressionData.length,
+    variant_keys: variantKeys,
     has_ta_med: dict.has('ta med'),
     has_ta_imot: dict.has('ta imot'),
     has_ta_opp: dict.has('ta opp'),

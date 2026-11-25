@@ -2,8 +2,10 @@ import { Text,View } from 'react-native';
 import { useCardHelp, hasCardHelpFailed } from '@/services/cardHelp';
 import { levelInfo } from '@/components/LevelBadge';
 
-export function CardHelpContext({entityId,lang,enabled,styles}:{
-  entityId?:string|null;lang:string;enabled:boolean;styles:any;
+// C-1123-31 (agreed 25.11.2026): part='main' - last analysis and sources (under the definition);
+// part='frequency' - the frequency box, at the very bottom of the help (under the verification). No part: both.
+export function CardHelpContext({entityId,lang,enabled,styles,part}:{
+  entityId?:string|null;lang:string;enabled:boolean;styles:any;part?:'main'|'frequency';
 }) {
   const help=useCardHelp(entityId);
   const value=help?.context??null;
@@ -12,15 +14,17 @@ export function CardHelpContext({entityId,lang,enabled,styles}:{
   if(!value&&!failed)return null;
   const tr=(ua:string,en:string,no:string)=>lang==='ua'?ua:lang==='no'?no:en;
   const date=value?.analysis?.started_at?new Date(value.analysis.started_at):null;
+  const showMain=part!=='frequency',showFrequency=part!=='main';
+  if(!showMain&&!value)return null;
   return <>
-    <View style={styles.definitionBox}>
+    {showMain?<View style={styles.definitionBox}>
       <Text style={styles.sectionTitle}>{tr('Останній запуск аналізу','Last analysis started','Siste analysestart')}</Text>
       <Text style={styles.definitionItem}>{date&&!Number.isNaN(date.getTime())
         ?date.toLocaleString(lang==='ua'?'uk-UA':lang==='no'?'nb-NO':'en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
         :failed?tr('Не вдалося завантажити','Could not load','Kunne ikke laste'):tr('Немає збереженої дати','No recorded date','Ingen lagret dato')}
         {value?.analysis?.kind==='synonym_candidate'?tr(' · фоновий аналіз',' · background analysis',' · bakgrunnsanalyse'):''}</Text>
-    </View>
-    {(()=>{
+    </View>:null}
+    {showMain&&(()=>{
       // C-1117-32: all confirming sources when the server gives them, else the catalog type as before
       const list=Array.isArray(value?.expression_sources)&&value!.expression_sources!.length
         ?value!.expression_sources!:value?.expression_source?[value.expression_source]:[];
@@ -31,7 +35,7 @@ export function CardHelpContext({entityId,lang,enabled,styles}:{
     })()}
     {(()=>{
       // C-1119-07 (agreed 19.11.2026): frequency under the stars; the top of the card shows only the level code
-      const f=value?.frequency;if(!f)return null;
+      const f=value?.frequency;if(!f||!showFrequency)return null;
       const num=(x:unknown)=>typeof x==='number'||typeof x==='string'?Number(x).toLocaleString(lang==='ua'?'uk-UA':lang==='no'?'nb-NO':'en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
       const names:Record<string,[string,string,string]>={nb_ngram_avis:['газети NB','NB newspapers','NB-aviser'],
         sprakbanken_v1:['Språkbanken','Språkbanken','Språkbanken'],opensubtitles_2018:['субтитри','subtitles','undertekster']};

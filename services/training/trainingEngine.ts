@@ -1,3 +1,4 @@
+import { expandExpressionVariants, hasSpellingVariants } from '../../supabase/functions/_shared/expression-variants';
 import { TrainingMode } from '@/services/settings';
 import { formatDisplayLemma } from '@/services/formPresentation';
 import { cardPos } from '@/services/partOfSpeech';
@@ -8,6 +9,8 @@ export type TrainingTask = {
   word: any;
   prompt?: string;
   expected?: string;
+  // C-1123-31: further right answers (cloze: the words blanked in the example)
+  alsoAccepted?: string[];
   options?: string[];
   formLabel?: string;
 };
@@ -35,6 +38,16 @@ export function splitAccepted(v: string) {
   const raw = String(v || '').trim();
   if (!raw) return [];
 
+  // C-1123-31: one dictionary entry with several spellings ("[være|bli] skilt", "gå (under) seil"):
+  // every spelling is a right answer; the notation itself is not cut at its | and /
+  if (/[\[(]/.test(raw) || hasSpellingVariants(raw)) {
+    const pieces = raw.split(/[,;]/g).map((s) => s.trim()).filter(Boolean).flatMap((piece) =>
+      /[\[(]/.test(piece) || hasSpellingVariants(piece)
+        ? expandExpressionVariants(piece, { slash: hasSpellingVariants(piece), edgeOptional: 'both' })
+        : piece.split(/[\/|]/g).map((s) => s.trim()).filter(Boolean));
+    return Array.from(new Set([raw, ...pieces]));
+  }
+
   return Array.from(
     new Set([
       raw,
@@ -46,13 +59,13 @@ export function splitAccepted(v: string) {
   );
 }
 
-export function isAccepted(input: string, expected: string, mode?: TrainingMode) {
+export function isAccepted(input: string, expected: string, mode?: TrainingMode, alsoAccepted: string[] = []) {
   const norm = mode === 'forms' ? normalizeFormAnswer : normalizeAnswer;
   const typed = norm(input);
 
   if (!typed) return false;
 
-  return splitAccepted(expected)
+  return [...splitAccepted(expected), ...alsoAccepted]
     .map(norm)
     .filter(Boolean)
     .some((accepted) => accepted === typed);

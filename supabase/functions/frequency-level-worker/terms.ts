@@ -9,6 +9,8 @@
 //   * the lookup of a term inside one part's text (exact line / line pattern), without splitting the text
 //   * the NB N-gram API answer -> occurrences per million (the API's y is a PERCENT per year)
 
+import { expandExpressionVariants } from '../_shared/expression-variants.ts';
+
 export const SB_SHARDS = 4096;
 export const SB_CORPUS_WORDS = 1_175_000_000;
 export const API_FROM_YEAR = 1990;
@@ -65,31 +67,10 @@ const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const tokenize = (s: string) => s.toLowerCase().replace(/([,.!?;:])/g, ' $1 ').split(/\s+/).filter(Boolean);
 
 // "(x y)" -> with and without; "[a|b]" -> each alternative; at most MAX_VARIANTS strings
+// C-1123-31: the one shared reading of the notation (_shared/expression-variants.ts); 'short' keeps this
+// counter's rule (an optional part at an edge -> only the shorter string), slash alternatives stay off here
 export function expandVariants(lemma: string): string[] {
-  let todo = [lemma.toLowerCase().trim().replace(/^å\s+/, '')];
-  const done: string[] = [];
-  while (todo.length && done.length < MAX_VARIANTS) {
-    const s = todo.shift()!;
-    const opt = s.match(/\(([^()]*)\)/);
-    const alt = s.match(/\[([^\[\]]*)\]/);
-    if (opt && (!alt || (opt.index ?? 0) <= (alt.index ?? 0))) {
-      const at = opt.index ?? 0;
-      const without = s.slice(0, at) + s.slice(at + opt[0].length);
-      // an optional part at the start or the end: the shorter string already counts the longer one ("x (for)":
-      // every "x for" is also an "x") -> only the shorter; in the middle ("gå (under) seil") both are separate
-      const edge = !s.slice(0, at).trim() || !s.slice(at + opt[0].length).trim();
-      if (edge) todo.push(without);
-      else todo.push(s.slice(0, at) + opt[1] + s.slice(at + opt[0].length), without);
-    } else if (alt) {
-      const at = alt.index ?? 0;
-      for (const a of alt[1].split('|')) todo.push(s.slice(0, at) + a + s.slice(at + alt[0].length));
-    } else {
-      const clean = s.replace(/\s+/g, ' ').trim();
-      if (clean && !done.includes(clean)) done.push(clean);
-    }
-    if (todo.length > MAX_VARIANTS * 4) todo = todo.slice(0, MAX_VARIANTS * 4);
-  }
-  return done;
+  return expandExpressionVariants(lemma, { edgeOptional: 'short', max: MAX_VARIANTS });
 }
 
 function termFromTokens(tokens: string[]): Term | null {

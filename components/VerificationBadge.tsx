@@ -31,6 +31,7 @@ import { hasServerRatingFailed, isServerRatingLoading, useServerRating, type Ser
 // D10 27.10.2026 (agreed): the dictionary definition at the top of the popup
 import { useDefinitionBlocks } from '@/services/definitionHint';
 import { CardHelpContext } from '@/components/CardHelpContext';
+import { formatVariantLemma, hasSpellingVariants } from '../supabase/functions/_shared/expression-variants';
 
 type Props = {
   tier?: VerificationTier | string | null;
@@ -848,9 +849,14 @@ export function VerificationBadge({
                 </>
               )}
 
-              {lemma ? <Text style={styles.popupLemma}>«{lemma}»</Text> : null}
+              {lemma ? <Text style={styles.popupLemma}>«{formatVariantLemma(lemma)}»</Text> : null}
               {/* C-1114-19: what gave the level, right under the stars */}
               {basisLine && !serverLoading ? <Text style={styles.popupLemma}>{basisLine}</Text> : null}
+              {/* C-1123-31 (agreed 25.11.2026): one dictionary entry written in several ways, under the stars */}
+              {lemma && hasSpellingVariants(lemma) ? <Text style={styles.popupLemma}>
+                {safeLang === 'ua' ? 'Один запис словника з кількома варіантами написання' : safeLang === 'no'
+                  ? 'Ett ordbokoppslag med flere skrivemåter' : 'One dictionary entry with several spellings'}
+              </Text> : null}
             </View>
 
             <ScrollView
@@ -884,7 +890,7 @@ export function VerificationBadge({
                 </View>
               ) : null}
 
-              <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} />
+              <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} part="main" />
               {/* C-1114-19: with the basis line under the stars the level text is not repeated here */}
               {!basisLine && !serverLoading && starLevel ? (
                 <Text style={styles.popupDescription}>
@@ -895,6 +901,9 @@ export function VerificationBadge({
               {server ? (
                 <ServerRatingBlock stars={server.stars} rating={server.rating} lang={safeLang} evidence={evidence} />
               ) : null}
+
+              {/* C-1123-31 (agreed 25.11.2026): frequency at the very bottom, under the verification */}
+              <CardHelpContext entityId={entityId} lang={safeLang} enabled={modalVisible} styles={styles} part="frequency" />
 
               {/* C-1117-09 (agreed 17.11.2026): the old evidence list (in-app calculation, shown without a server
                   rating) is removed: only the server rating is shown, "loading" / "not checked yet" otherwise. */}

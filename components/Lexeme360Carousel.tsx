@@ -1,3 +1,5 @@
+import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
+import { variantTitleNodes } from './VariantLemmaText';
 import { HighlightedExample } from './HighlightedExample';
 export { HighlightedExample } from './HighlightedExample';
 // components/Lexeme360Carousel.tsx
@@ -117,15 +119,15 @@ function FitCardScroll({ children }: { children: (scale: number) => React.ReactN
   </ScrollView>;
 }
 
-function AdaptiveCardText({ children, kind, scale }: {
-  children: string; kind: 'lemma' | 'translation'; scale: number;
+function AdaptiveCardText({ children, kind, scale, rawLemma }: {
+  children: string; kind: 'lemma' | 'translation'; scale: number; rawLemma?: string;
 }) {
   const baseSize = kind === 'lemma' ? (children.length > 25 ? 21 : 26) : (children.length > 70 ? 14 : 17);
   const size = Math.max(kind === 'lemma' ? 16 : 12, baseSize * scale);
   return <Text
     style={[kind === 'lemma' ? styles.lemma : styles.translation,
       { fontSize: size, lineHeight: Math.ceil(size * (kind === 'lemma' ? 1.2 : 1.39)) }]}
-  >{children}</Text>;
+  >{kind === 'lemma' && rawLemma ? variantTitleNodes(children, rawLemma) : children}</Text>;
 }
 
 function fittedExampleStyle(text: string, scale: number) {
@@ -166,10 +168,11 @@ function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const safePos = cardPos({ pos }); // D10 16.11.2026 (C-1116-10): 'adverb' is not a verb
 
   if (!value) return value;
-  if (value.toLowerCase().startsWith('å ')) return value;
+  if (value.toLowerCase().startsWith('å ')) return safePos === 'expression' ? formatVariantLemma(value) : value;
 
   if (safePos === 'verb' || safePos === 'expression') {
-    return `å ${value}`;
+    // C-1123-31: "[være|bli] skilt" -> "være / bli skilt" (one entry, several spellings)
+    return `å ${safePos === 'expression' ? formatVariantLemma(value) : value}`;
   }
 
   return value;
@@ -671,7 +674,7 @@ export function Lexeme360Carousel({
                 <Text style={{fontSize:11,color:'#6B7280'}}>{item.sourceMeaningCaption}</Text>
                 <Text style={{fontSize:15,lineHeight:20,fontWeight:'700',color:'#374151'}}>{item.sourceMeaning}</Text>
               </View> : null}
-              <AdaptiveCardText kind="lemma" scale={fitScale}>{displayLemma}</AdaptiveCardText>
+              <AdaptiveCardText kind="lemma" scale={fitScale} rawLemma={item.lemma}>{displayLemma}</AdaptiveCardText>
               {item.translationCaption ? <Text style={{ fontSize: 11, color: '#6B7280' }}>{item.translationCaption}</Text> : null}
 
               {translations ? (

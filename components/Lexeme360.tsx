@@ -1,3 +1,5 @@
+import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
+import { variantTitleNodes } from './VariantLemmaText';
 import { HighlightedExample } from './HighlightedExample';
 import { linguisticText } from '../supabase/functions/_shared/example-evidence';
 // components/Lexeme360.tsx
@@ -272,10 +274,11 @@ function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const safePos = cardPos({ pos });
 
   if (!value) return value;
-  if (value.toLowerCase().startsWith('å ')) return value;
+  if (value.toLowerCase().startsWith('å ')) return safePos === 'expression' ? formatVariantLemma(value) : value;
 
   if (safePos === 'verb' || safePos === 'expression') {
-    return `å ${value}`;
+    // C-1123-31: "[være|bli] skilt" -> "være / bli skilt" (one entry, several spellings)
+    return `å ${safePos === 'expression' ? formatVariantLemma(value) : value}`;
   }
 
   return value;
@@ -1074,7 +1077,7 @@ function Lexeme360Content({
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.headerTop}>
-            <Text style={styles.headerLemma}>{displayLemma}</Text>
+            <Text style={styles.headerLemma}>{variantTitleNodes(displayLemma, data?.lemma || lemma || '')}</Text>
 
             {posLabel ? (
               <View style={styles.posBadge}>

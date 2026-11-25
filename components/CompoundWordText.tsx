@@ -1,4 +1,5 @@
 import { Text } from 'react-native';
+import { VARIANT_COLOR, variantTitleSegments } from './VariantLemmaText';
 
 type Props = {
   value: string;
@@ -101,6 +102,19 @@ export function CompoundWordText({
   plainColor,
   onPress,
 }: Props) {
+  // C-1123-31: one dictionary entry with several spellings - the differing words in their own colour
+  const variants = variantTitleSegments(value, String(word?.lemma || word?.word || ''));
+  if (variants) {
+    return (
+      <Text onPress={onPress} style={[style, { color: mainColor }]}>
+        {variants.map((segment, index) => (
+          <Text key={`${index}-${segment.text}`} style={segment.variant ? { color: VARIANT_COLOR } : undefined}>
+            {segment.text}
+          </Text>
+        ))}
+      </Text>
+    );
+  }
   const segments = compoundSegments(
     value,
     word,

@@ -32,6 +32,8 @@ import {
   TrainingCard,
 } from '@/components/training';
 import type { TrainingFormItem } from '@/components/training/types';
+import { exampleHighlightRanges } from '@/components/HighlightedExample';
+import { expandExpressionVariants, formatVariantLemma, hasSpellingVariants } from '../../supabase/functions/_shared/expression-variants';
 import {
   getBucket,
   getCategoryFamily,
@@ -183,6 +185,14 @@ export default function TrainScreen() {
     return formatDisplayLemma(lemma, w);
   }
 
+  // C-1123-31: an entry with several spellings is read as its spellings ("være skilt, bli skilt"), not as "/"
+  function spokenText(w: any, text: string) {
+    const raw = String(w?.lemma || w?.word || '');
+    if (!hasSpellingVariants(raw)) return text;
+    const shown = [raw, getCleanWord(w), getMainWord(w)];
+    return shown.includes(text) ? expandExpressionVariants(raw, { slash: true }).join(', ') : text;
+  }
+
   function getMainWord(w: any) {
     return displayLemma(w?.word || w?.lemma || w?.text || '', w);
   }
@@ -299,7 +309,7 @@ export default function TrainScreen() {
       const f = getAllForms(current);
       if (f.length) { await speakNorwegianForms(f, { rate }); return; }
     }
-    await speakNorwegian(currentTask.mode === 'forms' ? currentTask.prompt || getMainWord(current) : getMainWord(current), { rate });
+    await speakNorwegian(spokenText(current, currentTask.mode === 'forms' ? currentTask.prompt || getMainWord(current) : getMainWord(current)), { rate });
   }
 
   async function speakAnswer() {
@@ -309,7 +319,7 @@ export default function TrainScreen() {
       const f = getAllForms(current);
       if (f.length) { await speakNorwegianForms(f, { rate }); return; }
     }
-    await speakNorwegian(currentTask.mode === 'choice' ? getMainWord(current) : currentTask.expected || getMainWord(current), { rate });
+    await speakNorwegian(spokenText(current, currentTask.mode === 'choice' ? getMainWord(current) : currentTask.expected || getMainWord(current)), { rate });
   }
 
   function nextTask() {
@@ -343,18 +353,18 @@ export default function TrainScreen() {
 
   async function checkTyped() {
     if (!currentTask?.expected || reviewSaved) return;
-    const ok = isAccepted(typedAnswer, currentTask.expected, currentTask.mode);
+    const ok = isAccepted(typedAnswer, currentTask.expected, currentTask.mode, currentTask.alsoAccepted);
     setAnswerVisible(true);
-    setFeedback(ok ? ui('correct') : `${ui('correct_answer')} ${currentTask.expected}`);
+    setFeedback(ok ? ui('correct') : `${ui('correct_answer')} ${formatVariantLemma(currentTask.expected)}`);
     if (pronounce_after_answer) await speakAnswer();
     saveGrade(ok ? 'Easy' : 'Hard', typedAnswer, false);
   }
 
   async function selectChoice(option: string) {
     if (!currentTask?.expected || reviewSaved) return;
-    const ok = isAccepted(option, currentTask.expected, currentTask.mode);
+    const ok = isAccepted(option, currentTask.expected, currentTask.mode, currentTask.alsoAccepted);
     setAnswerVisible(true);
-    setFeedback(ok ? ui('correct') : `${ui('correct_answer')} ${currentTask.expected}`);
+    setFeedback(ok ? ui('correct') : `${ui('correct_answer')} ${formatVariantLemma(currentTask.expected)}`);
     if (pronounce_after_answer) await speakAnswer();
     saveGrade(ok ? 'Easy' : 'Hard', option, false);
   }
@@ -369,7 +379,17 @@ export default function TrainScreen() {
     if (mode === 'typing') return { id: `${w.id}-ty`, mode, word: w, prompt: getTranslation(w), expected: getCleanWord(w) };
     if (mode === 'cloze') {
       const ex = w.example || '', cw = getCleanWord(w); if (!ex || !cw) return null;
-      const cloze = ex.replace(new RegExp(cw, 'i'), '____');
+      // C-1123-31: a lemma with alternatives ("[være|bli] skilt") is not a search pattern: the gap is the words
+      // highlighted in the example; the words written there are a right answer too, as is every spelling
+      if (/[\[(\/|]/.test(cw)) {
+        const ranges = exampleHighlightRanges(ex, String(w.lemma || w.word || ''), w.example_evidence, 'nb');
+        if (!ranges.length) return { id: `${w.id}-cl`, mode, word: w, prompt: ex, expected: cw };
+        let gap = '', cursor = 0; const blanked: string[] = [];
+        for (const r of ranges) { gap += ex.slice(cursor, r.start) + '____'; blanked.push(ex.slice(r.start, r.end)); cursor = r.end; }
+        gap += ex.slice(cursor);
+        return { id: `${w.id}-cl`, mode, word: w, prompt: gap, expected: cw, alsoAccepted: [blanked.join(' ')] };
+      }
+      const cloze = ex.replace(new RegExp(cw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '____');
       return { id: `${w.id}-cl`, mode, word: w, prompt: cloze === ex ? ex : cloze, expected: cw };
     }
     if (mode === 'forms') {

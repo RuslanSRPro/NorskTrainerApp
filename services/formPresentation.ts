@@ -1,3 +1,4 @@
+import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
 import { cardPos } from '@/services/partOfSpeech';
 
 export type MorphologyRegularity =
@@ -60,6 +61,8 @@ export function formatDisplayLemma(
   const pos = cardPos(word);
   if (pos === 'verb') return formatInfinitive(value);
   if (pos === 'noun') return formatNounIndefinite(value, word);
+  // C-1123-31: one dictionary entry with several spellings: "[være|bli] skilt" -> "være / bli skilt"
+  if (pos === 'expression') return formatVariantLemma(String(value || '').trim());
   return String(value || '').trim();
 }
 
