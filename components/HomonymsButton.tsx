@@ -14,6 +14,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 
 import { router } from 'expo-router';
+import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
 
 
 
@@ -140,7 +141,7 @@ export function HomonymsButton({ lexemeId, lemma, lang, cardCount = 0, cards }: 
                   >
                     <GlassOverlay dark={dark} material="card" shape="card" radius={18} />
                     <Text style={[styles.rowTitle,{color:T.textPrimary}]}>
-                      {`${n.lemma} — ${posLabel(n.pos, safeLang)}`}{tr ? ` · ${tr}` : ''}
+                      {`${formatVariantLemma(n.lemma)} — ${posLabel(n.pos, safeLang)}`}{tr ? ` · ${tr}` : ''}
                     </Text>
                     <Text style={[styles.rowOpen,{color:T.accent}]}>›</Text>
                   </TouchableOpacity>

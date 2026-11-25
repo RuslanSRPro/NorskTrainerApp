@@ -33,6 +33,7 @@ import { LevelBadge } from "@/components/LevelBadge";
 import { SynonymsBadge } from "@/components/SynonymsBadge";
 import { Lexeme360, Lexeme360Sheet } from "@/components/Lexeme360";
 import { HighlightedExample } from "@/components/HighlightedExample";
+import { formatVariantLemma } from "../../supabase/functions/_shared/expression-variants";
 import { TrainingFormsList } from "@/components/training/TrainingFormsList";
 import type { TrainingFormItem } from "@/components/training/types";
 import {
@@ -1482,7 +1483,7 @@ export default function ReadingScreen() {
           {(analyzerResult.known||[]).length===0?<Text style={[s.emptyText,{color:T.textMuted}]}>{tr("nothing_found")}</Text>:
             (analyzerResult.known||[]).slice(0,80).map((item:any,i:number)=>(
               <View key={`k-${i}`} style={[s.knownItem,{borderBottomColor:T.border}]}>
-                <Text style={[s.knownTitle,{color:T.accent,fontSize:F.base}]}>{item.lemma||item.text}</Text>
+                <Text style={[s.knownTitle,{color:T.accent,fontSize:F.base}]}>{formatVariantLemma(item.lemma||item.text||'')}</Text>
                 {item.found?.ua||item.found?.en?<Text style={[s.knownTrans,{color:T.textSecondary,fontSize:F.base-1}]}>{pickTranslation(item.found,lang)}</Text>:null}
               </View>
             ))}
@@ -1518,7 +1519,7 @@ export default function ReadingScreen() {
             <Text style={[s.sectionTitle,{color:T.textPrimary,fontSize:F.base+4}]}>{tr("homonyms_section")}</Text>
             <View style={s.wordWrap}>
               {homonyms.map((w:any)=>(<TouchableOpacity key={`hom-${w.id}`} activeOpacity={0.7} onPress={()=>setSelectedWord(w)} style={[s.chip,s.chipHomonym]}>
-                <Text style={[s.chipText,s.txHomonym,{fontSize:F.base-1}]}>{w.lemma||w.word} — {posUi(w.pos||w.category||"",lang)}{pickTranslation(w,lang)?` · ${pickTranslation(w,lang)}`:""}</Text>
+                <Text style={[s.chipText,s.txHomonym,{fontSize:F.base-1}]}>{formatVariantLemma(w.lemma||w.word||'')} — {posUi(w.pos||w.category||"",lang)}{pickTranslation(w,lang)?` · ${pickTranslation(w,lang)}`:""}</Text>
               </TouchableOpacity>))}
             </View>
           </View>):null}

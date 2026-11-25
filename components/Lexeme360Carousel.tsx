@@ -168,6 +168,8 @@ function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const safePos = cardPos({ pos }); // D10 16.11.2026 (C-1116-10): 'adverb' is not a verb
 
   if (!value) return value;
+  // C-1123-31: the notation decides (a family member may come without its part of speech)
+  if (/\[[^\[\]]*\|[^\[\]]*\]/.test(value)) return formatVariantLemma(value.replace(/^å\s+/i, ''));
   if (value.toLowerCase().startsWith('å ')) return safePos === 'expression' ? formatVariantLemma(value) : value;
 
   if (safePos === 'verb' || safePos === 'expression') {
@@ -756,7 +758,7 @@ export function Lexeme360Carousel({
         <Pressable onPress={() => setDetailsId(null)} style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.45)' }}>
           <Pressable onPress={event => event.stopPropagation()} style={{ backgroundColor: '#FFFFFF', padding: 20, borderRadius: 20, maxHeight: '80%' }}>
             <ScrollView>
-              <Text style={styles.lemma}>{synonymDetails.lemma}</Text>
+              <Text style={styles.lemma}>{formatVariantLemma(synonymDetails.lemma)}</Text>
               <Text style={styles.detailsText}>{synonymDetails.details}</Text>
             </ScrollView>
             <Pressable accessibilityRole="button" onPress={() => setDetailsId(null)} style={{ padding: 12 }}>

@@ -274,6 +274,8 @@ function displayLemmaWithInfinitiveMarker(lemma: string, pos?: string) {
   const safePos = cardPos({ pos });
 
   if (!value) return value;
+  // C-1123-31: the notation decides (a family member may come without its part of speech)
+  if (/\[[^\[\]]*\|[^\[\]]*\]/.test(value)) return formatVariantLemma(value.replace(/^å\s+/i, ''));
   if (value.toLowerCase().startsWith('å ')) return safePos === 'expression' ? formatVariantLemma(value) : value;
 
   if (safePos === 'verb' || safePos === 'expression') {

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 import { Ionicons } from '@expo/vector-icons';
+import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { filterSynonyms, SYNONYM_TEXT, sourceMeaningsTitle } from '@/services/synonymPresentation';
@@ -235,7 +236,7 @@ function SynonymsBadgeContent({
             <View style={styles.header}>
               <View style={styles.headerText}>
                 <Text style={[styles.title, { color: ACCENT }]}>{tr('title', safeLang)}</Text>
-                {lemma ? <Text style={styles.lemma}>«{lemma}»</Text> : null}
+                {lemma ? <Text style={styles.lemma}>«{formatVariantLemma(lemma)}»</Text> : null}
                 {wordTr && (wordTr.uk || wordTr.en) ? (
                   <Text style={styles.wordTr} numberOfLines={2}>
                     {[wordTr.uk, wordTr.en].filter(Boolean).join(' · ')}

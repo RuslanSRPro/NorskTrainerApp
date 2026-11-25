@@ -59,6 +59,9 @@ export function formatDisplayLemma(
 ): string {
   // D10 16.11.2026 (C-1116-10): exact part of speech ('adverb' is not a verb)
   const pos = cardPos(word);
+  // C-1123-31: "[a|b]" alternatives exist only in dictionary entries of expressions; the card may come without
+  // its part of speech (family lists, search results), so the notation decides, not the pos field
+  if (/\[[^\[\]]*\|[^\[\]]*\]/.test(String(value || ''))) return formatVariantLemma(String(value || '').trim());
   if (pos === 'verb') return formatInfinitive(value);
   if (pos === 'noun') return formatNounIndefinite(value, word);
   // C-1123-31: one dictionary entry with several spellings: "[være|bli] skilt" -> "være / bli skilt"
