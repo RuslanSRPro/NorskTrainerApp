@@ -3016,6 +3016,14 @@ async function processSingleCandidate(
   await attachGenderRules(supabase, [{ candidate, missing }]);
   if (candidate.kind === 'expression') await loadExpressionContext(supabase, candidate);
   await attachExampleSourceContext(supabase, [{ candidate, missing }]);
+  // C-1123-35: the single-card path too - an example-only card gets its example for the card's own translation
+  if (missing.includes('example') && !missing.includes('translation_ua') && candidate.selectedContext && !candidate.keptTranslation) {
+    const t = await currentCardTranslation(supabase, candidate);
+    if (t) {
+      candidate.keptTranslation = { uk: [t.uk], en: t.en ? [t.en] : [], senseRefs: t.senseRef ? [t.senseRef] : [] };
+      candidate.selectedContext = withKeptSense(candidate.selectedContext, [t.uk], t.en ? [t.en] : []);
+    }
+  }
   const generated = await callGeminiSingle({
     lemma: candidate.lemma,
     display_form: candidate.displayForm ?? candidate.lemma,
@@ -3032,7 +3040,7 @@ async function processSingleCandidate(
 
   {
     let decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
-      context: candidate.selectedContext!, missing, answer: ai,
+      context: candidate.selectedContext!, missing, answer: withCardTranslation(ai, { candidate, missing }),
       ...(missing.includes('example') && candidate.genderRule
         ? { gender_alternatives: genderAlternativeLabels(candidate.genderRule) } : {}) }],
       (_ref, evidence) => { candidate.qualityReview = evidence; },
