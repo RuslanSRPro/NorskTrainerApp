@@ -1,3 +1,6 @@
+// ARCHIVED 25.11.2026 (C-1123-28): manual review tool of 06.10, not called by the pipeline, cron, SQL or the app;
+// its job is done by ai-enrichment-worker G7. Removed from Supabase; its SQL write functions were dropped (definitions
+// in private.d10_retired_function_backup_v1). Kept for history only - relative imports below point to the old place.
 import { withSupabase } from '@supabase/server';
 import { loadSelectedContext, reviewGenerated, buildEnrichmentEvidence } from '../ai-enrichment-worker/pos-sense-guard.ts';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

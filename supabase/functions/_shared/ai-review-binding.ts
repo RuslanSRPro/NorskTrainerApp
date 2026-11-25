@@ -7,6 +7,13 @@ const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim(
 // then a second sense). A row is bound to one of them; only the rank-1 row (the first value) counts for readiness.
 const proposedValues = (v: unknown): v is string[] => Array.isArray(v) && v.length >= 1 && v.length <= 2 && v.every(nonempty);
 const norm = (v: unknown) => typeof v === 'string' ? v.trim().toLowerCase() : '';
+// C-1123-27: the write gates name the first check that failed (the same checks, in the same order, evaluated lazily as
+// before); a bare "AI_REVIEWED_CONTENT_MISMATCH" hid which of ~15 conditions failed (fôre / jobbe / forstyrre, 2 weeks).
+type GateCheck = [string, () => boolean];
+const firstFailed = (checks: GateCheck[]): string | null => {
+  for (const [name, failed] of checks) if (failed()) return name;
+  return null;
+};
 
 export function createTranslationBinding(context: string, review: any,
   identity: { lexemeId: string; languageCode: 'uk' | 'en'; value: string }) {
@@ -15,15 +22,14 @@ export function createTranslationBinding(context: string, review: any,
   const field = identity.languageCode === 'uk' ? 'translation_ua' : 'translation_en';
   const values = proposal?.answer?.[field];
   if (source?.basis === NO_ARTICLE_BASIS) return createNoArticleTranslationBinding(source, review, identity);
-  if (review?.version !== AI_QUALITY_VERSION || review?.status !== 'accepted' ||
-      !AI_REVIEW_PROVIDERS.includes(review?.provider) || !nonempty(review.model) || !nonempty(review.reason) ||
-      !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at)) ||
-      JSON.stringify(proposal?.context) !== JSON.stringify(source) ||
-      !Array.isArray(proposal?.missing) || !proposal.missing.includes(field) ||
-      !proposedValues(values) || !values.some((x) => x.trim() === identity.value.trim()) || !nonempty(identity.lexemeId) ||
-      source.dictionary !== 'bm' || !nonempty(source.lemma) || !nonempty(source.pos) ||
-      !/^\d+$/.test(String(source.article_id)) || !Array.isArray(source.definitions) ||
-      !source.definitions.some(nonempty)) throw new Error('AI_REVIEWED_CONTENT_MISMATCH');
+  const failed = firstFailed([
+    ...reviewChecks(review, proposal, source, field, values, identity),
+    ['SOURCE_NOT_BM', () => source.dictionary !== 'bm'],
+    ['SOURCE_LEMMA_OR_POS_EMPTY', () => !nonempty(source.lemma) || !nonempty(source.pos)],
+    ['SOURCE_ARTICLE_ID_INVALID', () => !/^\d+$/.test(String(source.article_id))],
+    ['SOURCE_DEFINITIONS_EMPTY', () => !Array.isArray(source.definitions) || !source.definitions.some(nonempty)],
+  ]);
+  if (failed) throw new Error(`AI_REVIEWED_CONTENT_MISMATCH: ${failed}`);
   return { version: AI_BINDING_VERSION, kind: 'translation',
     lexeme_id: identity.lexemeId, language_code: identity.languageCode,
     value: identity.value.trim(), lemma: source.lemma, pos: source.pos,
@@ -32,6 +38,24 @@ export function createTranslationBinding(context: string, review: any,
 
 // No AI calls or database reads. Checks the exact stored proposal against the
 // current entity, effective translation and currently active BM article IDs.
+// C-1123-27: the checks of the review itself, shared by both translation write gates (same order as before).
+function reviewChecks(review: any, proposal: any, source: any, field: string, values: unknown,
+  identity: { lexemeId: string; value: string }): GateCheck[] {
+  return [
+    ['REVIEW_VERSION', () => review?.version !== AI_QUALITY_VERSION],
+    ['REVIEW_NOT_ACCEPTED', () => review?.status !== 'accepted'],
+    ['REVIEW_PROVIDER', () => !AI_REVIEW_PROVIDERS.includes(review?.provider)],
+    ['REVIEW_MODEL_EMPTY', () => !nonempty(review.model)],
+    ['REVIEW_REASON_EMPTY', () => !nonempty(review.reason)],
+    ['REVIEWED_AT_INVALID', () => !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at))],
+    ['CONTEXT_CHANGED_AFTER_REVIEW', () => JSON.stringify(proposal?.context) !== JSON.stringify(source)],
+    ['FIELD_NOT_REVIEWED', () => !Array.isArray(proposal?.missing) || !proposal.missing.includes(field)],
+    ['PROPOSED_VALUES_INVALID', () => !proposedValues(values)],
+    ['VALUE_NOT_IN_REVIEWED_PROPOSAL', () => !(values as string[]).some((x) => x.trim() === identity.value.trim())],
+    ['LEXEME_ID_EMPTY', () => !nonempty(identity.lexemeId)],
+  ];
+}
+
 export function boundAiReviewReason(entity: {entity_id: string; lemma: string; pos: string | null},
   translation: {locale: string; value: string | null; lexeme_id: string | null;
     expression_id: string | null; provider: string | null; canonical: boolean;
@@ -143,15 +167,12 @@ function createNoArticleTranslationBinding(source: any, review: any,
   const proposal = review?.approved_proposal;
   const field = identity.languageCode === 'uk' ? 'translation_ua' : 'translation_en';
   const values = proposal?.answer?.[field];
-  if (review?.version !== AI_QUALITY_VERSION || review?.status !== 'accepted' ||
-      !AI_REVIEW_PROVIDERS.includes(review?.provider) || !nonempty(review.model) || !nonempty(review.reason) ||
-      !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at)) ||
-      JSON.stringify(proposal?.context) !== JSON.stringify(source) ||
-      !Array.isArray(proposal?.missing) || !proposal.missing.includes(field) ||
-      !proposedValues(values) || !values.some((x) => x.trim() === identity.value.trim()) || !nonempty(identity.lexemeId) ||
-      source.basis !== NO_ARTICLE_BASIS || source.article_id !== null ||
-      !nonempty(source.lemma) || !nonempty(source.pos))
-    throw new Error('AI_REVIEWED_CONTENT_MISMATCH: PROPOSAL_OR_IDENTITY_MISMATCH');
+  const failed = firstFailed([
+    ...reviewChecks(review, proposal, source, field, values, identity),
+    ['SOURCE_NOT_NO_ARTICLE', () => source.basis !== NO_ARTICLE_BASIS || source.article_id !== null],
+    ['SOURCE_LEMMA_OR_POS_EMPTY', () => !nonempty(source.lemma) || !nonempty(source.pos)],
+  ]);
+  if (failed) throw new Error(`AI_REVIEWED_CONTENT_MISMATCH: PROPOSAL_OR_IDENTITY_MISMATCH: ${failed}`);
   if (!validFallbackBasis(source)) throw new Error('AI_REVIEWED_FALLBACK_BASIS_MISSING');
   return { version: AI_NO_ARTICLE_BINDING_VERSION, kind: 'translation',
     lexeme_id: identity.lexemeId, language_code: identity.languageCode,

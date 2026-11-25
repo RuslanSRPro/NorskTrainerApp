@@ -7,6 +7,16 @@ import { conceptLabel, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptL
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
 import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
+// C-1123-27: since C-1122-12 an all-positive verdict with an EMPTY reason is accepted (the prompt asks the reason to
+// name what failed - on success the models often leave it empty). Every write / read gate of a word translation or
+// example still requires a non-empty reason (ai-review-binding.ts x4, example-evidence.ts, SQL
+// bind_reviewed_ai_translation_v1 / bind_reviewed_ai_example_v1), so an accepted answer was refused at the write
+// (AI_REVIEWED_CONTENT_MISMATCH: fôre, jobbe, forstyrre). The accepted review now records this fixed reason instead
+// of "" - the gates are not loosened; a non-empty reason of the model is kept as it is.
+export const ACCEPTED_WITHOUT_REASON = 'Accepted: every requested check passed; the reviewer gave no reason.';
+export function acceptedReviewReason(reason: unknown): string {
+  return typeof reason === 'string' && reason.trim() ? reason : ACCEPTED_WITHOUT_REASON;
+}
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').toLowerCase().trim();
 
 export function selectedArticle(evidence: any, pos: string | null): string {
@@ -887,7 +897,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     if (decisions.get(input.ref) === null) {
       const row = parsed.find((x: any) => x.ref === input.ref);
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
-        provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: row.reason,
+        provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: acceptedReviewReason(row.reason),
         example_target:exampleTargetEvidence(input),
         highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported,
           { code_error: targetHighlightError(input), model_verdict: row.highlights_supported, model_reason: row.reason }),

@@ -149,3 +149,6 @@
 
 - **D30** (23.11): the current analysis report excludes links to earlier reused processing. Preserve historical jobs and queue provenance; report filtering does not dispatch or delete tasks.
 - **D31** (23.11): prepare stored server rating, own definitions and help context with card loading. Popup opening must not invalidate the snapshot or trigger independent reads. Analysis completion refreshes the shared help; pre-refresh responses cannot overwrite it. A read failure is not evidence of an unchecked unit.
+- **D32** (25.11, C-1123-27): принятый ответ ИИ всегда несёт непустую причину — свою или фиксированную
+  `ACCEPTED_WITHOUT_REASON`, если модель её не дала. Проверки записи и чтения причину по-прежнему требуют; проверку не
+  ослабляют под новое правило ответа. Меняешь правило проверки — проверь все места записи и чтения тех же данных (W6).

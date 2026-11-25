@@ -5,7 +5,8 @@
 `reviewGenerated`, `sourceSenseError`), `source-cascade.ts`, `homograph-translation-guard.ts`, `openai-json.ts`
 (повтор слова), `expression-ai.ts` (выражения, OpenAI), `expression-quality.ts` (контекст выражения),
 `_shared/ai-review-binding.ts`, `_shared/example-evidence.ts` (привязка доказательства).
-SQL записи: `bind_reviewed_ai_translation_v1`, `bind_reviewed_ai_example_v1`.
+Запись — напрямую из `ai-enrichment-worker`. SQL `bind_reviewed_ai_*` удалены 25.11 (C-1123-28): их вызывали только
+ручные инструменты ai-example-review / ai-translation-review (теперь `_archive`).
 
 ## Контекст для ИИ
 - Слово со своей статьёй: определения и примеры только этой статьи этой части речи; «jf. X» → `see_also` (D11).
@@ -55,6 +56,8 @@ C-1110-01, C-1110-10, C-1111-01, -02, -03, -08, -11.
 - 2026-11-24 C-1123-17 (M130): example pattern: optional groups with slot; model highlight repair split once. Проверка: tests/example-pattern-groups 5/5; 684: 17 lemmas; live pending.
 - 2026-11-24 C-1123-18 (M131): latest expression source check in two steps. Проверка: tests/expression-source-check 3/3; 687: ~4.4 GB temp before; live pending (688).
 - 2026-11-25 C-1123-26 (M139): highlights: kept-example repair, adjacent fragments merged, no infinitive å. Проверка: tests/highlight-tidy 5/5; live 683 pending.
+- 2026-11-25 C-1123-27 (M144): принятый ответ без причины — фиксированная причина (запись больше не отклоняет его как AI_REVIEWED_CONTENT_MISMATCH); ошибка записи называет условие. Проверка: tests/c1123-27-review-reason 7/7; живая — прогон 7 слов + 704.
+- 2026-11-25 C-1123-28 (M019, M145): убраны ai-example-review / ai-translation-review и SQL bind_reviewed_ai_*. Проверка: вызовов нет (код, cron, SQL, приложение, скрипты); миграция с защитой и копией текстов.
 
 Сессия 17–18.11 (добавлено 25.11, C-1118-09; подробно — CHANGELOG 17.11, строки M):
 - 2026-11-17 C-1117-06 (M018): второй перевод — только для другого значения основы. Проверка: tests/second-translation.
