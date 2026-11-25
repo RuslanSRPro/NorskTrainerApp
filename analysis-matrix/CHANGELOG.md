@@ -2134,3 +2134,20 @@
   при распознавании текста (flytte → flyte, август) — в очередь. best / adverb и bortover / adverb скрыты вручную (710),
   не связью механизма.
 - C-1123-27: живая проверка пройдена 25.11 (задача bf99f3b7: CONTENT_MISMATCH нет, metafor получил перевод и пример).
+
+## 2026-11-25 C-1123-30 — серая карточка с неподтверждённой частью речи: одна строка в отчёте, без шага ИИ
+- Найдено (703, 706, 709): best / adverb в отчёте задачи — пять строк на одну причину (pos_unconfirmed + ai_rejected
+  «SELECTED_BM_ARTICLE_REQUIRED … POS_SCOPED_SOURCE_MISSING» + no_translation / no_translation_en / no_example); так
+  best выглядел отдельной ошибкой выбора статьи. Правило C-1113-18 (карточка серая) работало; путь ИИ для такой карточки
+  мог закончиться только отказом без вызова ИИ (переводить не из чего).
+- `job-enrichment-batch-worker` (цепочка authoritative_ai_fallback): пункт с `card_pos_not_confirmed` /
+  `card_action = pos_not_confirmed` (свежая проверка этой задачи) записывается сразу no_data / `pos_unconfirmed_skipped`
+  (сначала claim, как любой исход) и не отправляется в ai-enrichment-worker. Новый `_shared/d10-pos-unconfirmed.ts`.
+  Имеющиеся переводы карточки не трогаются (как и раньше: отказ их не удалял).
+- Миграция `20261125140000_d10_problem_report_pos_unconfirmed_fold_v1` (`get_job_problem_items_v1` по живому тексту,
+  та же точка, что C-1121-15): следствия складываются в строку pos_unconfirmed («| also: ai_rejected, no_example, …»);
+  другие причины карточки (настоящий отказ ИИ, разметка) остаются строками. Ничего не скрыто — всё перечислено в detail.
+- Тесты: новый `tests/c1123-30-pos-unconfirmed.test.mts` 3/3; все 64 файла .mts — как до правки; заплатка отчёта на
+  живом тексте в локальном Postgres (один раз, повтор безопасен) + логика свёртки на строках best / bortover / bra.
+- Деплой: job-enrichment-batch-worker (новый общий файл подключает только он). Проверка: прогон слова с серой
+  карточкой (часть речи не подтверждена) → 711: одна строка pos_unconfirmed, в разделе 2 нет authoritative_ai_fallback.

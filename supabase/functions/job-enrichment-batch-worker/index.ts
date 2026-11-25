@@ -5,6 +5,8 @@ import {isResidueRetryable,residueRetryDelaySeconds} from '../_shared/d10-enrich
 import { rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
 import {aggregateItemOutcome,enrichmentWorkerPageLimit,selectAggregateBatch} from '../_shared/d10-enrichment-page-contract.ts';
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
+// C-1123-30: a grey card whose part of speech the fresh check did not confirm is not sent to the AI translation
+import { isPosUnconfirmedItem, POS_UNCONFIRMED_SKIPPED } from '../_shared/d10-pos-unconfirmed.ts';
 
 // ============================================================================
 // job-enrichment-batch-worker (v3)
@@ -1158,14 +1160,35 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
     return { ...EMPTY_RESULT, has_more: hasMore, next_offset: hasMore ? offset + limit : null, total: count ?? null };
   }
 
+  // C-1123-30 (25.11.2026): the card's part of speech was not confirmed by the fresh check of this job (C-1113-18,
+  // grey card). Its AI path could only end in SELECTED_BM_ARTICLE_REQUIRED / POS_SCOPED_SOURCE_MISSING (nothing to
+  // translate from), which the report showed as "AI rejected" next to the real cause. Such items are recorded at once
+  // as no_data / pos_unconfirmed_skipped (claimed first, like every outcome) and not sent to ai-enrichment-worker; the
+  // report keeps one row "part of speech not confirmed". Existing translations of the card are not touched.
+  const skipped = items.filter((item) => isPosUnconfirmedItem(item.result_summary));
+  let skippedDone = 0;
+  if (skipped.length) {
+    const claimedSkip = await claimBatchResidue(jobId, 'authoritative_ai_fallback', skipped.slice(0, RESIDUE_CLAIM_MAX));
+    for (const item of claimedSkip) {
+      await writeBatchOutcome(jobId, 'authoritative_ai_fallback', item.id, 'no_data', POS_UNCONFIRMED_SKIPPED);
+      skippedDone++;
+    }
+  }
+  const aiItems = items.filter((item) => !isPosUnconfirmedItem(item.result_summary));
+  if (aiItems.length === 0) {
+    return buildResult(items.length, { successful: skippedDone, failed: 0, retryable: 0, permanent: 0, errors: [] },
+      count, offset, limit);
+  }
+
   // ФИКС: было по одному через runChunked — теперь один вызов с массивом
   // lexeme_ids, ai-enrichment-worker сам батчит вызовы к Gemini внутри.
-  const stats = await runAggregateResidue({jobId,chain:'authoritative_ai_fallback',items,
+  const stats = await runAggregateResidue({jobId,chain:'authoritative_ai_fallback',items:aiItems,
     identity:(item)=>item.lexeme_id as string,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
       // D10 26.10.2026 (agreed): audit rewrites earlier AI translations/examples
       lexeme_ids:selected.map((item)=>item.lexeme_id),dry_run:false,audit_rewrite_ai:true,
       usage_contexts:usageContextsOf(selected,'lexeme_id')})});
+  stats.successful += skippedDone;
 
   return buildResult(items.length, stats, count, offset, limit);
 }
