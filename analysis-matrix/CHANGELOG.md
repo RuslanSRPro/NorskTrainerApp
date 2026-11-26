@@ -2276,3 +2276,16 @@
 - Теперь каждая задача перезапуска синонимов — свой анализ (recordAnalysis, kind word, подпись — выбранные слова),
   окно хода открывается на последней. Дочерними остаются только сохранения слов из открытого анализа (save_*).
 - Приложение: eas update. Старые две задачи остаются дочерними (локальная история устройства).
+
+## 2026-11-26 C-1123-38 — перевод примеров Lexin: формы слова в контексте проверки; флаги отказа сохраняются
+- Найдено (738, задача 26.11 12:02 после C-1123-36): 11 переведено, 18 отклонено (до 25.11 — 0 отказов). Причины:
+  «a form of the lemma that is not supported by the provided morphology» (vi trodde), отказы с одобряющей причиной
+  (si nei til…, sa læreren). Шаг 12 давал проверке контекст без форм слова (attachExampleSourceContext вызывается только
+  в ai-enrichment-worker), а проверка формы примера (C-1121-18, target_realized / form_supported) требует их; при деплое
+  25.11 шаг 12 впервые собрал эти проверки.
+- lexin-example-translation-worker: контекст каждого слова дополняется формами из кэша источников
+  (attachExampleSourceContext), как для любого примера ИИ. Отказ сохраняет флаги проверки (stage, example_supported,
+  target_realized, form_supported, highlights_supported, состояние морфологии) — в примере и в ответе шага.
+- pos-sense-guard: отказ модели несёт target_realized, form_supported, highlights_supported, example_target (только
+  диагностика). Тесты: набор верхнего уровня без изменений (6 Deno-only). Запрос 744 — флаги отказов.
+- Деплой: lexin-example-translation-worker, ai-enrichment-worker.

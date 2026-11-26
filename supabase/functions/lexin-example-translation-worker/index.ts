@@ -28,6 +28,7 @@ import { loadSelectedContext, reviewGenerated } from '../ai-enrichment-worker/po
 import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-worker/openai-json.ts';
 import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
+import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
 
 const VERSION = 'd10_lexin_example_ai_translation_v1';
 const PACKAGE_SIZE = 10;
@@ -115,6 +116,12 @@ Deno.serve(async (request) => {
       let context: string;
       try {
         context = await loadSelectedContext(lexeme.verification_evidence, lexeme.lemma, lexeme.pos);
+        // C-1123-38 (26.11.2026): the source forms of the word go into the review context, as for every AI example
+        // (attachExampleSourceContext in ai-enrichment-worker). Without them the review judged an inflected Lexin
+        // example ("sa læreren", "vi trodde") as "a form not supported by the provided morphology" and refused it.
+        const holder = { candidate: { lemma: lexeme.lemma, pos: lexeme.pos, selectedContext: context }, missing: ['example'] };
+        await attachExampleSourceContext(supabase, [holder]);
+        context = holder.candidate.selectedContext ?? context;
       } catch (error) {
         skipped.push({ lexeme_id: lexeme.id, reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
         continue;
@@ -135,6 +142,8 @@ Deno.serve(async (request) => {
     const started = Date.now();
     const accepted = new Map<number, { proposal: any; review: any; attempt: number }>();
     const rejections = new Map<number, string>();
+    // C-1123-38: the review's flags of a refusal (which check failed), kept with the refused example
+    const rejectionChecks = new Map<number, Record<string, unknown>>();
     const packageErrors: string[] = [];
     // one package: translate (OpenAI) + review (Gemini); errors of one package do not stop the others
     const runPackage = async (pack: Target[], attempt: number) => {
@@ -150,7 +159,12 @@ Deno.serve(async (request) => {
         if (inputs.length) {
           await reviewGenerated(inputs,
             (ref, review) => accepted.set(ref, { proposal: inputs.find((i) => i.ref === ref)!.answer, review, attempt }),
-            (ref, review) => rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400)),
+            (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
+              const r: any = review ?? {};
+              rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
+                example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
+                form_supported: r.form_supported ?? null, highlights_supported: r.highlights_supported ?? null,
+                example_target: r.example_target?.status ?? null, morphology: r.example_target?.morphology?.status ?? null }); },
             'gemini');
         }
       } catch (error) {
@@ -177,8 +191,9 @@ Deno.serve(async (request) => {
       if (cardDone.has(t.lexemeId)) continue;          // this card already got its one translated example
       if (!ok) {
         const reason = rejections.get(t.ref) ?? 'REJECTED';
-        failed.push({ example_id: t.exampleId, lemma: t.lemma, reason });
+        failed.push({ example_id: t.exampleId, lemma: t.lemma, reason, checks: rejectionChecks.get(t.ref) ?? null });
         const rejectedEvidence = { ...t.evidence, ai_translation_rejected: { version: VERSION, reason,
+          checks: rejectionChecks.get(t.ref) ?? null,
           translator: 'openai', reviewer: 'gemini', job_id: jobId, rejected_at: new Date().toISOString() } };
         await supabase.from('entity_examples').update({ enrichment_evidence: rejectedEvidence })
           .eq('id', t.exampleId).is('translation_uk', null);

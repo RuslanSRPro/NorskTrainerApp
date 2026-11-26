@@ -903,7 +903,12 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
         supported: typeof row?.supported === 'boolean' ? row.supported : null,
         // C-1116-05: which part failed
         translation_supported: typeof row?.translation_supported === 'boolean' ? row.translation_supported : null,
-        example_supported: typeof row?.example_supported === 'boolean' ? row.example_supported : null });
+        example_supported: typeof row?.example_supported === 'boolean' ? row.example_supported : null,
+        // C-1123-38: the other flags too (a refusal with an approving reason was unexplained: target / form / highlights)
+        target_realized: typeof row?.target_realized === 'boolean' ? row.target_realized : null,
+        form_supported: typeof row?.form_supported === 'boolean' ? row.form_supported : null,
+        highlights_supported: typeof row?.highlights_supported === 'boolean' ? row.highlights_supported : null,
+        example_target: exampleTargetEvidence(input) });
     }
     if (decisions.get(input.ref) === null) {
       const row = parsed.find((x: any) => x.ref === input.ref);
