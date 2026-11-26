@@ -131,6 +131,23 @@ export type PlanItemsOptions = {
   isolatedMode?: boolean;
 };
 
+// C-1123-49 (26.11.2026): sentence boundaries survive tokenizing. tokenize() drops punctuation, so an expression was
+// matched across a full stop ("Det kan du ta. Med tiden blir det bedre." -> "ta med") and the neighbours used for the
+// part of speech came from the next sentence. Returns the indexes (in tokenize(text)) of the last token of each
+// sentence ending in . ! ? - the token list itself is exactly tokenize(text).
+const ONE_LETTER_WORDS = new Set(['i', 'ø', 'å']);
+
+export function sentenceEndTokens(text: string): Set<number> {
+  const MARK = '\u0001';
+  const parts = tokenize(String(text || '').replace(/[.!?]+/g, ` ${MARK} `));
+  const ends = new Set<number>();
+  let n = 0;
+  for (const part of parts) {
+    if (part === MARK) { if (n > 0) ends.add(n - 1); } else n++;
+  }
+  return ends;
+}
+
 function markCovered(covered: Set<number>, start: number, end: number) {
   for (let i = start; i <= end; i++) {
     covered.add(i);
@@ -285,6 +302,12 @@ function selectContextualResolutions(
     normalizeKnownPronounResolution(surface, resolution)
   );
 
+  // C-1123-49: a single word / word list (no neighbours, no "å" before it) keeps every part of speech - the nå / sitt
+  // rules below are sentence rules (was: alone "nå" -> only the adverb, "sitt" -> only the pronoun)
+  if (!context.prevToken && !context.nextToken && context.precededByInfinitiveMarker !== true) {
+    return normalizedResolutions;
+  }
+
   if (surface === 'nå') {
     const verbCandidates = normalizedResolutions.filter(
       (row) => String(row.pos ?? '').toLowerCase() === 'verb',
@@ -370,6 +393,7 @@ export async function planItems(
 
   const tokensRaw = tokenize(text);
   const tokensNorm = tokensRaw.map((t) => normalizeExpression(t));
+  const sentenceEnds = sentenceEndTokens(text);
 
   const covered = new Set<number>();
   const items: PlannedItem[] = [];
@@ -377,9 +401,12 @@ export async function planItems(
   for (let index = 0; index < tokensRaw.length; index++) {
     if (covered.has(index)) continue;
 
+    // C-1123-49: an expression ends at the end of its sentence
+    let sentenceStop = tokensRaw.length - 1;
+    for (let k = index; k < tokensRaw.length; k++) if (sentenceEnds.has(k)) { sentenceStop = k; break; }
     const expressionMatch = findKnownExpression(
-      tokensRaw,
-      tokensNorm,
+      tokensRaw.slice(0, sentenceStop + 1),
+      tokensNorm.slice(0, sentenceStop + 1),
       index,
       expressionDict,
       verbMaps,
@@ -422,7 +449,9 @@ export async function planItems(
     const rawSurface = tokensRaw[index];
     const normalized = normalize(rawSurface);
 
-    if (!normalized || normalized.length < 2) {
+    // C-1123-49: one-letter words are words too ("i" preposition, "ø" island; "å" is handled below). Was: every token
+    // shorter than 2 letters dropped, so "Jeg er i Oslo." lost "i" (no card, no candidate "være i").
+    if (!normalized || (normalized.length < 2 && !ONE_LETTER_WORDS.has(normalized))) {
       covered.add(index);
       continue;
     }
@@ -459,10 +488,11 @@ export async function planItems(
     // не настоящий грамматический контекст, обнуляем оба явно. "å X"
     // остаётся живым сигналом даже здесь — это не соседство, а то, что
     // сам список явно написал перед словом инфинитивную частицу.
-    const prevTokenRaw = isolatedMode
+    // C-1123-49: a neighbour of another sentence is no context
+    const prevTokenRaw = isolatedMode || sentenceEnds.has(index - 1)
       ? null
       : (index > 0 ? tokensRaw[index - 1] : null);
-    const nextTokenRaw = isolatedMode
+    const nextTokenRaw = isolatedMode || sentenceEnds.has(index)
       ? null
       : (index < tokensRaw.length - 1 ? tokensRaw[index + 1] : null);
     const precededByInfinitiveMarker =

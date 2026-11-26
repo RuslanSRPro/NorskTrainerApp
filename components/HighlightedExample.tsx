@@ -1,6 +1,6 @@
 import React from 'react';
 import { Text, type TextProps } from 'react-native';
-import { storedHighlightRanges } from '../supabase/functions/_shared/example-highlights';
+import { highlightEvidence, storedHighlightRanges } from '../supabase/functions/_shared/example-highlights';
 import { variantWordRanges } from '../supabase/functions/_shared/expression-variants';
 import { VARIANT_COLOR } from './VariantLemmaText';
 
@@ -21,7 +21,8 @@ function legacyRange(text: string, phrase: string) {
 }
 /** The highlighted ranges of an example: the stored (reviewed) fragments, else the lemma searched in the text. */
 export function exampleHighlightRanges(text: string, phrase: string, evidence?: unknown, language: 'nb' | 'uk' = 'nb') {
-  return evidence && (evidence as any).example_highlights
+  // C-1123-49: reviewed highlights of AI examples (top level) and of AI-translated Lexin sentences (ai_translation)
+  return highlightEvidence(evidence)
     ? storedHighlightRanges(text, evidence, language) ?? [] : legacyRange(text, phrase);
 }
 const HIGHLIGHT = { color: '#8B4513', fontWeight: '700' } as const;

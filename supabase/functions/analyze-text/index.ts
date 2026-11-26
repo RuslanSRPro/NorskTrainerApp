@@ -11,6 +11,7 @@ import {
 import { expandExpressionVariants, hasSpellingVariants } from '../_shared/expression-variants.ts';
 import {
   planItems,
+  sentenceEndTokens,
   type ExpressionRow,
   type PlannedItem,
   type SurfaceFormContext,
@@ -1305,7 +1306,8 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
           surfaceResolver,
           { isolatedMode },
         );
-        lineItems.push(...generateExpressionCandidates(lineItems));
+        // C-1123-49: no candidate across a sentence end
+        lineItems.push(...generateExpressionCandidates(lineItems, sentenceEndTokens(line)));
         for (const item of lineItems) {
           item.token_start += tokenOffset;
           item.token_end += tokenOffset;
@@ -1322,7 +1324,7 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
         { isolatedMode },
       ));
 
-      const generatedCandidates = generateExpressionCandidates(plannedItems);
+      const generatedCandidates = generateExpressionCandidates(plannedItems, sentenceEndTokens(text));
       plannedItems.push(...generatedCandidates);
     }
 

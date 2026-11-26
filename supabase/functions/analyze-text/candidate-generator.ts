@@ -10,6 +10,8 @@
 // It only creates possible_expression_candidate items for later Resolver/Verification.
 
 import { normalizeExpression } from '../_shared/nlp/normalize.ts';
+// C-1123-49: exact part of speech (the shared table), never a substring ('adverb' contains 'verb')
+import { basePosAnyToken } from '../_shared/part-of-speech.ts';
 import type { PlannedItem } from './grammar-parser.ts';
 
 const PARTICLES = new Set([
@@ -50,8 +52,7 @@ const REFLEXIVE_PRONOUNS = new Set([
 ]);
 
 function isVerb(item: PlannedItem): boolean {
-  const pos = String(item.resolved?.pos ?? item.pos ?? '').toLowerCase();
-  return pos === 'verb' || pos.includes('verb');
+  return basePosAnyToken(item.resolved?.pos ?? item.pos) === 'verb';
 }
 
 function getLemma(item: PlannedItem): string {
@@ -112,8 +113,15 @@ function makeCandidate(params: {
 
 export function generateExpressionCandidates(
   items: PlannedItem[],
+  // C-1123-49: token indexes after which a sentence ends (sentenceEndTokens of the same text); a candidate never
+  // joins words of two sentences ("Det kan du ta. Med tiden ..." is not "ta med")
+  sentenceEnds: Set<number> = new Set(),
 ): PlannedItem[] {
   const candidates: PlannedItem[] = [];
+  const crosses = (start: number, end: number) => {
+    for (const e of sentenceEnds) if (e >= start && e < end) return true;
+    return false;
+  };
 
   const existingRanges = new Set(
     items
@@ -153,7 +161,7 @@ export function generateExpressionCandidates(
         const surface = `${verbSurface} ${secondSurface}`.trim();
         const range = `${first.token_start}:${second.token_end}`;
 
-        if (!existingRanges.has(range) && !existingKeys.has(lemma)) {
+        if (!existingRanges.has(range) && !existingKeys.has(lemma) && !crosses(first.token_start, second.token_end)) {
           candidates.push(
             makeCandidate({
               surface,
@@ -182,7 +190,7 @@ export function generateExpressionCandidates(
         const surface = `${verbSurface} ${secondSurface}`.trim();
         const range = `${first.token_start}:${second.token_end}`;
 
-        if (!existingRanges.has(range) && !existingKeys.has(lemma)) {
+        if (!existingRanges.has(range) && !existingKeys.has(lemma) && !crosses(first.token_start, second.token_end)) {
           candidates.push(
             makeCandidate({
               surface,
@@ -214,7 +222,7 @@ export function generateExpressionCandidates(
         const surface = `${verbSurface} ${secondSurface} ${thirdSurface}`.trim();
         const range = `${first.token_start}:${third.token_end}`;
 
-        if (!existingRanges.has(range) && !existingKeys.has(lemma)) {
+        if (!existingRanges.has(range) && !existingKeys.has(lemma) && !crosses(first.token_start, third.token_end)) {
           candidates.push(
             makeCandidate({
               surface,

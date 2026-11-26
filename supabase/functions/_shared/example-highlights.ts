@@ -72,7 +72,19 @@ export function reviewedHighlights(review: any, nb: string, uk: string | null) {
   if (h.nb.text !== nb.trim() || h.uk.text !== uk?.trim()) throw new Error('AI_EXAMPLE_HIGHLIGHTS_TEXT_CHANGED');
   return h;
 }
-export function storedHighlightRanges(text: string, evidence: any, language: 'nb' | 'uk'): HighlightRange[] | null {
+/** C-1123-49 (26.11.2026): where the reviewed highlights of an example are stored. AI examples keep them on top of
+ * enrichment_evidence; a Lexin sentence translated by AI (lexin-example-translation-worker) keeps them inside
+ * enrichment_evidence.ai_translation - the app read only the top level, so a reviewed Lexin highlight was never used
+ * and the old lemma search ran instead (no inflected forms, no split expressions). One reader for both; the text
+ * and approval checks below are the same. */
+export function highlightEvidence(evidence: any): { example_highlights: any; review: any } | null {
+  if (evidence?.example_highlights) return evidence;
+  const ai = evidence?.ai_translation;
+  if (ai?.example_highlights && ai?.review) return { example_highlights: ai.example_highlights, review: ai.review };
+  return null;
+}
+export function storedHighlightRanges(text: string, rawEvidence: any, language: 'nb' | 'uk'): HighlightRange[] | null {
+  const evidence = highlightEvidence(rawEvidence);
   const h = evidence?.example_highlights;
   if (h?.version !== 1 || h[language]?.text !== text || evidence?.review?.status !== 'accepted') return null;
   try {
