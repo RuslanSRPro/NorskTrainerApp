@@ -17,7 +17,7 @@ import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
 import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput } from './pos-sense-guard.ts';
-import { pickCardTranslation, withCardTranslation } from './card-translation-anchor.ts';
+import { cardTranslationFromBasis, pickCardTranslation, withCardTranslation } from './card-translation-anchor.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
   rejected?: (ref: number, evidence: Record<string, unknown>) => void, wordProvider: 'gemini' | 'openai' = 'gemini') {
@@ -2846,6 +2846,20 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
 // translation. A dictionary translation is never replaced because of an example.
 async function currentCardTranslation(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate):
   Promise<{ uk: string; en: string | null; senseRef: string | null } | null> {
+  // C-1123-48: the translation the card SHOWS, from the same rule as the shown example (d10_card_translation_basis_v1:
+  // main sense, Lexin homographs, then source / length / rank). The local pick below only for an expression that has
+  // no card yet (no lexeme to ask for).
+  let cardId: string | null = c.kind === 'expression' ? null : c.id;
+  if (c.kind === 'expression') {
+    const { data: x, error: xError } = await supabase.from('expression_catalog').select('lexeme_id').eq('id', c.id).maybeSingle();
+    if (xError) throw new Error(`CARD_TRANSLATION_READ_FAILED: ${xError.message}`);
+    cardId = (x as any)?.lexeme_id ?? null;
+  }
+  if (cardId) {
+    const { data: basis, error: basisError } = await supabase.rpc('d10_card_translation_basis_v1', { p_lexeme_ids: [cardId] });
+    if (basisError) throw new Error(`CARD_TRANSLATION_BASIS_FAILED: ${basisError.message}`);
+    return cardTranslationFromBasis(basis ?? []);
+  }
   const column = c.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   let query = supabase.from('entity_translations')
     .select('language_code, translation, canonical_translation, source, translation_rank, translation_type, enrichment_evidence')

@@ -8,6 +8,8 @@
 // Ukrainian pair, the row comes with it and this worker is not needed for it (the AI translation is gone with the
 // old row). After translating: old ai_fallback examples (not written in this analysis) are removed with a backup
 // when the card now has a Norwegian example with a translation (d10_prune_stale_ai_examples_v1).
+// C-1123-48 (26.11.2026): "already has a translated example" = the example the card SHOWS is translated; only
+// examples of the card's own Lexin entry are translated (see the card loop).
 // One translated example per card (agreed 13.11: the app shows one example): a card that already has a Lexin
 // example with its own Ukrainian pair gets no AI call; otherwise AI gets the first TWO untranslated examples
 // (Lexin order) and only the first accepted one is written (the second is a spare if the review rejects the first).
@@ -116,13 +118,35 @@ Deno.serve(async (request) => {
       .in('lexeme_id', lexemeIds).eq('source', 'lexin').is('expression_id', null);
     if (exError) throw new Error(`EXAMPLE_READ_FAILED:${exError.message}`);
 
+    // C-1123-48: what the card SHOWS decides (same rule as the app: get_canonical_lexeme_examples_v1 and its basis
+    // d10_card_translation_basis_v1). Was: any translated Lexin example, of any entry / sense, stopped the translation,
+    // and examples of another Lexin entry (never shown) were translated.
+    const { data: shownRows, error: shownError } = await supabase.rpc('get_canonical_lexeme_examples_v1', { p_lexeme_ids: lexemeIds });
+    if (shownError) throw new Error(`SHOWN_EXAMPLE_READ_FAILED:${shownError.message}`);
+    const { data: basisRows, error: basisError } = await supabase.rpc('d10_card_translation_basis_v1', { p_lexeme_ids: lexemeIds });
+    if (basisError) throw new Error(`CARD_BASIS_READ_FAILED:${basisError.message}`);
+    const shownOf = new Map<string, any>((shownRows ?? []).map((r: any) => [String(r.lexeme_id), r]));
+    const basisOf = new Map<string, any>();
+    for (const b of (basisRows ?? []) as any[]) {
+      const k = String(b.lexeme_id);
+      if (!basisOf.has(k) || b.language_code === 'uk') basisOf.set(k, b);
+    }
+
     const skipped: Record<string, unknown>[] = [];
     const targets: Target[] = [];
     for (const lexeme of lexemes ?? []) {
       const own = (examples ?? []).filter((e: any) => e.lexeme_id === lexeme.id);
-      const nb = own.filter((e: any) => e.language_code === 'nb' && linguisticText(e.example_text));
-      // Lexin first: a card with a Lexin pair needs no AI translation
-      if (nb.some((e: any) => linguisticText(e.translation_uk))) continue;
+      // the card already shows a translated dictionary example (a Lexin pair of its sense, a translated Lexin or
+      // manual example). A shown AI example does not stop it: Lexin first (13.11) - the Lexin sentence is translated
+      // and the old AI example is pruned (d10_prune_stale_ai_examples_v1)
+      const shown = shownOf.get(String(lexeme.id));
+      if (shown && shown.source !== 'ai_fallback' && linguisticText(shown.translation_uk)) continue;
+      // only examples the card can show: with a Lexin basis entry, the examples of that entry (another entry is
+      // another sense and is never shown)
+      const basis = basisOf.get(String(lexeme.id));
+      const entryOnly = basis?.source === 'lexin' && basis?.entry_id != null ? String(basis.entry_id) : null;
+      const nb = own.filter((e: any) => e.language_code === 'nb' && linguisticText(e.example_text) &&
+        !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly));
       const order = (e: any) => [Number(e.source_entry_id ?? 0), Number(e.enrichment_evidence?.source?.example?.index ?? 0)];
       const missing = nb.slice().sort((a: any, b: any) => {
         const [ea, ia] = order(a), [eb, ib] = order(b);

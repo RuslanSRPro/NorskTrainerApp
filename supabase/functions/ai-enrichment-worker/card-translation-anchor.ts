@@ -8,7 +8,19 @@ const value = (r: any) => String((r?.canonical_translation ?? '').trim() || (r?.
 const sourceRank = (r: any) =>
   ({ manual_verified: 0, lexin: 1, ai_fallback: 2 } as Record<string, number>)[String(r?.source ?? '').toLowerCase()] ?? 3;
 
-/** The translation the card shows: primary rows, same order as the display basis (source, longer, rank). */
+/** C-1123-48: the card's translation from d10_card_translation_basis_v1 (one row per language: the translation the
+ * card shows, with its sense ref) - the same basis as the shown example. */
+export function cardTranslationFromBasis(rows: any[]): CardTranslation | null {
+  const row = (lang: string) => (rows ?? []).find((r) => r?.language_code === lang && String(r?.value ?? '').trim());
+  const uk = row('uk');
+  if (!uk) return null;
+  const en = row('en');
+  return { uk: String(uk.value).trim(), en: en ? String(en.value).trim() : null,
+    senseRef: uk.sense_ref == null ? null : String(uk.sense_ref) };
+}
+
+/** Fallback only for an expression without a card (C-1123-48): primary rows by source, longer, rank - this is NOT
+ * the display rule (no main sense, no Lexin homographs); a card always uses cardTranslationFromBasis. */
 export function pickCardTranslation(rows: any[]): CardTranslation | null {
   const usable = rows.filter((r) => ['primary', 'expression_primary'].includes(String(r?.translation_type)) &&
     value(r) && !r?.enrichment_evidence?.g7_unconfirmed);
