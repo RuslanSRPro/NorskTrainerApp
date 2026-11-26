@@ -570,6 +570,11 @@ export default function ReadingScreen() {
   const functionWordsRef=useRef<Set<string>>(new Set());
   const analysisRef=useRef<AnalysisItem[]>([]);
   const trackedJobRef=useRef<string|null>(null);
+  // C-1123-43 (26.11.2026): a poll starts only when the previous one has answered; after a failed poll the next ticks
+  // wait (2, 4, then 8 ticks). Before, every 4 s three requests were sent whatever the database did - on a slow
+  // database (Disk IO budget spent, 26.11) they piled up and added to the load
+  const overallBusyRef=useRef(false);const chainBusyRef=useRef(false);
+  const overallSkipRef=useRef(0);const overallFailRef=useRef(0);
   // Reading mode writes nothing until the user saves selected words; audit
   // mode writes the whole text. The mode used for the shown result is kept
   // so that saving and the refresh after saving follow that same mode.
@@ -736,6 +741,9 @@ export default function ReadingScreen() {
   function stopChainPolling(){if(chainPollRef.current){clearInterval(chainPollRef.current);chainPollRef.current=null;}}
 
   async function pollOverallProgress(id:string){
+    if(overallBusyRef.current)return;
+    if(overallSkipRef.current>0){overallSkipRef.current--;return;}
+    overallBusyRef.current=true;
     try{
       // Статус — источник истины про завершённость (см. комментарий в
       // services/api.ts у getJobStatus). Percent — только для отображения
@@ -815,23 +823,29 @@ export default function ReadingScreen() {
         invalidateAllServerRatings(); // C-1116-16: stage 1 rewrote the cards
         void refreshAnalyzedCards(id).catch(error=>console.error('Reading card refresh after stage 1 failed:',error));
       }
+      overallFailRef.current=0;
     }catch{
       // transient errors (network hiccup) — keep previous state, try again
       // on the next tick rather than showing a broken icon.
-    }
+      overallFailRef.current=Math.min(overallFailRef.current+1,3);
+      overallSkipRef.current=2**overallFailRef.current; // C-1123-43: back off on a slow / failing database
+    }finally{overallBusyRef.current=false;}
   }
 
   async function pollChainProgress(id:string){
+    if(chainBusyRef.current)return; // C-1123-43: one request at a time
+    chainBusyRef.current=true;
     try{
       const rows=await getJobChainProgress(id);
       setJobChainRows(rows);
     }catch{
       // keep last known rows on transient error
-    }
+    }finally{chainBusyRef.current=false;}
   }
 
   function startJobTracking(id:string){
     trackedJobRef.current=id;
+    overallSkipRef.current=0;overallFailRef.current=0; // C-1123-43: a new job starts without a back-off
     setJobId(id);
     setJobPhase("processing");
     setJobPercent(0);
