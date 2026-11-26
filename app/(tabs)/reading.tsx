@@ -646,9 +646,13 @@ export default function ReadingScreen() {
       const result=await rerunSynonymCandidates(ids);
       if(!result?.ok)throw new Error(String(result?.error||"RERUN_FAILED"));
       const jobs=(result.dispatch?.child_job_ids||[]).map(String);
+      // C-1123-37 (26.11.2026): as C-1119-12 for problem cards - every job of the synonym re-run is an analysis of its own
+      // (own entry in the list of analyses, progress window and report); it was a child under the latest analysis and
+      // not visible as a task
       for(const jobId of jobs){
-        recordChildJob(historyIdRef.current,{jobId,kind:"rerun_problems",words:chosen.map((p)=>p.target_text),mode:analysisMode});
+        historyIdRef.current=recordAnalysis({jobId,kind:"word",mode:analysisMode,preview:chosen.map((p)=>p.target_text).join(", ")});
       }
+      if(jobs.length)startJobTracking(jobs[jobs.length-1]);
       setSynSelected(new Set());
       setProblemMessage(jobs.length?PROBLEM_UI.syn_started[lang]:PROBLEM_UI.syn_waiting[lang]);
       void loadProblemCards();
