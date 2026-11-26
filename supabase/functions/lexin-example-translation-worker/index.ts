@@ -29,8 +29,10 @@ import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-work
 import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
+// C-1123-47: one review version for the worker and the carry-over in lexin-enrichment-worker; re-check of old translations
+import { LEXIN_AI_TRANSLATION_VERSION, recheckAnswer } from '../_shared/lexin-ai-translation-carry.ts';
 
-const VERSION = 'd10_lexin_example_ai_translation_v1';
+const VERSION = LEXIN_AI_TRANSLATION_VERSION;
 const PACKAGE_SIZE = 10;
 const CANDIDATES_PER_CARD = 2;
 const RETRY_START_BUDGET_MS = 15_000;
@@ -41,6 +43,8 @@ const json = (body: unknown, status = 200) =>
 type Target = {
   ref: number; exampleId: string; lexemeId: string; lemma: string; pos: string | null;
   context: string; exampleNb: string; englishHints: string[]; evidence: Record<string, unknown>;
+  // C-1123-47: an existing translation of an older review version, reviewed before any new translation
+  recheck?: { example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[] } | null;
 };
 
 // C-1123-39: a Lexin example is attested (Lexin dictionary entry of this word); the review prompt treats context.examples
@@ -145,12 +149,13 @@ Deno.serve(async (request) => {
           // C-1123-39: the Lexin sentence is an attested dictionary example: it joins context.examples, so the review
           // checks its Ukrainian translation and does not refuse the Norwegian usage as «not supported by the article»
           context: withAttestedExample(context, String(e.example_text).trim()), exampleNb: String(e.example_text).trim(), englishHints,
-          evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown> });
+          evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>,
+          recheck: recheckAnswer(String(e.example_text).trim(), (e.enrichment_evidence as any)?.ai_translation_recheck) });
       }
     }
     if (dryRun) {
       return json({ ok: true, dry_run: true, would_translate: targets.map((t) => ({ example_id: t.exampleId,
-        lexeme_id: t.lexemeId, lemma: t.lemma, example_nb: t.exampleNb, english_hints: t.englishHints })), skipped });
+        lexeme_id: t.lexemeId, lemma: t.lemma, example_nb: t.exampleNb, english_hints: t.englishHints, recheck: !!t.recheck })), skipped });
     }
 
     const started = Date.now();
@@ -159,6 +164,18 @@ Deno.serve(async (request) => {
     // C-1123-38: the review's flags of a refusal (which check failed), kept with the refused example
     const rejectionChecks = new Map<number, Record<string, unknown>>();
     const packageErrors: string[] = [];
+    // review (Gemini) of proposals; used for new translations and (C-1123-47) for re-checking an existing one
+    const review = async (inputs: any[], attempt: number) => {
+      await reviewGenerated(inputs,
+            (ref, review) => accepted.set(ref, { proposal: inputs.find((i) => i.ref === ref)!.answer, review, attempt }),
+            (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
+              const r: any = review ?? {};
+              rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
+                example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
+                form_supported: r.form_supported ?? null, highlights_supported: r.highlights_supported ?? null,
+                example_target: r.example_target?.status ?? null, morphology: r.example_target?.morphology?.status ?? null }); },
+            'gemini');
+    };
     // one package: translate (OpenAI) + review (Gemini); errors of one package do not stop the others
     const runPackage = async (pack: Target[], attempt: number) => {
       try {
@@ -170,17 +187,7 @@ Deno.serve(async (request) => {
               example_highlights_nb: p.example_highlights_nb, example_highlights_uk: p.example_highlights_uk } };
         });
         for (const t of pack) if (!proposals.has(t.ref)) rejections.set(t.ref, 'NO_TRANSLATION_RETURNED');
-        if (inputs.length) {
-          await reviewGenerated(inputs,
-            (ref, review) => accepted.set(ref, { proposal: inputs.find((i) => i.ref === ref)!.answer, review, attempt }),
-            (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
-              const r: any = review ?? {};
-              rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
-                example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
-                form_supported: r.form_supported ?? null, highlights_supported: r.highlights_supported ?? null,
-                example_target: r.example_target?.status ?? null, morphology: r.example_target?.morphology?.status ?? null }); },
-            'gemini');
-        }
+        if (inputs.length) await review(inputs, attempt);
       } catch (error) {
         const message = String(error instanceof Error ? error.message : error).slice(0, 300);
         packageErrors.push(message);
@@ -189,7 +196,20 @@ Deno.serve(async (request) => {
     };
     const packages = (list: Target[]) => Array.from({ length: Math.ceil(list.length / PACKAGE_SIZE) },
       (_, i) => list.slice(i * PACKAGE_SIZE, (i + 1) * PACKAGE_SIZE));
-    await Promise.all(packages(targets).map((pack) => runPackage(pack, 1)));
+    // C-1123-47 quality gate: an existing translation of an older review version is reviewed first (no new
+    // translation); accepted -> kept (attempt 0), refused -> its reason goes to the new translation below
+    const rechecks = targets.filter((t) => t.recheck);
+    if (rechecks.length) {
+      await Promise.all(packages(rechecks).map(async (pack) => {
+        try {
+          await review(pack.map((t) => ({ ref: t.ref, lemma: t.lemma, pos: t.pos, context: t.context, missing: ['example'],
+            answer: t.recheck })), 0);
+        } catch (error) {
+          packageErrors.push(`RECHECK:${String(error instanceof Error ? error.message : error).slice(0, 280)}`);
+        }
+      }));
+    }
+    await Promise.all(packages(targets.filter((t) => !accepted.has(t.ref))).map((pack) => runPackage(pack, 1)));
     const retry = targets.filter((t) => !accepted.has(t.ref));
     let retried = false;
     if (retry.length && Date.now() - started < RETRY_START_BUDGET_MS) {
@@ -216,7 +236,8 @@ Deno.serve(async (request) => {
       const uk = String(ok.proposal.example_translation_ua).trim();
       let highlights: unknown = null;
       try { highlights = reviewedHighlights(ok.review, t.exampleNb, uk); } catch { highlights = null; }
-      const evidence = { ...t.evidence, ai_translation: { version: VERSION, provider: 'openai', model: OPENAI_WORD_MODEL,
+      const { ai_translation_recheck: _recheck, ...baseEvidence } = t.evidence as Record<string, unknown>;
+      const evidence = { ...baseEvidence, ai_translation: { version: VERSION, rechecked: ok.attempt === 0, provider: 'openai', model: OPENAI_WORD_MODEL,
         reviewer: 'gemini', attempt: ok.attempt, translation_value: uk, review: ok.review, example_highlights: highlights,
         job_id: jobId, translated_at: new Date().toISOString() } };
       // the row may have been rewritten by Lexin meanwhile: only a row still without a translation is filled

@@ -992,6 +992,7 @@ serve(async (req) => {
     // translated again in every analysis); Lexin's own Ukrainian pair always wins
     let exampleRows = examples.filter((e) => linguisticText(e.example_text));
     let carriedAiTranslations = 0;
+    let recheckAiTranslations = 0;
     if (exampleRows.some((e: any) => e.language_code === 'nb' && !linguisticText(e.translation_uk))) {
       let prev = supabase.from('entity_examples').select('language_code,example_text,translation_uk,enrichment_evidence')
         .eq('source', LEXIN_SOURCE).eq('language_code', 'nb').not('translation_uk', 'is', null);
@@ -1002,6 +1003,7 @@ serve(async (req) => {
         const carried = carryLexinAiTranslations(exampleRows, (prevRows ?? []) as any[]);
         exampleRows = carried.rows as typeof exampleRows;
         carriedAiTranslations = carried.carried;
+        recheckAiTranslations = carried.recheck;
       }
     }
     await upsertBatch(
@@ -1009,7 +1011,7 @@ serve(async (req) => {
       exampleRows,
       'lexeme_id,expression_id,language_code,source,example_text',
     );
-    if (results['entity_examples']) (results['entity_examples'] as any).carried_ai_translations = carriedAiTranslations;
+    if (results['entity_examples']) Object.assign(results['entity_examples'] as any, { carried_ai_translations: carriedAiTranslations, recheck_ai_translations: recheckAiTranslations });
 
     await upsertBatch(
       'lexin_gloss_candidates',
