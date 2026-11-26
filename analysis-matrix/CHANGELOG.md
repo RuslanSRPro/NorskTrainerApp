@@ -2310,3 +2310,16 @@
   ai_example_written, только проверено и оставлено → `ai_kept`. Миграция `20261126100000_d10_chain_progress_ai_kept_v1`:
   окно задачи считает ai_kept известным исходом ИИ (подпись «ШІ переклав» — по-прежнему только новые переводы).
 - Деплой: миграция → job-enrichment-batch-worker.
+
+## 2026-11-26 C-1123-41 — сетевой сбой запроса к источнику — повтор, а не постоянная ошибка
+- Найдено (746, meddele): задача 26.11 09:25 — шаг ИИ записал failed / permanent_batch_error: «error sending request
+  … https://ord.uib.no/bm/article/37507.json … connection closed before message completed». Правило повтора
+  (_shared/d10-enrichment-residue-policy.ts) знало таймауты, 5xx, квоты, но не обрыв соединения — карточка не
+  обрабатывалась в этой задаче.
+- isResidueRetryable: обрыв / отказ соединения, DNS, сброс (error sending request, connection closed before message
+  completed, connection reset / refused, broken pipe, tcp connect error, dns error, econnreset, etimedout, socket hang up)
+  → повтор с обычной задержкой. Тест `tests/c1123-41-network-retry.test.mts` 2/2.
+- Деплой: job-enrichment-batch-worker.
+- Там же найдено: meddele отклоняется в каждом анализе (AI_MAIN_SENSE_UNDETERMINED): статья BM без толкования
+  (только «meddele seg»), основа — Wiktionary с тремя значениями, неупорядоченная → главного значения по умолчанию нет
+  (C-1117-05). Решение — отдельно (747: сколько таких карточек).

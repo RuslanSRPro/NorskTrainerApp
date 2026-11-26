@@ -11,8 +11,13 @@ export function isResidueRetryable(status:number,data:unknown):boolean {
     /"code"\s*:\s*429/.test(text)||
     // D10 15.10.2026: Ordbøkene server failure reported in an error text
     // ("Ordbokene returned HTTP 502") with a 4xx/200 wrapper status.
-    ORDBOKENE_SERVER_ERROR.test(text);
+    ORDBOKENE_SERVER_ERROR.test(text)||
+    // C-1123-41 (26.11.2026): a transport failure of a source request is transient (meddele 26.11 09:25:
+    // "error sending request ... connection closed before message completed" was recorded permanent_batch_error)
+    NETWORK_TRANSIENT.test(text);
 }
+
+const NETWORK_TRANSIENT=/error sending request|connection closed before message completed|connection reset|connection refused|broken pipe|tcp connect error|dns error|failed to lookup address|network is unreachable|econnreset|etimedout|socket hang up/i;
 
 // D10 15.10.2026: Ordbøkene 5xx in a nested error text.
 const ORDBOKENE_SERVER_ERROR=/ordbokene returned http 5\d\d/i;
