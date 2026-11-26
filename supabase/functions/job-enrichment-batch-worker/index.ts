@@ -587,12 +587,16 @@ function aiItemOutcomeCode(data: any, identity: string, itemId: string): string 
     return data.written_lexeme_ids.map(String).includes(identity) ? 'ai_written' : 'ai_not_needed';
   }
   const rows: any[] = Array.isArray(data?.processed) ? data.processed : [];
-  const row = rows.find((r: any) => r && (String(r.id) === identity || String(r.lexeme_id) === identity ||
+  // C-1123-40: every entry of the card (G7 / example keep write one, a new generation another); a value that was only
+  // reviewed and kept (cheap) is told apart from a new generation (ai_kept vs ai_written / ai_example_written)
+  const mine = rows.filter((r: any) => r && (String(r.id) === identity || String(r.lexeme_id) === identity ||
     String(r.id) === itemId));
-  if (!row) return null;
-  if (row.skipped === true) return 'ai_not_needed';
-  if (Number(row.translations_written ?? 0) > 0) return 'ai_written';
-  if (row.example_written === true) return 'ai_example_written';
+  if (!mine.length) return null;
+  const fresh = mine.filter((r: any) => r.kept_existing_translation !== true && r.kept_existing_example !== true);
+  if (fresh.some((r: any) => Number(r.translations_written ?? 0) > 0)) return 'ai_written';
+  if (fresh.some((r: any) => r.example_written === true)) return 'ai_example_written';
+  if (mine.some((r: any) => r.kept_existing_translation === true || r.kept_existing_example === true)) return 'ai_kept';
+  if (mine.some((r: any) => r.skipped === true)) return 'ai_not_needed';
   return null;
 }
 
