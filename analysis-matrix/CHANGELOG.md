@@ -2323,3 +2323,14 @@
 - Там же найдено: meddele отклоняется в каждом анализе (AI_MAIN_SENSE_UNDETERMINED): статья BM без толкования
   (только «meddele seg»), основа — Wiktionary с тремя значениями, неупорядоченная → главного значения по умолчанию нет
   (C-1117-05). Решение — отдельно (747: сколько таких карточек).
+
+## 2026-11-26 C-1123-42 — значения Wiktionary — упорядоченная основа (главное значение по умолчанию)
+- Найдено (746, 747): meddele / verb и tilfreds / adjective отклоняются в каждом анализе AI_MAIN_SENSE_UNDETERMINED: статья BM
+  без своего толкования, основа — Wiktionary (2–3 значения), basisSenses считал её неупорядоченной (C-1117-05: по
+  умолчанию только Ordbøkene, одна статья NAOB, Lexin) → главное значение нечем обосновать.
+- Решение пользователя 26.11: нумерация значений Wiktionary одной части речи — редакционный порядок. basisSenses: основа
+  Wiktionary ordered, значения по номеру (wiktionary:verb:1, :2, :4); главное по умолчанию — первое без ограничительной
+  пометы. RESTRICTIVE_USAGE + английские пометы Wiktionary (archaic, obsolete, dated, dialect, rare, derogatory, slang …).
+  Несколько статей NAOB по-прежнему неупорядочены.
+- Тест `tests/c1123-42-wiktionary-ordered.test.mts` 3/3; наборы без изменений (6 и 17 только Deno).
+- Деплой: ai-enrichment-worker (и lexin-example-translation-worker — тот же pos-sense-guard).

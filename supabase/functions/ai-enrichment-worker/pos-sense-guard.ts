@@ -356,7 +356,8 @@ export function secondTranslationPossible(source: any): boolean {
 // C-1117-07: an Ordbokene sense carries the decision of the concept snapshot (restrictive / undecided); NAOB and Lexin
 // usage labels are text, checked by RESTRICTIVE_USAGE
 export type BasisSense = { ref: string; usage: string | null; restrictive?: boolean; undecided?: boolean; hasUk?: boolean };
-const RESTRICTIVE_USAGE = /foreld|dialekt|sjeld|eldre|gammeld|fagspr|spesial|histor|nedsett|vulg|litter|poet|bibel/i;
+// C-1123-42: + the English labels of Wiktionary (archaic, obsolete, dated, dialectal, rare, ...)
+const RESTRICTIVE_USAGE = /foreld|dialekt|sjeld|eldre|gammeld|fagspr|spesial|histor|nedsett|vulg|litter|poet|bibel|archaic|obsolete|dated|dialect|rare|derogat|pejorat|slang|biblical|technical/i;
 
 export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'none'; senses: BasisSense[] } {
   if (source?.basis === 'expression') {
@@ -387,8 +388,16 @@ export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'non
   // NAOB numbering is editorial (ordered) - but several NAOB articles of one part of speech are not one article;
   // Lexin entries (pol-) and their API order are unordered
   // C-1117-19: Lexin records now come in Lexin's own order (resArray, C-1117-18) -> ordered once the sentence is off
+  // C-1123-42 (agreed 26.11.2026): Wiktionary numbers the senses of one part of speech in its own editorial order
+  // (wiktionary:verb:1, :2, :4) - ordered too, by that number; the first ordinary sense is the default main sense. Before,
+  // a card whose basis was Wiktionary (BM article without its own definition, meddele) could never justify a main sense
+  // and was refused with AI_MAIN_SENSE_UNDETERMINED on every analysis.
+  if (basis === 'Wiktionary') {
+    const num = (ref: string) => { const m = ref.match(/:(\d+)$/); return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER; };
+    senses.sort((a, b) => num(a.ref) - num(b.ref));
+  }
   const ordered = (basis === 'NAOB' && (text.match(/NAOB [^\s"|:()]+ \(/g) ?? []).length <= 1) ||
-    (basis === 'Lexin' && !MAIN_SENSE_BY_SENTENCE_ENABLED);
+    (basis === 'Lexin' && !MAIN_SENSE_BY_SENTENCE_ENABLED) || basis === 'Wiktionary';
   return { kind: ordered ? 'ordered' : 'unordered', senses };
 }
 
