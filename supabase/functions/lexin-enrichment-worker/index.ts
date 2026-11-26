@@ -1,4 +1,6 @@
 import { linguisticText, pairLexinExample, lexinExampleEvidence } from '../_shared/example-evidence.ts';
+// C-1123-47: an unchanged sentence keeps its AI translation when the examples are rewritten
+import { carryLexinAiTranslations } from '../_shared/lexin-ai-translation-carry.ts';
 import { basePosAnyToken } from '../_shared/part-of-speech.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
@@ -986,11 +988,28 @@ serve(async (req) => {
       'lexeme_id,expression_id,language_code,source,source_entry_id',
     );
 
+    // C-1123-47: the AI translation of an unchanged Lexin sentence is carried over (was erased by the rewrite and
+    // translated again in every analysis); Lexin's own Ukrainian pair always wins
+    let exampleRows = examples.filter((e) => linguisticText(e.example_text));
+    let carriedAiTranslations = 0;
+    if (exampleRows.some((e: any) => e.language_code === 'nb' && !linguisticText(e.translation_uk))) {
+      let prev = supabase.from('entity_examples').select('language_code,example_text,translation_uk,enrichment_evidence')
+        .eq('source', LEXIN_SOURCE).eq('language_code', 'nb').not('translation_uk', 'is', null);
+      prev = lexemeId ? prev.eq('lexeme_id', lexemeId) : prev.is('lexeme_id', null);
+      prev = expressionId ? prev.eq('expression_id', expressionId) : prev.is('expression_id', null);
+      const { data: prevRows, error: prevError } = await prev;
+      if (!prevError) {
+        const carried = carryLexinAiTranslations(exampleRows, (prevRows ?? []) as any[]);
+        exampleRows = carried.rows as typeof exampleRows;
+        carriedAiTranslations = carried.carried;
+      }
+    }
     await upsertBatch(
       'entity_examples',
-      examples.filter((e) => linguisticText(e.example_text)),
+      exampleRows,
       'lexeme_id,expression_id,language_code,source,example_text',
     );
+    if (results['entity_examples']) (results['entity_examples'] as any).carried_ai_translations = carriedAiTranslations;
 
     await upsertBatch(
       'lexin_gloss_candidates',
@@ -1042,7 +1061,7 @@ serve(async (req) => {
     );
     await cleanupStaleRows(
       'entity_examples',
-      examples.filter((e) => linguisticText(e.example_text)),
+      exampleRows,
       'lexeme_id,expression_id,language_code,example_text',
       (r) => [r.lexeme_id ?? '', r.expression_id ?? '', r.language_code ?? '', normalizeKey(r.example_text ?? '')].join('|'),
     );
