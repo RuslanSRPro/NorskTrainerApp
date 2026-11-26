@@ -43,6 +43,18 @@ type Target = {
   context: string; exampleNb: string; englishHints: string[]; evidence: Record<string, unknown>;
 };
 
+// C-1123-39: a Lexin example is attested (Lexin dictionary entry of this word); the review prompt treats context.examples
+// as attested usage and still checks the translation independently ("This does NOT approve the whole pair")
+export function withAttestedExample(context: string, exampleNb: string): string {
+  try {
+    const parsed = JSON.parse(context);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
+    const list = Array.isArray(parsed.examples) ? parsed.examples : [];
+    if (!list.some((x: unknown) => String(x).trim().toLowerCase() === exampleNb.toLowerCase())) parsed.examples = [...list, exampleNb];
+    return JSON.stringify(parsed);
+  } catch { return context; }
+}
+
 async function translate(targets: Target[], rejections: Map<number, string>): Promise<Map<number, any>> {
   const items = targets.map((t) => ({
     ref: t.ref, lemma: t.lemma, pos: t.pos, selected_sense_context: JSON.parse(t.context),
@@ -130,7 +142,9 @@ Deno.serve(async (request) => {
         const englishHints = own.filter((x: any) => x.language_code === 'en' && x.source_entry_id === e.source_entry_id &&
           linguisticText(x.example_text)).map((x: any) => String(x.example_text).trim()).slice(0, 6);
         targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
-          context, exampleNb: String(e.example_text).trim(), englishHints,
+          // C-1123-39: the Lexin sentence is an attested dictionary example: it joins context.examples, so the review
+          // checks its Ukrainian translation and does not refuse the Norwegian usage as «not supported by the article»
+          context: withAttestedExample(context, String(e.example_text).trim()), exampleNb: String(e.example_text).trim(), englishHints,
           evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown> });
       }
     }

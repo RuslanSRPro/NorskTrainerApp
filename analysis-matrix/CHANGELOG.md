@@ -2289,3 +2289,14 @@
 - pos-sense-guard: отказ модели несёт target_realized, form_supported, highlights_supported, example_target (только
   диагностика). Тесты: набор верхнего уровня без изменений (6 Deno-only). Запрос 744 — флаги отказов.
 - Деплой: lexin-example-translation-worker, ai-enrichment-worker.
+
+## 2026-11-26 C-1123-39 — перевод примеров Lexin: предложение Lexin засвидетельствовано; форма после инверсии
+- Найдено (744, задача 12:24 после C-1123-38): 80 переведено, 18 отклонено. С флагами: модель ставит
+  example_supported=false с причиной «not supported by the article» (bety, overbevisning, varsle — формы и слово
+  подтверждены); uttale «hvordan skal jeg uttale…» — детерминированный AI_EXAMPLE_FINITE_FORM_MISMATCH (после «jeg»
+  инфинитив, но перед «jeg» стоит модальный «skal»).
+- lexin-example-translation-worker: предложение Lexin добавляется в context.examples (засвидетельствованные примеры):
+  правило проверки уже говорит не отклонять такое норвежское употребление и проверять перевод отдельно.
+- example-target: проверка личной формы не срабатывает, если перед местоимением стоит вспомогательный / модальный глагол
+  (инверсия: skal jeg uttale, har du sett). Тест `tests/c1123-39-inverted-aux.test.mts` 2/2.
+- Деплой: lexin-example-translation-worker, ai-enrichment-worker. Проверка — 744. Двойные прогоны за день — 745.

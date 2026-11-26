@@ -63,6 +63,9 @@ export function examplePattern(lemma: string, expression = true): Part[] {
 }
 
 const invariable = new Set(['adverb','preposition','conjunction','subjunction','interjection']);
+// C-1123-39: auxiliaries / modals that put the subject after them (questions, V2): their verb is an infinitive or participle
+const INVERTED_AUX = new Set(['skal','skulle','vil','ville','kan','kunne','må','måtte','bør','burde','får','fikk','har','hadde',
+  'er','var','blir','ble','lar','lot','tør','torde','gidder','gadd']);
 const fixedWords = new Set(['i','på','av','til','for','fra','med','mot','om','over','under','etter','uten',
   'ut','inn','opp','ned','bort','fram','frem','igjen','sammen','ikke','og','eller','som','å']);
 export function exampleTarget(input: { lemma: string; pos: string | null; context: string; missing: string[]; answer: any }) {
@@ -93,7 +96,10 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
     const finite = new Set(forms.filter(f => ['present','present_passive','preterite','past'].includes(f.form_key)).map(f => norm(f.value)));
     for (let i = 1; i < tokens.length; i++) {
       const t = tokens[i];
-      if (finite.size && ['jeg','du','han','hun','vi','dere'].includes(tokens[i-1].value) &&
+      // C-1123-39: not after an inverted auxiliary («hvordan skal jeg uttale», «har du sett»): the verb after the subject
+      // is then an infinitive or a participle by rule (Lexin example of uttale was refused)
+      const inverted = i >= 2 && INVERTED_AUX.has(tokens[i-2].value);
+      if (finite.size && !inverted && ['jeg','du','han','hun','vi','dere'].includes(tokens[i-1].value) &&
           /^\s+$/.test(text.slice(tokens[i-1].end,t.start)) && allowed.has(t.value) && !finite.has(t.value)) {
         error = 'AI_EXAMPLE_FINITE_FORM_MISMATCH: this source form is not a finite verb after the subject.';
       }
