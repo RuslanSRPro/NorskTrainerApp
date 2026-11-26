@@ -1,0 +1,52 @@
+# Статистика запросов базы (pg_stat_statements) — снимок 26.11.2026, накоплено с 13.11 08:50
+
+Запрос: `Downloads/750_d10_top_queries_io_v1.sql`. После снимка статистика сбрасывается (`751_d10_reset_query_stats_v1.sql`),
+следующие снимки — отдельными файлами в этой папке, чтобы сравнивать.
+
+## Выводы (26.11)
+- Чтение с диска (лимит Disk IO): первые места — разовые диагностические запросы по `lexeme_source_checks`
+  (664: 13 ГБ за один вызов; 660, 547, 569, 564). Не системная нагрузка, но правило: диагностику по большим таблицам
+  писать с узким условием (job_id / item_id / id), без полного перебора evidence.
+- Время: `d10_problem_cards_refresh_step_v1` (3241 вызов, 3,4 с) и `d10_synonym_bm_tick_v1` (3262, 1,9 с) — до
+  C-1123-19 (24.11: ночью и не во время анализа).
+- Опрос хода задачи из приложения (функции с `p_job_id`): ~35 000 вызовов по 178–639 мс — C-1123-43 (один запрос за раз,
+  пауза после сбоя).
+- `lexeme_source_checks` через PostgREST с сортировкой evidence: 410 вызовов, temp ~3,4 ГБ — исправлено C-1123-18 (24.11).
+- Минутные фоновые очереди: `synonym_refresh_drain_v1`, `lexeme360_refresh_drain_v1` — по ~38 000 вызовов, 65–68 мс.
+- Конец анализа (748 / 749, 26.11, 3–4 карточки): `d10_problem_cards_chunk_v2` 1,5 с / 58 МБ, `d10_card_identity_candidates_v1`
+  1,9 с / 29 МБ — облегчение C-1123-44.
+
+## Сырые данные (750)
+| section      | n  | key           | val                                      | detail                                                                                                                                                                                             |
+| ------------ | -- | ------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 since      | 0  | 13.11 08:50   |                                          |                                                                                                                                                                                                    |
+| 1 disk read  | 1  | 13090 MB disk | 1 calls \| mean 8478 ms \| total 8 s     | 2293 MB memory \| temp 0 \| -- 664_d10_last_source_check_wait_v1.sql - which source check kept "source_checks_remaining = 1" for 1-2 minutes at the end -- of the source checks (jobs bli e        |
+| 1 disk read  | 2  | 273 MB disk   | 4 calls \| mean 2414 ms \| total 10 s    | 66 MB memory \| temp 0 \| -- 660_d10_last_jobs_timeline_v1.sql - what happened in the last 4 jobs (bli finished in ~10 s). Read only. -- 1 job : created / finished (Oslo), status,                |
+| 1 disk read  | 3  | 159 MB disk   | 1331 calls \| mean 277 ms \| total 369 s | 17173 MB memory \| temp 0 \| WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_lexeme_id", "p_resolution", "p_display_grou      |
+| 1 disk read  | 4  | 115 MB disk   | 19227 calls \| mean 15 ms \| total 286 s | 3117 MB memory \| temp 0 \| WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_source", "p_query", "p_query_type", "p_stat       |
+| 1 disk read  | 5  | 98 MB disk    | 2837 calls \| mean 75 ms \| total 213 s  | 3125 MB memory \| temp 8028 \| WITH pgrst_source AS (INSERT INTO "public"."naob_article_cache"("fetched_at", "html", "lemma", "normalized_key", "updated_at", "url") SELECT "pgrst_body"."fetch    |
+| 1 disk read  | 6  | 73 MB disk    | 13635 calls \| mean 19 ms \| total 255 s | 1468 MB memory \| temp 0 \| WITH pgrst_source AS ( SELECT "public"."naob_article_cache"."html", "public"."naob_article_cache"."url", "public"."naob_article_cache"."fetched_at" FROM "public       |
+| 1 disk read  | 7  | 72 MB disk    | 1 calls \| mean 1179 ms \| total 1 s     | 6 MB memory \| temp 0 \| select job_id,source,status,created_at,updated_at,error_code,left(error_message,$1) error_message,evidence->>$2 quality from public.lexeme_source_checks where j          |
+| 1 disk read  | 8  | 72 MB disk    | 1 calls \| mean 424 ms \| total 0 s      | 8 MB memory \| temp 0 \| with ordered as (select c.job_id,i.normalized_lemma,c.source,c.status,c.updated_at,lag(c.updated_at) over(partition by c.job_id order by c.updated_at,c.id) prio          |
+| 1 disk read  | 9  | 70 MB disk    | 1 calls \| mean 16862 ms \| total 17 s   | 20 MB memory \| temp 246 \| -- 547_d10_stars_vs_promotion_v1 (только чтение) -- B2: два контура проверки на реальных данных за 7 дней (чтобы изменить период — число дней в блоке items).          |
+| 1 disk read  | 10 | 69 MB disk    | 410 calls \| mean 1912 ms \| total 784 s | 27465 MB memory \| temp 420260 \| WITH pgrst_source AS ( SELECT "public"."lexeme_source_checks"."status", "public"."lexeme_source_checks"."found", "public"."lexeme_source_checks"."quality", "pub |
+| 1 disk read  | 11 | 66 MB disk    | 1 calls \| mean 7693 ms \| total 8 s     | 2 MB memory \| temp 0 \| select query,quality,registered_entry,whole_unit_match,left(evidence::text,$1) evidence from public.lexeme_source_checks where source=$2 and query in ($3,$4,$5,          |
+| 1 disk read  | 12 | 64 MB disk    | 1152 calls \| mean 573 ms \| total 660 s | 22300 MB memory \| temp 0 \| WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id", "p_limit" FROM json_to_record(pgrs      |
+| 1 disk read  | 13 | 63 MB disk    | 13 calls \| mean 1324 ms \| total 17 s   | 985 MB memory \| temp 0 \| delete from cron.job_run_details where start_time < now() - interval $1                                                                                                 |
+| 1 disk read  | 14 | 61 MB disk    | 1 calls \| mean 7740 ms \| total 8 s     | 4 MB memory \| temp 0 \| -- 569_d10_naob_index_miss_v1 (только чтение) -- a_naob — полная запись проверки NAOB последней задачи для erklære и stråle (новый путь через указатель их не             |
+| 1 disk read  | 15 | 59 MB disk    | 1 calls \| mean 7602 ms \| total 8 s     | 4 MB memory \| temp 0 \| -- 564_d10_naob_unknown_pos_labels_v1 (только чтение; повторяемый отчёт, имеет смысл после деплоя C-1115-11) -- Метки части речи в заголовках статей NAOB, кот            |
+| 2 total time | 1  | 10914 s       | 3241 calls \| mean 3368 ms \| disk 1 MB  | SELECT private.d10_problem_cards_refresh_step_v1($1, $2)                                                                                                                                           |
+| 2 total time | 2  | 6067 s        | 3262 calls \| mean 1860 ms \| disk 29 MB | SELECT public.d10_synonym_bm_tick_v1()                                                                                                                                                             |
+| 2 total time | 3  | 5783 s        | 17314 calls \| mean 334 ms \| disk 2 MB  | WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id" FROM json_to_record(pgrst_payload.j                                   |
+| 2 total time | 4  | 4317 s        | 3766 calls \| mean 1146 ms \| disk 0 MB  | WITH pgrst_source AS (SELECT "pgrst_call".* FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_limit" FROM json_to_record(pgrst_payload.json_data)                                    |
+| 2 total time | 5  | 3509 s        | 5492 calls \| mean 639 ms \| disk 0 MB   | WITH pgrst_source AS (SELECT "pgrst_call".* FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id" FROM json_to_record(pgrst_payload.json_data)                                   |
+| 2 total time | 6  | 3150 s        | 17732 calls \| mean 178 ms \| disk 0 MB  | WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id" FROM json_to_record(pgrst_payload.j                                   |
+| 2 total time | 7  | 2597 s        | 38201 calls \| mean 68 ms \| disk 2 MB   | SELECT public.synonym_refresh_drain_v1($1)                                                                                                                                                         |
+| 2 total time | 8  | 2485 s        | 38185 calls \| mean 65 ms \| disk 4 MB   | SELECT public.lexeme360_refresh_drain_v1($1)                                                                                                                                                       |
+| 2 total time | 9  | 1497 s        | 622 calls \| mean 2406 ms \| disk 23 MB  | WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id", "p_cursor", "p_limit", "p_expected                                   |
+| 2 total time | 10 | 1393 s        | 2111 calls \| mean 660 ms \| disk 27 MB  | WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_pair_id", "p_lease_token", "p_snapshot_hash                                   |
+| 2 total time | 11 | 1105 s        | 20035 calls \| mean 55 ms \| disk 0 MB   | WITH pgrst_source AS (SELECT "pgrst_call".* FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_limit" FROM json_to_record(pgrst_payload.json_data)                                    |
+| 2 total time | 12 | 1085 s        | 19168 calls \| mean 57 ms \| disk 0 MB   | select public.call_pipeline_supervisor()                                                                                                                                                           |
+| 2 total time | 13 | 992 s         | 888 calls \| mean 1117 ms \| disk 25 MB  | WITH pgrst_source AS (SELECT "pgrst_call".* FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_ids" FROM json_to_record(pgrst_payload.json_data) AS                                   |
+| 2 total time | 14 | 924 s         | 412 calls \| mean 2243 ms \| disk 5 MB   | WITH pgrst_source AS (SELECT "pgrst_call".* FROM (SELECT $1 AS json_data) pgrst_payload, LATERAL (SELECT "p_job_id" FROM json_to_record(pgrst_payload.json_data)                                   |
+| 2 total time | 15 | 919 s         | 660 calls \| mean 1392 ms \| disk 2 MB   | with f as ( -- CTE with sane arg_modes, arg_names, and arg_types. -- All three are always of the same length. -- All three include all args, including OU                                          |
