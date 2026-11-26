@@ -763,6 +763,17 @@ not an error: do not reject an example because of it. Its highlight covers the f
 parenthesis («bok (ei bok)», «boken (boka)», C-1119-02); that is not an extra highlighted word.
 `
     : '';
+  // C-1123-36 (26.11.2026): the KEPT TRANSLATION rule only when an input carries a kept translation - as an always-on
+  // paragraph it made the review of Lexin example translations refuse every example ("not supported by the article")
+  const keptNote = eligible.some(input => input.answer?.kept_translation === true)
+    ? `KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
+that translation next to the example. The Norwegian example must use the lemma in exactly the sense of
+answer.translation_ua / translation_en, and the Ukrainian example translation must render the target by the kept
+Ukrainian translation (a suitable grammatical form) or, only where that would be unnatural, by a close synonym of the
+same sense. An example of another sense of the article, or a fixed phrase with its own meaning, is wrong:
+example_supported false, and say which sense the example shows. Do not judge the kept translation itself.
+`
+    : '';
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
 For proposed examples, verify example_highlights_nb and example_highlights_uk independently:
 each array contains exact fragments of the corresponding sentence realizing the target word or
@@ -810,13 +821,7 @@ A source-attested Norwegian example with a wrong Ukrainian translation must stil
 If rejecting such a pair, identify whether the translation changes the meaning or the source
 identity is mismatched; a bare claim that the attested example lacks support is insufficient.
 Check its Ukrainian translation if provided, and notes if requested.
-KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
-that translation next to the example. The Norwegian example must use the lemma in exactly the sense of
-answer.translation_ua / translation_en, and the Ukrainian example translation must render the target by the kept
-Ukrainian translation (a suitable grammatical form) or, only where that would be unnatural, by a close synonym of the
-same sense. An example of another sense of the article, or a fixed phrase with its own meaning, is wrong:
-example_supported false, and say which sense the example shows. Do not judge the kept translation itself.
-Require semantic equivalence, not just related meanings: preserve a period versus a moment,
+${keptNote}Require semantic equivalence, not just related meanings: preserve a period versus a moment,
 a process versus a result, and whole versus part. A waxing/growing-moon period is not
 an exact equivalent of the astronomical instant of new moon. Check translation_constraints. An adjective use of
 ny or rask does not support a noun entry. Reject unsupported, ambiguous or uncertain answers.
