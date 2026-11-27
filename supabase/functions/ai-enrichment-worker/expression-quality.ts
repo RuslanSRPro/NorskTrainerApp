@@ -61,7 +61,11 @@ export function expressionSourceSenses(evidence: any, lemma: string): Array<{ re
     const senses = evidence?.[source]?.evidence?.senses;
     if (!Array.isArray(senses)) continue;
     for (const s of senses) {
-      const definition = String(s?.definition ?? '').trim();
+      // R6 (27.11.2026): a Lexin entry of the whole unit whose own explanation is only Ukrainian (Ukr-def) is a record
+      // with a definition too (as for words, sourceSensesText); before, it was dropped and the unit stayed "≈"
+      const nbDefinition = String(s?.definition ?? '').trim();
+      const ukDefinition = String(s?.definition_uk ?? '').trim();
+      const definition = nbDefinition || (s?.kind === 'entry' && ukDefinition ? `uk: ${ukDefinition}` : '');
       if (!definition || !s?.entry_id) continue;
       if (s.kind === 'idiom' && s.address && lexinLemmaKey(s.address.idiom_text) === key) {
         const parent = String(s.address.parent_entry_id);
@@ -232,9 +236,17 @@ export function expressionContext(row: any): string {
         'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
   const usage=definitions.length?[]:expressionUsageEvidence(evidence,row.lemma);
+  // R6: the NAOB synonym link is the meaning hint of a usage-only unit too (the same rule as registration only)
+  const usageRoots = usage.length ? (Array.isArray(row.naob_synonym_roots) ? row.naob_synonym_roots : [])
+    .filter((r: any) => typeof r?.lemma === 'string' && r.lemma.trim()) : [];
   if(usage.length) return JSON.stringify({basis:'expression',expression_id:row.id,lemma:row.lemma,pos:'expression',
     definitions:[],examples:usage.map(r=>r.text),sources:usage,no_definition:true,usage_context_only:true,
-    translation_constraints:['This unit is attested only by the exact source usage (2 stars), not by an own definition.',
+    ...(usageRoots.length ? { synonym_hints: usageRoots.map((r: any) => ({ provider: 'NAOB', relation: 'synonym', root_lemma: r.lemma,
+      root_pos: r.pos ?? null, root_gloss: typeof r.gloss === 'string' && r.gloss.trim() ? r.gloss.trim().slice(0, 300) : null })) } : {}),
+    translation_constraints:[...(usageRoots.length ? ['NAOB lists this expression as a synonym of ' + usageRoots.map((r: any) =>
+      `«${r.lemma}»${r.pos ? ` (${r.pos})` : ''}` + (typeof r.gloss === 'string' && r.gloss.trim() ? ` [NAOB: ${r.gloss.trim().slice(0, 200)}]` : '')).join(', ') +
+      ': this is its meaning; the source usage must agree with it.'] : []),
+      'This unit is attested only by the exact source usage (2 stars), not by an own definition.',
       'Translate only the meaning established by these source examples/citations; do not substitute a guessed common meaning.',
       'If these contexts do not establish one reliable equivalent, return empty fields. Independently review both equivalents and example pair.']});
   if (!definitions.length) {
@@ -268,11 +280,14 @@ export function expressionContext(row: any): string {
     const roots = (Array.isArray(row.naob_synonym_roots) ? row.naob_synonym_roots : [])
       .filter((r: any) => typeof r?.lemma === 'string' && r.lemma.trim());
     const rootConstraints: string[] = [];
-    if (!confirmed.length && roots.length) {
-      for (const r of roots) {
-        confirmed.push({ provider: 'NAOB', relation: 'synonym', root_lemma: r.lemma, root_pos: r.pos ?? null,
-          root_gloss: typeof r.gloss === 'string' && r.gloss.trim() ? r.gloss.trim().slice(0, 300) : null });
-      }
+    // R6 (27.11.2026, agreed): the NAOB synonym link gives the MEANING; it was used only when no dictionary confirmed
+    // the unit - a registered unit without explanation (≈) lost it and the AI translated from the registration alone.
+    // Now: no other confirmation -> the link is the support (as before); a confirmed unit -> the same link is the hint.
+    const rootRecords = roots.map((r: any) => ({ provider: 'NAOB', relation: 'synonym', root_lemma: r.lemma, root_pos: r.pos ?? null,
+      root_gloss: typeof r.gloss === 'string' && r.gloss.trim() ? r.gloss.trim().slice(0, 300) : null }));
+    const rootsAsHint = confirmed.length > 0 && roots.length > 0;
+    if (roots.length) {
+      if (!confirmed.length) confirmed.push(...rootRecords);
       rootConstraints.push('NAOB lists this expression as a synonym of ' +
         roots.map((r: any) => `«${r.lemma}»${r.pos ? ` (${r.pos})` : ''}` +
           (typeof r.gloss === 'string' && r.gloss.trim() ? ` [NAOB: ${r.gloss.trim().slice(0, 200)}]` : '')).join(', ') +
@@ -281,6 +296,7 @@ export function expressionContext(row: any): string {
     if (!confirmed.length) throw new Error('AI_EXPRESSION_OWN_DEFINITION_REQUIRED');
     return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
       pos: row.pos ?? 'expression', definitions: [], examples: [], sources: confirmed, no_definition: true,
+      ...(rootsAsHint ? { synonym_hints: rootRecords } : {}),
       usage_hints: (Array.isArray(raw.glosses) ? raw.glosses : [])
         .filter((g: any) => sameNaobExpression(g.naob_form, row.lemma) && typeof g.context === 'string' && g.context.trim())
         .map((g: any) => ({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null,

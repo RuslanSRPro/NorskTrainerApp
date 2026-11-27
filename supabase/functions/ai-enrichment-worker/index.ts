@@ -100,7 +100,7 @@ import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } 
 // D10 26.10.2026: source cascade for an article without an explanation
 import { basePos as sharedBasePos } from '../_shared/part-of-speech.ts';
 import { NORWEGIAN_POS, lexinPosExcerpt, selectNaobSenses, wiktionaryPosExcerpt,
-  type CascadeStep } from './source-cascade.ts';
+  chooseFallbackSource, type FallbackChoice, type CascadeStep } from './source-cascade.ts';
 import { loadNaobArticles } from '../naob-forms-worker/index.ts';
 // D10 27.10.2026 (agreed): homograph cards must not share an AI translation
 import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsSibling,
@@ -796,17 +796,23 @@ async function definitionMissingContext(
     // NAOB not reachable: the next steps decide (never a wrong source)
     console.warn('ai-enrichment-worker: NAOB step skipped', candidate.id, text.slice(0, 200));
   }
-  // 3. Wiktionary, only a Norwegian section with this part of speech alone
-  if (step === 'none') {
-    // C-1117-26 (R8/R9): with a homograph card no Wiktionary section (it describes both words)
-    const wiki = candidate.lexinOwnEntries ? null : sourceSensesText(candidate, 'Wiktionary')?.text ?? wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos);
-    if (wiki) { sources.Wiktionary = wiki; step = 'wiktionary'; }
-  }
-  // 4. Lexin, only the entries of this word class
+  // 3./4. Wiktionary or Lexin (only this part of speech). R7: chosen by what they give (chooseFallbackSource): a
+  // structured record beats a page excerpt; Lexin records with Lexin's Ukrainian translation first
+  // C-1117-26 (R8/R9): with a homograph card no Wiktionary section (it describes both words) and no Lexin excerpt
+  let fallback: FallbackChoice | null = null;
+  let wikiStructured = false;
   if (step === 'none') {
     const lexinSenses = sourceSensesText(candidate, 'Lexin');
-    const lexin = lexinSenses?.text ?? (candidate.lexinOwnEntries ? null : lexinPosExcerpt(candidate.lexinContext, candidate.pos));
-    if (lexin) { sources.Lexin = lexin; step = 'lexin'; if ((lexinSenses?.homonyms ?? 0) > 1) senseChoiceRequired = true; }
+    const wikiSenses = candidate.lexinOwnEntries ? null : sourceSensesText(candidate, 'Wiktionary')?.text ?? null;
+    fallback = chooseFallbackSource({ wiktionarySenses: wikiSenses,
+      wiktionaryExcerpt: candidate.lexinOwnEntries ? null : wiktionaryPosExcerpt(candidate.wiktionaryContext ?? null, candidate.pos),
+      lexinSenses: lexinSenses?.text ?? null,
+      lexinExcerpt: candidate.lexinOwnEntries ? null : lexinPosExcerpt(candidate.lexinContext, candidate.pos) });
+    if (fallback.step === 'wiktionary' && fallback.text) { sources.Wiktionary = fallback.text; step = 'wiktionary'; wikiStructured = fallback.structured; }
+    if (fallback.step === 'lexin' && fallback.text) {
+      sources.Lexin = fallback.text; step = 'lexin';
+      if (fallback.structured && (lexinSenses?.homonyms ?? 0) > 1) senseChoiceRequired = true;
+    }
   }
   // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): the Russian Lexin entry
   // of this headword and POS is added as a hint whatever step gave the sources
@@ -824,9 +830,10 @@ async function definitionMissingContext(
   try { articleIds = [selectedArticle(candidate.verificationEvidence, candidate.pos)]; } catch { throwIfSourceDeferred(); articleIds = undefined; }
   candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
     { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds,
+      ...(fallback && fallback.available.length > 1 ? { cascadeChoice: { chosen: fallback.reason, offered: fallback.available } } : {}),
       ...(senseChoiceRequired ? { senseChoiceRequired: true } : {}),
       // C-1117-05: the step that gave the sources is the basis (NAOB / Lexin); Wiktionary only is no basis
-      ...(step === 'naob' || step === 'naob_r8' ? { basisSource: 'NAOB' } : step === 'lexin' ? { basisSource: 'Lexin' } : step === 'wiktionary' && sourceSensesText(candidate, 'Wiktionary') ? { basisSource: 'Wiktionary' } : {}),
+      ...(step === 'naob' || step === 'naob_r8' ? { basisSource: 'NAOB' } : step === 'lexin' ? { basisSource: 'Lexin' } : step === 'wiktionary' && wikiStructured ? { basisSource: 'Wiktionary' } : {}),
       ...(sensesTruncatedOf(candidate) ? { sensesTruncated: sensesTruncatedOf(candidate)! } : {}) });
   return requested;
 }

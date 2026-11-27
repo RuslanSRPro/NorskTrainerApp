@@ -149,3 +149,24 @@ export function wiktionaryPosExcerpt(raw: string | null | undefined, pos: string
   const excerpt = after.trim().slice(0, 1200);
   return excerpt ? `Wiktionary (norsk, ${label}): ${excerpt}` : null;
 }
+
+// R7 (27.11.2026, agreed): after NAOB, the source of a word whose own article has no explanation is chosen by WHAT it
+// gives, not by the order of the steps. A structured record of the card's part of speech beats a page excerpt:
+//   1. Lexin records with Lexin's own Ukrainian translation   2. Wiktionary sense records
+//   3. Lexin records (without a Ukrainian translation)        4. the Wiktionary page excerpt   5. the Lexin excerpt
+// Before, a Wiktionary page excerpt (step 3) won over Lexin records with a Ukrainian pair (step 4). The choice and the
+// other offers are recorded (cascade_choice), so a refusal and the report show why this source was the basis.
+export type FallbackChoice = { step: 'wiktionary' | 'lexin' | 'none'; text: string | null; structured: boolean;
+  reason: string; available: string[] };
+export function chooseFallbackSource(offer: { wiktionarySenses: string | null; wiktionaryExcerpt: string | null;
+  lexinSenses: string | null; lexinExcerpt: string | null }): FallbackChoice {
+  const available = Object.entries(offer).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k]) => k);
+  const pick = (step: 'wiktionary' | 'lexin', text: string, structured: boolean, reason: string): FallbackChoice =>
+    ({ step, text, structured, reason, available });
+  if (offer.lexinSenses && /; Lexin uk translation: \S/.test(offer.lexinSenses)) return pick('lexin', offer.lexinSenses, true, 'lexin_records_with_uk');
+  if (offer.wiktionarySenses) return pick('wiktionary', offer.wiktionarySenses, true, 'wiktionary_sense_records');
+  if (offer.lexinSenses) return pick('lexin', offer.lexinSenses, true, 'lexin_records');
+  if (offer.wiktionaryExcerpt) return pick('wiktionary', offer.wiktionaryExcerpt, false, 'wiktionary_excerpt');
+  if (offer.lexinExcerpt) return pick('lexin', offer.lexinExcerpt, false, 'lexin_excerpt');
+  return { step: 'none', text: null, structured: false, reason: 'nothing', available };
+}

@@ -291,7 +291,9 @@ export function noArticleContext(lemma: string, pos: string | null,
     // C-1117-03: the sources whose list of senses was cut for the request size
     sensesTruncated?: Record<string, { offered: number; total: number }>;
     // C-1117-05: the card's one basis among the sources (NAOB, else Lexin); the other sources are hints
-    basisSource?: 'NAOB' | 'Lexin' | 'Wiktionary' }): string {
+    basisSource?: 'NAOB' | 'Lexin' | 'Wiktionary';
+    // R7: which offer of Wiktionary / Lexin became the source and what else was offered
+    cascadeChoice?: { chosen: string; offered: string[] } }): string {
   if (!pos) throw new Error('NO_ARTICLE_POS_REQUIRED');
   const present = Object.entries(sources)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0);
@@ -306,7 +308,8 @@ export function noArticleContext(lemma: string, pos: string | null,
     ...(opts?.articleIds?.length ? { article_without_explanation_ids: opts.articleIds } : {}),
     ...(opts?.senseChoiceRequired ? { sense_choice_required: true } : {}),
     ...(opts?.sensesTruncated ? { senses_truncated: opts.sensesTruncated } : {}),
-    ...(opts?.basisSource ? { basis_source: opts.basisSource } : {}) });
+    ...(opts?.basisSource ? { basis_source: opts.basisSource } : {}),
+    ...(opts?.cascadeChoice ? { cascade_choice: opts.cascadeChoice } : {}) });
 }
 
 function contextNote(context: string | undefined | null): string | null {
