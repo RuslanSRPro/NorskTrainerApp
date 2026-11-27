@@ -59,3 +59,17 @@ export function mainSenseRecord(source: any, acceptedRef: string | null, g7: str
     basis_source: typeof source?.basis_source === 'string' ? source.basis_source : null,
     g7: g7 ?? 'new', ...(acceptedRef ? {} : { no_ref_reason: e.offered.length ? 'answer_named_no_sense' : 'source_gives_no_sense_address' }) };
 }
+
+// C-1127 (27.11.2026, agreed with the external review): which old AI rows G7 puts to the review. Bound as before: the
+// same number per language (1 or 2), two rows only with a sense address on each Ukrainian row. Otherwise, when both
+// languages are present (two rows without addresses - summer rows written before C-1117-06 - or unequal numbers), the
+// RANK-1 row of each language is the old pair, reviewed against the one expected sense; the second, unproven pair
+// leaves only with the successful write of the accepted one (the publish replaces all AI rows of the language). A UK and
+// EN rank-1 addressed to different senses still regenerate (planKeptPairs). No English row: null (new translation).
+export function selectOldPairs<T>(uk: T[], en: T[], ref: (r: T) => string | null):
+  { uk: T[]; en: T[]; rank1Only: boolean } | null {
+  if (!uk.length || !en.length) return null;
+  const bound = uk.length === en.length && uk.length <= 2 && (uk.length === 1 || uk.every((r) => Boolean(ref(r))));
+  if (bound) return { uk, en, rank1Only: false };
+  return { uk: [uk[0]], en: [en[0]], rank1Only: true };
+}

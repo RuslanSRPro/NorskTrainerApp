@@ -93,3 +93,22 @@ test('keep branch: EN naming other senses than UK -> not proven, new translation
   const old = planKeptPairs(naa, [row('зараз', '42000:1')], [row('now', null)]);
   assert.equal(old.action, 'keep'); assert.deepEqual(old.en, ['now']);
 });
+
+import { selectOldPairs } from '../ai-enrichment-worker/main-sense-plan.ts';
+// C-1127 (797: 452 expressions skipped by G7): which old rows go to the review
+test('old rows: bound pairs as before; unbound two rows or unequal numbers -> the rank-1 pair; no English -> null', () => {
+  const r = (t: string, s: string | null) => ({ translation: t, sense: s });
+  const ref = (x: any) => x.sense;
+  assert.equal(selectOldPairs([r('a', null)], [r('b', null)], ref)!.rank1Only, false);                       // 1 / 1
+  assert.equal(selectOldPairs([r('a', '1'), r('c', '2')], [r('b', '1'), r('d', '2')], ref)!.rank1Only, false); // bound 2 / 2
+  const two = selectOldPairs([r('a', null), r('c', null)], [r('b', null), r('d', null)], ref)!;               // 447
+  assert.deepEqual([two.rank1Only, two.uk.map((x) => x.translation), two.en.map((x) => x.translation)], [true, ['a'], ['b']]);
+  const uneven = selectOldPairs([r('a', null)], [r('b', null), r('d', null)], ref)!;                          // uk 1 / en 2
+  assert.deepEqual([uneven.rank1Only, uneven.en.map((x) => x.translation)], [true, ['b']]);
+  assert.equal(selectOldPairs([r('a', null), r('c', null)], [], ref), null);                                  // 48: no English
+});
+test('the rank-1 pair is reviewed as the expected sense; UK and EN addressed to different senses regenerate', () => {
+  const p = planKeptPairs(naa, [row('зараз', null)], [row('now', null)]);
+  assert.deepEqual([p.action, p.reason, p.senseRefs], ['keep', 'old_row_without_address', ['42000:1']]);
+  assert.equal(planKeptPairs(naa, [row('зараз', '42000:1')], [row('well', '42000:2')]).action, 'regenerate');
+});

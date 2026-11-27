@@ -94,7 +94,7 @@ import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentE
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses } from './pos-sense-guard.ts';
-import { planKeptPairs, mainSenseRecord } from './main-sense-plan.ts';
+import { planKeptPairs, mainSenseRecord, selectOldPairs } from './main-sense-plan.ts';
 import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
 import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
@@ -1602,8 +1602,7 @@ function applyOwnKeyEq<T extends { eq: (col: string, val: string) => T }>(
   return query.eq(getOwnKeyColumn(candidate), candidate.id);
 }
 
-async function writeTranslations(
-  supabase: ReturnType<typeof createEnrichmentClient>,
+function translationRows(
   candidate: EntityCandidate,
   params: {
     languageCode: 'uk' | 'en';
@@ -1614,8 +1613,8 @@ async function writeTranslations(
     writeExpressionId: string | null;
     existingEnglishTranslation: string | null;
   },
-): Promise<{ written: number; errors: string[] }> {
-  // Validate ALL row bindings before the existing delete/upsert path.
+): Record<string, unknown>[] {
+  // Validate ALL row bindings before anything is written (the rows go to d10_publish_word_translations_v1).
   // C-1117-06: each word row also records the sense it renders (sense_ref, in the order of the answer)
   // R8: every row records the expected main sense of today's basis, the sense accepted and what G7 did
   let senseSource: any = null;
@@ -1627,26 +1626,11 @@ async function writeTranslations(
     ...(params.senseRefs?.[i] ? { sense_ref: params.senseRefs[i] } : {}) })) : params.list.map(value =>
         expressionEvidence(candidate.selectedContext!, candidate.qualityReview, candidate.id,
           { language_code: params.languageCode, translation: value }))).map((e: any) => ({ ...e, main_sense: mainSense }));
-  const errors: string[] = [];
-  let written = 0;
-
-  await applyOwnKeyEq(
-    supabase
-      .from('entity_translations')
-      .delete()
-      .eq('language_code', params.languageCode)
-      .eq('source', AI_SOURCE)
-      .in('translation_type', ['primary', 'expression_primary']),
-    candidate,
-  );
-
   const noArticle = candidate.kind === 'lexeme' && isNoArticleContext(candidate.selectedContext);
-  let rank = 0;
-  for (const translation of params.list) {
-    rank++;
-
+  return params.list.map((translation, i) => {
+    const rank = i + 1;
     const isUk = params.languageCode === 'uk';
-    const { error } = await supabase.from('entity_translations').upsert(
+    return (
       {
         lexeme_id: params.writeLexemeId,
         expression_id: params.writeExpressionId,
@@ -1666,18 +1650,10 @@ async function writeTranslations(
             : 'AI fallback: translated Ukrainian directly from Norwegian'
           : 'AI fallback: no authoritative English primary translation found',
         updated_at: new Date().toISOString(),
-      },
-      {
-        onConflict:
-          'lexeme_id,expression_id,language_code,translation_type,source,source_entry_id,translation',
-      },
+      }
     );
+  });
 
-    if (!error) written++;
-    else errors.push(`${params.languageCode} upsert failed: ${error.message}`);
-  }
-
-  return { written, errors };
 }
 
 async function writeExample(
@@ -1999,12 +1975,17 @@ async function writeAiResult(
   // языке обычно означает, что модель перепутала сам сенс слова, а не
   // просто ошиблась в переводе на один язык.
   const posMismatch = looksLikeWrongPos(candidate.pos, cleanedEn, cleanedUa);
+  // C-1127 (27.11.2026, external review: old rows stay until a successful write): the rows of both languages are
+  // published together by one database function (d10_publish_word_translations_v1: the AI rows of these languages are
+  // replaced in one transaction). Was: per language delete, then upsert row by row - a failed upsert left the card
+  // without that translation (and uk could be new while en stayed old).
+  const translationRowsToWrite: Record<string, unknown>[] = [];
 
   if (missing.includes('translation_ua')) {
     if (posMismatch) {
       posMismatchFields.push('translation_ua');
     } else {
-      const { written, errors } = await writeTranslations(supabase, candidate, {
+      translationRowsToWrite.push(...translationRows(candidate, {
         languageCode: 'uk',
         list: cleanedUa,
         senseRefs: answerSenseRefs(ai),
@@ -2012,9 +1993,7 @@ async function writeAiResult(
         writeLexemeId,
         writeExpressionId,
         existingEnglishTranslation,
-      });
-      translationsWritten += written;
-      writeErrors.push(...errors);
+      }));
     }
   }
 
@@ -2022,7 +2001,7 @@ async function writeAiResult(
     if (posMismatch) {
       posMismatchFields.push('translation_en');
     } else {
-      const { written, errors } = await writeTranslations(supabase, candidate, {
+      translationRowsToWrite.push(...translationRows(candidate, {
         languageCode: 'en',
         list: cleanedEn,
         senseRefs: answerSenseRefs(ai),
@@ -2030,10 +2009,15 @@ async function writeAiResult(
         writeLexemeId,
         writeExpressionId,
         existingEnglishTranslation,
-      });
-      translationsWritten += written;
-      writeErrors.push(...errors);
+      }));
     }
+  }
+
+  if (translationRowsToWrite.length) {
+    const { error: publishError } = await supabase.rpc('d10_publish_word_translations_v1', {
+      p_lexeme_id: candidate.id, p_rows: translationRowsToWrite });
+    if (publishError) writeErrors.push(`translations publish failed (old rows kept): ${publishError.message}`);
+    else translationsWritten += translationRowsToWrite.length;
   }
 
   let exampleWritten = false;
@@ -2732,10 +2716,10 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
   const byRank = (a: any, b: any) => Number(a.translation_rank ?? 999) - Number(b.translation_rank ?? 999);
   const uk = ai.filter((r: any) => r.language_code === 'uk').sort(byRank);
   const en = ai.filter((r: any) => r.language_code === 'en').sort(byRank);
-  if (uk.length !== en.length || uk.length < 1 || uk.length > 2) return null;
-  // a pair is kept only with a sense on each Ukrainian row (two translations need two named senses)
-  if (uk.length === 2 && !uk.every((r: any) => oldSenseRef(r))) return null;
-  return { uk, en };
+  // C-1127 (27.11.2026, agreed): selectOldPairs - a bound pair as before; two rows without sense addresses or unequal
+  // numbers with both languages present -> the rank-1 pair alone goes to the review (797: 452 expressions were skipped);
+  // no English row -> null (a new translation, as before)
+  return selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
 }
 
 // C-1117-36 (agreed 18.11.2026): the card's old AI example with its reviewed highlights (null = none usable). It is
@@ -2773,7 +2757,7 @@ async function reviewExistingTranslations(
         old.uk.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })),
         old.en.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })));
       if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; continue; }
-      c.g7Outcome = plan.action === 'reorder' ? 'reordered' : 'kept';
+      c.g7Outcome = plan.action === 'reorder' ? 'reordered' : old.rank1Only ? 'kept:rank1_of_unbound_rows' : 'kept';
       // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
       // parentheses (rule: always); otherwise a new translation is made (bok II «бук» -> «бук (дерево)»)
       if (c.kind === 'lexeme' && (await loadHomographSiblings(supabase, c)).length &&
