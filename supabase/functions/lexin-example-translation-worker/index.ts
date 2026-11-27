@@ -26,7 +26,7 @@ import {
   hasInternalSecretApiKey,
   hasInternalServiceAuthorization,
 } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
-import { loadSelectedContext, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
+import { loadSelectedContext, noArticleContext, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-worker/openai-json.ts';
 import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
@@ -127,9 +127,11 @@ Deno.serve(async (request) => {
     if (basisError) throw new Error(`CARD_BASIS_READ_FAILED:${basisError.message}`);
     const shownOf = new Map<string, any>((shownRows ?? []).map((r: any) => [String(r.lexeme_id), r]));
     const basisOf = new Map<string, any>();
+    const basisEnOf = new Map<string, any>();
     for (const b of (basisRows ?? []) as any[]) {
       const k = String(b.lexeme_id);
       if (!basisOf.has(k) || b.language_code === 'uk') basisOf.set(k, b);
+      if (b.language_code === 'en') basisEnOf.set(k, b);
     }
 
     const skipped: Record<string, unknown>[] = [];
@@ -155,7 +157,26 @@ Deno.serve(async (request) => {
       if (!missing.length) continue;
       let context: string;
       try {
-        context = await loadSelectedContext(lexeme.verification_evidence, lexeme.lemma, lexeme.pos);
+        try {
+          context = await loadSelectedContext(lexeme.verification_evidence, lexeme.lemma, lexeme.pos);
+        } catch (contextError) {
+          // C-1123-51 (27.11.2026): a card without its own Ordbokene article (an adverb / preposition / pronoun has no
+          // article binding; a noun divided only by NAOB...) was skipped here with SELECTED_BM_ARTICLE_REQUIRED, so
+          // its Lexin sentences were never translated and an AI example stayed instead (nå adverb, 27.11). The Lexin
+          // sentence belongs to the card's own Lexin entry: that entry and the card's translation (the shown basis,
+          // d10_card_translation_basis_v1) are the context, as for any no-article word (noArticleContext).
+          const msg = String(contextError instanceof Error ? contextError.message : contextError);
+          const ukBasis = basisOf.get(String(lexeme.id));
+          const enBasis = basisEnOf.get(String(lexeme.id));
+          if (!/^(SELECTED_BM_ARTICLE_REQUIRED|SELECTED_ARTICLE_DEFINITION_MISSING)/.test(msg) || ukBasis?.language_code !== 'uk'
+              || ukBasis?.source !== 'lexin' || ukBasis?.entry_id == null || !linguisticText(ukBasis?.value)) throw contextError;
+          context = noArticleContext(lexeme.lemma, lexeme.pos, {
+            Lexin: `Lexin entry ${ukBasis.entry_id} (${lexeme.pos}): Ukrainian translation of the card "${String(ukBasis.value).trim()}"`
+              + (enBasis && linguisticText(enBasis.value) ? `; English "${String(enBasis.value).trim()}"` : '')
+              + '. The Norwegian example is a Lexin dictionary example of this entry.',
+          }, { basisSource: 'Lexin', step: 'lexin_entry_of_card',
+            note: `no Ordbokene article context (${msg.slice(0, 80)}); the card's Lexin entry is the basis` });
+        }
         // C-1123-38 (26.11.2026): the source forms of the word go into the review context, as for every AI example
         // (attachExampleSourceContext in ai-enrichment-worker). Without them the review judged an inflected Lexin
         // example ("sa læreren", "vi trodde") as "a form not supported by the provided morphology" and refused it.
@@ -167,6 +188,7 @@ Deno.serve(async (request) => {
         continue;
       }
       for (const e of missing) {
+        // a no-article context: only examples of the card's Lexin entry (the entry of the context)
         const englishHints = own.filter((x: any) => x.language_code === 'en' && x.source_entry_id === e.source_entry_id &&
           linguisticText(x.example_text)).map((x: any) => String(x.example_text).trim()).slice(0, 6);
         targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
