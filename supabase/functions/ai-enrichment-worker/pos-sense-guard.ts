@@ -397,7 +397,7 @@ const RESTRICTIVE_USAGE = /foreld|dialekt|sjeld|eldre|gammeld|fagspr|spesial|his
 export function basisSenses(source: any): { kind: 'ordered' | 'unordered' | 'none'; senses: BasisSense[] } {
   if (source?.basis === 'expression') {
     const senses = (Array.isArray(source.senses) ? source.senses : []).filter((s: any) => s?.ref)
-      .map((s: any) => ({ ref: String(s.ref), usage: null }));
+      .map((s: any) => ({ ref: String(s.ref), usage: typeof s.usage === 'string' && s.usage.trim() ? s.usage : null }));   // R4: NAOB label
     // C-1117-19: the expression's senses come in a fixed order (Lexin in Lexin's own order, then Wiktionary in its
     // numbering), so the first one is the default main sense now that the sentence no longer decides it
     if (!MAIN_SENSE_BY_SENTENCE_ENABLED) return { kind: senses.length ? 'ordered' : 'none', senses };
@@ -472,7 +472,7 @@ export function defaultMainSense(source: any): string | null {
 // first ordinary sense (for Lexin the first ordinary record with its own Ukrainian translation - the agreed main entry);
 // none ordinary -> null with a reason, never the previous choice. Unordered basis: the previous choice, when it is still
 // valid (withPreviousMainSense checked it: approved, of the basis, no restrictive label). No sense records -> null:
-// nothing is decided here (an expression with one explanation stays as it is until R4).
+// nothing is decided here (an expression with one explanation has no sense records - R4 gives records only to two or more).
 export type ExpectedMainSense = { ref: string | null; basis: 'first_ordinary_sense' | 'lexin_main_entry' | 'previous_choice' | 'none';
   reason: string | null; offered: string[]; kind: 'ordered' | 'unordered' | 'none' };
 export function expectedMainSense(source: any): ExpectedMainSense {

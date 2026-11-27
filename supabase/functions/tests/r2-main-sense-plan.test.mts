@@ -39,6 +39,7 @@ test('first pair already the expected sense -> keep, unchanged', () => {
 test('an old single row without a sense address is not invalidated by the format change -> keep (review decides)', () => {
   const p = planKeptPairs(naa, [row('зараз', null)], [row('now', null)]);
   assert.equal(p.action, 'keep'); assert.equal(p.reason, 'old_row_without_address');
+  assert.deepEqual(p.senseRefs, ['42000:1']);   // R4: put to the review as the expected sense
 });
 test('ordered basis with every sense blocked -> no expected sense, a reason, no fallback to the previous choice', () => {
   const blocked = { ...naa, senses: [] , definitions: [] };

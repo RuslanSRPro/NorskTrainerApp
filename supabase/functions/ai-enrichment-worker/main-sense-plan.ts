@@ -21,9 +21,11 @@ export function planKeptPairs(source: any, uk: OldRow[], en: OldRow[]): KeptPlan
   if (!expected.ref) return same(`no_expected_sense:${expected.reason ?? 'none'}`);
   if (basisSenses(source).senses.length < 2) return same('single_sense_basis');
   if (ukRefs[0] === expected.ref) return same('first_pair_is_expected');
-  // an old single row written before rows carried a sense address (before C-1117-06): not invalidated by the format
-  // change - the review decides it as before (agreed R8 condition)
-  if (uk.length === 1 && !ukRefs[0]) return same('old_row_without_address');
+  // an old single row written before rows carried a sense address (before C-1117-06, or an expression before R4): not
+  // invalidated by the format change (agreed R8 condition) - it is put to the review AS the expected sense; the review
+  // keeps it only if it renders that sense, otherwise a new translation is made
+  if (uk.length === 1 && !ukRefs[0]) return { action: 'keep', reason: 'old_row_without_address', expected,
+    uk: ukT, en: enT, senseRefs: [expected.ref] };
   const regenerate = (reason: string): KeptPlan => ({ action: 'regenerate', reason, expected, uk: [], en: [], senseRefs: [] });
   const i = ukRefs.indexOf(expected.ref);
   if (i < 0) return regenerate(ukRefs.some((r) => !r) ? 'old_pair_without_sense' : 'expected_sense_missing');

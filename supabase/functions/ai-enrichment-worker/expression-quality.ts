@@ -110,6 +110,23 @@ export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor
   return out.sort((a, b) => Number(!!a.context) - Number(!!b.context)).slice(0, 4);
 }
 
+// R4: the sense records of the explanations, the same text once (first place kept). The reference is stable while the
+// text is: provider + its own key (Ordbokene article, NAOB slug) + a code of the explanation text; the address says
+// where it is (article position / candidate record / NAOB anchor). An edited explanation is a new sense.
+export function definitionSenses(records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null }>) {
+  const seen = new Set<string>();
+  const out: Array<{ ref: string; source: string; definition: string; examples: string[]; address: Record<string, unknown>; usage?: string }> = [];
+  for (const r of records) {
+    const key = norm(r.definition);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const owner = r.provider === 'NAOB' ? String(r.address.slug ?? 'x') : String(r.address.article_id ?? 'x');
+    out.push({ ref: `${r.provider === 'NAOB' ? 'naob' : 'ordbokene'}:${owner}:${addressCode(key)}`, source: r.provider,
+      definition: r.definition, examples: [], address: r.address, ...(r.usage ? { usage: r.usage } : {}) });
+  }
+  return out.slice(0, EXPRESSION_SENSES_MAX);
+}
+
 // Only definitions belonging to this catalog entry; never the parent word's preview.
 export function expressionContext(row: any): string {
   const raw = row.ordbokene_snapshot ? {} : row.raw_sources ?? {};
@@ -117,11 +134,20 @@ export function expressionContext(row: any): string {
   const definitions: string[] = [];
   const sources: Record<string, unknown>[] = [];
   const examples: string[] = [];
+  // R4 (27.11.2026): every Ordbokene / NAOB explanation is also a sense record with its address, in the order of the
+  // sources (Ordbokene article order first, then NAOB in its page order). Two or more distinct explanations -> the
+  // expression has senses: the main sense is the first ordinary one (a restrictive NAOB label is skipped), each
+  // translation names the sense it renders, and G7 checks an old translation against it. One explanation: unchanged.
+  const records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null }> = [];
+  const define = (definition: string, provider: string, address: Record<string, unknown>, usage: string | null = null) => {
+    definitions.push(definition); records.push({ definition, provider, address, usage });
+  };
   const ob = evidence.Ordbokene;
   const article = String(ob?.article_id ?? ob?.evidence?.article_id ?? ob?.evidence?.raw_preview?.article_id ?? '');
   if (row.ordbokene_snapshot && ob?.status === 'done' && ob?.whole_unit_match === true &&
       String(row.ordbokene_snapshot.article_id) === article) {
-    definitions.push(...row.ordbokene_snapshot.definitions);
+    (row.ordbokene_snapshot.definitions as string[]).forEach((d, i) => define(d, 'Ordbokene',
+      { provider: 'Ordbokene', dictionary: 'bm', article_id: article, position: i + 1 }));
     examples.push(...row.ordbokene_snapshot.examples);
     sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article,
       snapshot: row.ordbokene_snapshot.snapshot });
@@ -131,7 +157,7 @@ export function expressionContext(row: any): string {
       ob?.status === 'done' && ob?.whole_unit_match === true && /^\d+$/.test(article) &&
       article === String(raw.article_id) && String(raw.dictionary_code).toLowerCase() === 'bm' &&
       typeof raw.definition_preview === 'string' && raw.definition_preview.trim()) {
-    definitions.push(raw.definition_preview.trim());
+    define(raw.definition_preview.trim(), 'Ordbokene', { provider: 'Ordbokene', dictionary: 'bm', article_id: article, kind: 'sub_article' });
     sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article });
     examples.push(...(Array.isArray(raw.examples) ? raw.examples : []).filter((x: unknown) => typeof x === 'string' && x.trim()));
   }
@@ -142,7 +168,8 @@ export function expressionContext(row: any): string {
           String(record.candidate_dictionary_code).toLowerCase() !== 'bm' ||
           !sameNaobExpression(record.lemma, row.lemma) ||
           typeof record.definition_preview !== 'string' || !record.definition_preview.trim()) continue;
-      definitions.push(record.definition_preview.trim());
+      define(record.definition_preview.trim(), 'Ordbokene', { provider: 'Ordbokene', dictionary: 'bm', article_id: article,
+        parent_article_id: String(record.parent_article_id), candidate_id: record.id });
       sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article,
         parent_article_id: String(record.parent_article_id), candidate_id: record.id,
         extracted_at: record.updated_at });
@@ -161,7 +188,8 @@ export function expressionContext(row: any): string {
       if (g?.type !== 'direct' || !sameNaobExpression(g.naob_form, row.lemma) ||
           typeof g.gloss !== 'string' || !g.gloss.trim() || typeof g.slug !== 'string' || !g.slug.trim() ||
           /^\s*se\s/i.test(g.gloss)) continue;   // C-1119-03: «se …» is a reference, not an explanation
-      definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss.trim());
+      define((g.context ? `[${g.context}] ` : '') + g.gloss.trim(), 'NAOB',
+        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null }, g.context ?? null);
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null });
     }
   }
@@ -169,7 +197,7 @@ export function expressionContext(row: any): string {
     for(const record of naob?.evidence?.raw_preview?.records??[]) {
       if(record?.registration_kind!=='meaning_headword'||!sameNaobExpression(record.expression_lemma,row.lemma)||
         !record.anchor_id||!record.source_html_sha256||!record.source_fetched_at||!record.definition?.trim()) continue;
-      definitions.push(record.definition.trim());
+      define(record.definition.trim(), 'NAOB', { provider: 'NAOB', slug: record.slug, anchor_id: record.anchor_id, kind: 'meaning_headword' });
       sources.push({provider:'NAOB',slug:record.slug,anchor_id:record.anchor_id,
         source_fetched_at:record.source_fetched_at,source_html_sha256:record.source_html_sha256});
     }
@@ -179,7 +207,8 @@ export function expressionContext(row: any): string {
   // Only with a confirmed unit, only the exact expression, never another reference; unlabelled senses first.
   if (!definitions.length && unitConfirmed) {
     for (const g of naobReferenceDefinitions(row)) {
-      definitions.push((g.context ? `[${g.context}] ` : '') + g.gloss);
+      define((g.context ? `[${g.context}] ` : '') + g.gloss, 'NAOB',
+        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' }, g.context);
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' });
     }
   }
@@ -259,6 +288,17 @@ export function expressionContext(row: any): string {
       translation_constraints: [NO_DEFINITION_CONSTRAINT, ...rootConstraints,
         'Translate the whole expression, not its individual words.',
         'The example and its Ukrainian translation must illustrate the same sense as the equivalent.'] });
+  }
+  const senses = definitionSenses(records);
+  if (senses.length >= 2) {
+    return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
+      pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples, sources, senses,
+      sense_choice_required: true,
+      translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
+        'Each translation renders ONE of context.senses; name it in sense_refs, in the same order as the translations.',
+        'The expression has several explanations: the main sense is the first one; give TWO translations (one per sense, the ' +
+          'same order in Ukrainian and English) only when the second is another standard use clearly different from the first.',
+        'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
   return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
     pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples,
