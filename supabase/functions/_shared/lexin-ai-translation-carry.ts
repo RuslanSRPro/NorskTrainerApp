@@ -48,10 +48,12 @@ export function carryLexinAiTranslations(
     if (!hit) return r;
     if ((hit.ai as any).version === currentVersion) {
       carried++;
+      // R5: the check of an earlier analysis does not travel with the carry - step 12 checks it again in this one
+      const { carry_check: _old, ...ai } = hit.ai as Record<string, unknown>;
       return {
         ...r,
         translation_uk: hit.uk,
-        enrichment_evidence: { ...(r.enrichment_evidence ?? {}), ai_translation: { ...hit.ai, carried_over_at: now } },
+        enrichment_evidence: { ...(r.enrichment_evidence ?? {}), ai_translation: { ...ai, carried_over_at: now } },
       };
     }
     // older review version: no translation yet, the worker reviews the existing one first
@@ -77,4 +79,50 @@ export function recheckAnswer(exampleNb: string, recheck: any): {
   const list = (v: unknown) => Array.isArray(v) ? v.map(String).filter((x) => x.trim()) : [];
   return { example_nb: exampleNb.trim(), example_translation_ua: uk,
     example_highlights_nb: same ? list(a.example_highlights_nb) : [], example_highlights_uk: same ? list(a.example_highlights_uk) : [] };
+}
+
+// R5 (27.11.2026, agreed: a carried translation is a candidate, checked by content): every analysis is a rewrite
+// (audit_rewrite_ai), so a carried translation is checked in every analysis - by WHAT its review saw. Its review
+// (ai_translation.review.approved_proposal.context) and today's context (article, source forms, the card's own
+// translation) are compared key-order independent: the same -> nothing to review again (no AI call, the same input
+// gets the same decision); different (the article, the card's sense or translation changed) -> the existing
+// translation is reviewed as a candidate; refused -> translated anew. The old translation stays until a replacement
+// is accepted (agreed R2 condition: old data replaced only after a successful review).
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as Record<string, unknown>).sort()
+      .filter((k) => (value as any)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as any)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export type CarryState = 'not_carried' | 'same_context' | 'context_changed';
+export function carriedTranslationState(evidence: any, currentContext: string,
+  currentVersion: string = LEXIN_AI_TRANSLATION_VERSION): CarryState {
+  const ai = evidence?.ai_translation;
+  if (!ai || typeof ai !== 'object' || !ai.carried_over_at || ai.version !== currentVersion) return 'not_carried';
+  const stored = ai?.review?.approved_proposal?.context;
+  if (!stored || typeof stored !== 'object') return 'context_changed';
+  try { return canonicalJson(stored) === canonicalJson(JSON.parse(currentContext)) ? 'same_context' : 'context_changed'; }
+  catch { return 'context_changed'; }
+}
+
+// R5 / C-1123-35 rule for the Lexin sentence too: the learner sees the card's translation next to the example, so the
+// Ukrainian sentence renders the target by that translation. The card's translation is part of the context: when it
+// changes (R2 main sense, a new Lexin pair), every carried translation of the card is checked again.
+export function withCardTranslation(context: string, uk: string | null, en: string | null): string {
+  if (!linguisticText(uk)) return context;
+  try {
+    const parsed = JSON.parse(context);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
+    const u = String(uk).trim(), e = linguisticText(en) ? String(en).trim() : null;
+    parsed.card_translation = { uk: u, ...(e ? { en: e } : {}) };
+    parsed.translation_constraints = [...(Array.isArray(parsed.translation_constraints) ? parsed.translation_constraints : []),
+      `The card shows the translation «${u}»${e ? ` / «${e}»` : ''}: in the Ukrainian sentence render the target by «${u}» in a ` +
+      'suitable grammatical form; a close synonym of the same sense only where that would be unnatural. A sentence where the ' +
+      'target has another sense than the card\'s translation is not a translation of this card\'s example.'];
+    return JSON.stringify(parsed);
+  } catch { return context; }
 }

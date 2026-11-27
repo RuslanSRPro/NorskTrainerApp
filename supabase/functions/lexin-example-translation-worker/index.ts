@@ -32,7 +32,7 @@ import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
 // C-1123-47: one review version for the worker and the carry-over in lexin-enrichment-worker; re-check of old translations
-import { LEXIN_AI_TRANSLATION_VERSION, recheckAnswer } from '../_shared/lexin-ai-translation-carry.ts';
+import { LEXIN_AI_TRANSLATION_VERSION, recheckAnswer, carriedTranslationState, withCardTranslation } from '../_shared/lexin-ai-translation-carry.ts';
 
 const VERSION = LEXIN_AI_TRANSLATION_VERSION;
 const PACKAGE_SIZE = 10;
@@ -47,6 +47,8 @@ type Target = {
   context: string; exampleNb: string; englishHints: string[]; evidence: Record<string, unknown>;
   // C-1123-47: an existing translation of an older review version, reviewed before any new translation
   recheck?: { example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[] } | null;
+  // R5: the shown, carried translation whose review saw another context: replaced only by an accepted one
+  replaceOf?: string;
 };
 
 // C-1123-39: a Lexin example is attested (Lexin dictionary entry of this word); the review prompt treats context.examples
@@ -136,13 +138,20 @@ Deno.serve(async (request) => {
 
     const skipped: Record<string, unknown>[] = [];
     const targets: Target[] = [];
+    // R5: carried translations whose review saw exactly today's context (nothing to review again)
+    const sameContext: Array<{ exampleId: string; lemma: string; uk: string; evidence: Record<string, unknown> }> = [];
     for (const lexeme of lexemes ?? []) {
       const own = (examples ?? []).filter((e: any) => e.lexeme_id === lexeme.id);
       // the card already shows a translated dictionary example (a Lexin pair of its sense, a translated Lexin or
       // manual example). A shown AI example does not stop it: Lexin first (13.11) - the Lexin sentence is translated
       // and the old AI example is pruned (d10_prune_stale_ai_examples_v1)
       const shown = shownOf.get(String(lexeme.id));
-      if (shown && shown.source !== 'ai_fallback' && linguisticText(shown.translation_uk)) continue;
+      // R5: a shown Lexin sentence whose AI translation was carried from an earlier analysis is a candidate: it is
+      // checked against today's context (below) instead of being skipped as "already translated"
+      const shownCarried = shown && shown.source === 'lexin' && linguisticText(shown.translation_uk) &&
+        (shown.enrichment_evidence as any)?.ai_translation?.carried_over_at
+        ? own.find((e: any) => String(e.id) === String(shown.id) && e.language_code === 'nb') ?? null : null;
+      if (shown && shown.source !== 'ai_fallback' && linguisticText(shown.translation_uk) && !shownCarried) continue;
       // only examples the card can show: with a Lexin basis entry, the examples of that entry (another entry is
       // another sense and is never shown)
       const basis = basisOf.get(String(lexeme.id));
@@ -150,7 +159,7 @@ Deno.serve(async (request) => {
       const nb = own.filter((e: any) => e.language_code === 'nb' && linguisticText(e.example_text) &&
         !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly));
       const order = (e: any) => [Number(e.source_entry_id ?? 0), Number(e.enrichment_evidence?.source?.example?.index ?? 0)];
-      const missing = nb.slice().sort((a: any, b: any) => {
+      const missing = shownCarried ? [shownCarried] : nb.slice().sort((a: any, b: any) => {
         const [ea, ia] = order(a), [eb, ib] = order(b);
         return ea - eb || ia - ib || String(a.id).localeCompare(String(b.id));
       }).slice(0, CANDIDATES_PER_CARD);
@@ -183,6 +192,10 @@ Deno.serve(async (request) => {
         const holder = { candidate: { lemma: lexeme.lemma, pos: lexeme.pos, selectedContext: context }, missing: ['example'] };
         await attachExampleSourceContext(supabase, [holder]);
         context = holder.candidate.selectedContext ?? context;
+        // R5: the card's own translation (what the learner sees next to the example) is part of the context
+        const ukShown = basisOf.get(String(lexeme.id));
+        context = withCardTranslation(context, ukShown?.language_code === 'uk' ? ukShown.value : null,
+          basisEnOf.get(String(lexeme.id))?.value ?? null);
       } catch (error) {
         skipped.push({ lexeme_id: lexeme.id, reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
         continue;
@@ -191,6 +204,22 @@ Deno.serve(async (request) => {
         // a no-article context: only examples of the card's Lexin entry (the entry of the context)
         const englishHints = own.filter((x: any) => x.language_code === 'en' && x.source_entry_id === e.source_entry_id &&
           linguisticText(x.example_text)).map((x: any) => String(x.example_text).trim()).slice(0, 6);
+        if (shownCarried) {
+          const ctx = withAttestedExample(context, String(e.example_text).trim());
+          const state = carriedTranslationState(e.enrichment_evidence, ctx);
+          if (state === 'same_context') {
+            sameContext.push({ exampleId: e.id, lemma: lexeme.lemma, uk: String(e.translation_uk).trim(),
+              evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown> });
+            continue;
+          }
+          const oldUk = String(e.translation_uk).trim();
+          targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
+            context: ctx, exampleNb: String(e.example_text).trim(), englishHints,
+            evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, replaceOf: oldUk,
+            recheck: recheckAnswer(String(e.example_text).trim(), { translation_value: oldUk,
+              previous: (e.enrichment_evidence as any)?.ai_translation }) });
+          continue;
+        }
         targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
           // C-1123-39: the Lexin sentence is an attested dictionary example: it joins context.examples, so the review
           // checks its Ukrainian translation and does not refuse the Norwegian usage as «not supported by the article»
@@ -201,7 +230,8 @@ Deno.serve(async (request) => {
     }
     if (dryRun) {
       return json({ ok: true, dry_run: true, would_translate: targets.map((t) => ({ example_id: t.exampleId,
-        lexeme_id: t.lexemeId, lemma: t.lemma, example_nb: t.exampleNb, english_hints: t.englishHints, recheck: !!t.recheck })), skipped });
+        lexeme_id: t.lexemeId, lemma: t.lemma, example_nb: t.exampleNb, english_hints: t.englishHints, recheck: !!t.recheck,
+        carried_context_changed: !!t.replaceOf })), carried_same_context: sameContext.map((x) => ({ example_id: x.exampleId, lemma: x.lemma })), skipped });
     }
 
     const started = Date.now();
@@ -271,7 +301,16 @@ Deno.serve(async (request) => {
       if (cardDone.has(t.lexemeId)) continue;          // this card already got its one translated example
       if (!ok) {
         const reason = rejections.get(t.ref) ?? 'REJECTED';
-        failed.push({ example_id: t.exampleId, lemma: t.lemma, reason, checks: rejectionChecks.get(t.ref) ?? null });
+        failed.push({ example_id: t.exampleId, lemma: t.lemma, reason, checks: rejectionChecks.get(t.ref) ?? null,
+          ...(t.replaceOf ? { carried_kept: true } : {}) });
+        if (t.replaceOf) {
+          // R5: refused under today's context and no accepted replacement: the old translation stays, marked (report)
+          const ai = { ...((t.evidence as any).ai_translation ?? {}), carry_check: { status: 'refused_kept', reason,
+            checks: rejectionChecks.get(t.ref) ?? null, job_id: jobId, checked_at: new Date().toISOString() } };
+          await supabase.from('entity_examples').update({ enrichment_evidence: { ...t.evidence, ai_translation: ai } })
+            .eq('id', t.exampleId).eq('translation_uk', t.replaceOf);
+          continue;
+        }
         const rejectedEvidence = { ...t.evidence, ai_translation_rejected: { version: VERSION, reason,
           checks: rejectionChecks.get(t.ref) ?? null,
           translator: 'openai', reviewer: 'gemini', job_id: jobId, rejected_at: new Date().toISOString() } };
@@ -283,15 +322,29 @@ Deno.serve(async (request) => {
       let highlights: unknown = null;
       try { highlights = reviewedHighlights(ok.review, t.exampleNb, uk); } catch { highlights = null; }
       const { ai_translation_recheck: _recheck, ...baseEvidence } = t.evidence as Record<string, unknown>;
+      const previousAi: any = (t.evidence as any).ai_translation ?? {};
       const evidence = { ...baseEvidence, ai_translation: { version: VERSION, rechecked: ok.attempt === 0, provider: 'openai', model: OPENAI_WORD_MODEL,
         reviewer: 'gemini', attempt: ok.attempt, translation_value: uk, review: ok.review, example_highlights: highlights,
-        job_id: jobId, translated_at: new Date().toISOString() } };
+        job_id: jobId, translated_at: new Date().toISOString(),
+        // R5: a carried translation checked again: kept after its review (re_reviewed) or replaced by a new one
+        ...(t.replaceOf ? { carried_over_at: previousAi.carried_over_at ?? null, carry_check: { status: ok.attempt === 0 ? 're_reviewed' : 'replaced',
+          ...(ok.attempt === 0 ? {} : { previous_translation: t.replaceOf }), job_id: jobId, checked_at: new Date().toISOString() } } : {}) } };
       // the row may have been rewritten by Lexin meanwhile: only a row still without a translation is filled
-      const { data: updated, error: upError } = await supabase.from('entity_examples')
-        .update({ translation_uk: uk, enrichment_evidence: evidence, updated_at: new Date().toISOString() })
-        .eq('id', t.exampleId).is('translation_uk', null).select('id');
+      // (R5: a carried one only while it still holds the translation that was checked)
+      let upd = supabase.from('entity_examples')
+        .update({ translation_uk: uk, enrichment_evidence: evidence, updated_at: new Date().toISOString() }).eq('id', t.exampleId);
+      upd = t.replaceOf ? upd.eq('translation_uk', t.replaceOf) : upd.is('translation_uk', null);
+      const { data: updated, error: upError } = await upd.select('id');
       if (upError) failed.push({ example_id: t.exampleId, lemma: t.lemma, reason: `WRITE_FAILED:${upError.message}` });
       else if ((updated ?? []).length) { written.push(t.exampleId); cardDone.add(t.lexemeId); }
+    }
+
+    // R5: the carried translations whose review saw today's context are kept as they are; the check is recorded
+    for (const x of sameContext) {
+      const ai = { ...((x.evidence as any).ai_translation ?? {}), carry_check: { status: 'same_context', job_id: jobId,
+        checked_at: new Date().toISOString() } };
+      await supabase.from('entity_examples').update({ enrichment_evidence: { ...x.evidence, ai_translation: ai } })
+        .eq('id', x.exampleId).eq('translation_uk', x.uk);
     }
 
     let pruned: unknown = null;
@@ -304,6 +357,7 @@ Deno.serve(async (request) => {
     // AI calls failed and nothing was written: a retryable failure for the chain (the item is tried again)
     return json({ ok: !(packageErrors.length > 0 && written.length === 0), translated: written.length, rejected: failed.length, candidates: targets.length,
       retried, package_errors: packageErrors, elapsed_ms: Date.now() - started, written, failed, skipped, pruned,
+      carried_same_context: sameContext.length, carried_checked: targets.filter((t) => t.replaceOf).length,
       // C-1114-14: the cards whose example AI translated in this call (the job window counts them)
       written_lexeme_ids: [...cardDone] });
   } catch (error) {
