@@ -1914,8 +1914,8 @@ async function writeAiResult(
     // example, if asked) go to d10_publish_expression_enrichment_v5, which replaces only this language's AI rows.
     if (missing.includes('translation_ua') !== missing.includes('translation_en')) {
       const language_code = missing.includes('translation_ua') ? 'uk' : 'en';
-      const oneLanguage = expressionOneLanguagePayload(candidate.selectedContext!, candidate.qualityReview, candidate.id,
-        language_code, ai as any);
+      const oneLanguage = withMainSenseRecord(candidate, answerSenseRefs(ai), expressionOneLanguagePayload(candidate.selectedContext!, candidate.qualityReview, candidate.id,
+        language_code, ai as any));
       const example = missing.includes('example') ? (() => {
         const example_text = String(ai.example_nb ?? '').trim();
         const translation_uk = String(ai.example_translation_ua ?? '').trim();
@@ -1937,7 +1937,8 @@ async function writeAiResult(
     // C-1117-02: built by expressionTranslationsPayload (tested): each row bound to its review and sense address
     const pairs = Math.min((ai.translation_ua as string[]).length, (ai.translation_en as string[]).length);
     const senseRefs = answerSenseRefs(ai);
-    const translations = expressionTranslationsPayload(candidate.selectedContext!, candidate.qualityReview, candidate.id, ai as any);
+    const translations = withMainSenseRecord(candidate, answerSenseRefs(ai),
+      expressionTranslationsPayload(candidate.selectedContext!, candidate.qualityReview, candidate.id, ai as any));
     if (pairs > 1) {
       const example = missing.includes('example') ? (() => {
         const example_text = String(ai.example_nb ?? '').trim();
@@ -3041,6 +3042,17 @@ async function checkExampleCandidates(
     p.missing = p.missing.filter((f) => f !== 'example');
     processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma, kept_dictionary_example: true });
   }
+}
+
+// R8 for expressions (found 27.11 on «klippe av»: its rows had no main_sense - the record was added only on the word
+// path, writeTranslations): every published expression translation row records the expected main sense, the sense
+// accepted and what G7 did, as the word rows do.
+function withMainSenseRecord<T extends { enrichment_evidence: Record<string, unknown> }>(candidate: EntityCandidate,
+  refs: string[], rows: T[]): T[] {
+  let source: any = null;
+  try { source = JSON.parse(candidate.selectedContext!); } catch { throwIfSourceDeferred(); }
+  const record = mainSenseRecord(source, refs[0] ?? null, candidate.g7Outcome ?? null);
+  return rows.map((r) => ({ ...r, enrichment_evidence: { ...r.enrichment_evidence, main_sense: record } }));
 }
 
 async function markOldTranslationUnconfirmed(
