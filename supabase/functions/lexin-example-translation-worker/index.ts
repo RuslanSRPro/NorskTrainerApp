@@ -49,7 +49,17 @@ type Target = {
   recheck?: { example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[] } | null;
   // R5: the shown, carried translation whose review saw another context: replaced only by an accepted one
   replaceOf?: string;
+  // C-1127: the card's shown translation and sense the translation was made / checked for (card_sense_check)
+  basis?: { uk: string; senseRef: string | null } | null;
 };
+
+// C-1127: an accepted translation of a Lexin sentence was reviewed with the card's translation in its context (R5):
+// it is recorded as checked for that translation and sense (the card's example rule trusts it while both stay)
+function cardCheck(basis: Target['basis'], exampleNb: string, uk: string, jobId: string | null): Record<string, unknown> | null {
+  if (!basis || !linguisticText(basis.uk)) return null;
+  return { status: 'accepted', card_translation: basis.uk, card_sense_ref: basis.senseRef ?? null, example_nb: exampleNb.trim(),
+    translation_uk: uk.trim(), checked_at: new Date().toISOString(), by: 'lexin_example_translation', job_id: jobId };
+}
 
 // C-1123-39: a Lexin example is attested (Lexin dictionary entry of this word); the review prompt treats context.examples
 // as attested usage and still checks the translation independently ("This does NOT approve the whole pair")
@@ -139,7 +149,8 @@ Deno.serve(async (request) => {
     const skipped: Record<string, unknown>[] = [];
     const targets: Target[] = [];
     // R5: carried translations whose review saw exactly today's context (nothing to review again)
-    const sameContext: Array<{ exampleId: string; lemma: string; uk: string; evidence: Record<string, unknown> }> = [];
+    const sameContext: Array<{ exampleId: string; lemma: string; uk: string; evidence: Record<string, unknown>;
+      basis: Target['basis']; exampleNb: string }> = [];
     for (const lexeme of lexemes ?? []) {
       const own = (examples ?? []).filter((e: any) => e.lexeme_id === lexeme.id);
       // the card already shows a translated dictionary example (a Lexin pair of its sense, a translated Lexin or
@@ -165,6 +176,7 @@ Deno.serve(async (request) => {
       }).slice(0, CANDIDATES_PER_CARD);
       if (!missing.length) continue;
       let context: string;
+      let cardBasis: Target['basis'] = null;
       try {
         try {
           context = await loadSelectedContext(lexeme.verification_evidence, lexeme.lemma, lexeme.pos);
@@ -196,6 +208,8 @@ Deno.serve(async (request) => {
         const ukShown = basisOf.get(String(lexeme.id));
         context = withCardTranslation(context, ukShown?.language_code === 'uk' ? ukShown.value : null,
           basisEnOf.get(String(lexeme.id))?.value ?? null);
+        cardBasis = ukShown?.language_code === 'uk' && linguisticText(ukShown?.value)
+          ? { uk: String(ukShown.value).trim(), senseRef: ukShown.sense_ref ?? null } : null;
       } catch (error) {
         skipped.push({ lexeme_id: lexeme.id, reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
         continue;
@@ -209,13 +223,13 @@ Deno.serve(async (request) => {
           const state = carriedTranslationState(e.enrichment_evidence, ctx);
           if (state === 'same_context') {
             sameContext.push({ exampleId: e.id, lemma: lexeme.lemma, uk: String(e.translation_uk).trim(),
-              evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown> });
+              evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, basis: cardBasis, exampleNb: String(e.example_text).trim() });
             continue;
           }
           const oldUk = String(e.translation_uk).trim();
           targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
             context: ctx, exampleNb: String(e.example_text).trim(), englishHints,
-            evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, replaceOf: oldUk,
+            evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, replaceOf: oldUk, basis: cardBasis,
             recheck: recheckAnswer(String(e.example_text).trim(), { translation_value: oldUk,
               previous: (e.enrichment_evidence as any)?.ai_translation }) });
           continue;
@@ -224,7 +238,7 @@ Deno.serve(async (request) => {
           // C-1123-39: the Lexin sentence is an attested dictionary example: it joins context.examples, so the review
           // checks its Ukrainian translation and does not refuse the Norwegian usage as «not supported by the article»
           context: withAttestedExample(context, String(e.example_text).trim()), exampleNb: String(e.example_text).trim(), englishHints,
-          evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>,
+          evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, basis: cardBasis,
           recheck: recheckAnswer(String(e.example_text).trim(), (e.enrichment_evidence as any)?.ai_translation_recheck) });
       }
     }
@@ -321,14 +335,16 @@ Deno.serve(async (request) => {
       const uk = String(ok.proposal.example_translation_ua).trim();
       let highlights: unknown = null;
       try { highlights = reviewedHighlights(ok.review, t.exampleNb, uk); } catch { highlights = null; }
-      const { ai_translation_recheck: _recheck, ...baseEvidence } = t.evidence as Record<string, unknown>;
+      const { ai_translation_recheck: _recheck, card_sense_check: _oldCheck, ...baseEvidence } = t.evidence as Record<string, unknown>;
+      const check = cardCheck(t.basis, t.exampleNb, uk, jobId);
       const previousAi: any = (t.evidence as any).ai_translation ?? {};
       const evidence = { ...baseEvidence, ai_translation: { version: VERSION, rechecked: ok.attempt === 0, provider: 'openai', model: OPENAI_WORD_MODEL,
         reviewer: 'gemini', attempt: ok.attempt, translation_value: uk, review: ok.review, example_highlights: highlights,
         job_id: jobId, translated_at: new Date().toISOString(),
         // R5: a carried translation checked again: kept after its review (re_reviewed) or replaced by a new one
         ...(t.replaceOf ? { carried_over_at: previousAi.carried_over_at ?? null, carry_check: { status: ok.attempt === 0 ? 're_reviewed' : 'replaced',
-          ...(ok.attempt === 0 ? {} : { previous_translation: t.replaceOf }), job_id: jobId, checked_at: new Date().toISOString() } } : {}) } };
+          ...(ok.attempt === 0 ? {} : { previous_translation: t.replaceOf }), job_id: jobId, checked_at: new Date().toISOString() } } : {}) },
+        ...(check ? { card_sense_check: check } : {}) };
       // the row may have been rewritten by Lexin meanwhile: only a row still without a translation is filled
       // (R5: a carried one only while it still holds the translation that was checked)
       let upd = supabase.from('entity_examples')
@@ -343,7 +359,8 @@ Deno.serve(async (request) => {
     for (const x of sameContext) {
       const ai = { ...((x.evidence as any).ai_translation ?? {}), carry_check: { status: 'same_context', job_id: jobId,
         checked_at: new Date().toISOString() } };
-      await supabase.from('entity_examples').update({ enrichment_evidence: { ...x.evidence, ai_translation: ai } })
+      const check = cardCheck(x.basis, x.exampleNb, x.uk, jobId);
+      await supabase.from('entity_examples').update({ enrichment_evidence: { ...x.evidence, ai_translation: ai, ...(check ? { card_sense_check: check } : {}) } })
         .eq('id', x.exampleId).eq('translation_uk', x.uk);
     }
 

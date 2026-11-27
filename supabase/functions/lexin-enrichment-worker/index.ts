@@ -993,7 +993,8 @@ serve(async (req) => {
     let exampleRows = examples.filter((e) => linguisticText(e.example_text));
     let carriedAiTranslations = 0;
     let recheckAiTranslations = 0;
-    if (exampleRows.some((e: any) => e.language_code === 'nb' && !linguisticText(e.translation_uk))) {
+    // C-1127: also for translated rows (a Lexin pair keeps its card_sense_check while it is unchanged)
+    if (exampleRows.some((e: any) => e.language_code === 'nb')) {
       let prev = supabase.from('entity_examples').select('language_code,example_text,translation_uk,enrichment_evidence')
         .eq('source', LEXIN_SOURCE).eq('language_code', 'nb').not('translation_uk', 'is', null);
       prev = lexemeId ? prev.eq('lexeme_id', lexemeId) : prev.is('lexeme_id', null);

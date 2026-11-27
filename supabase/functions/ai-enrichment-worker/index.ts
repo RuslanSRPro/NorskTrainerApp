@@ -95,6 +95,7 @@ import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentE
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses } from './pos-sense-guard.ts';
 import { planKeptPairs, mainSenseRecord } from './main-sense-plan.ts';
+import { exampleNeed, cardSenseCheck, isVerdict, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
 import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 // D10 26.10.2026: source cascade for an article without an explanation
@@ -1480,6 +1481,9 @@ type EntityCandidate = {
   keptTranslation?: { uk: string[]; en: string[]; senseRefs: string[] };
   // R8: what G7 did with the old AI translation (kept / reordered / regenerated:<why>); unset = a new translation
   g7Outcome?: string;
+  // C-1127: translated dictionary examples of unknown sense, reviewed against the card's translation before an AI
+  // example is made (checkExampleCandidates)
+  exampleCandidates?: Array<{ id: string; example_nb: string; translation_uk: string; evidence: Record<string, unknown> }>;
   diagnoseOnly?: boolean;
 };
 
@@ -1776,21 +1780,35 @@ async function checkCandidateMissing(
   const allExamples:any[]=[];
   for(let offset=0;;offset+=500){
     const {data,error}=await supabase.from('entity_examples')
-      .select('id, source, language_code, example_text, translation_uk, enrichment_evidence')
+      .select('id, source, language_code, example_text, translation_uk, enrichment_evidence, updated_at')
       .or(readFilter).eq('language_code','nb').order('id').range(offset,offset+499);
     if(error) throw new Error(`EXAMPLE_READ_FAILED: ${error.message}`);
     allExamples.push(...(data??[]));
     if((data??[]).length<500)break;
   }
 
-  const hasUsableExample = (allExamples ?? []).some(
+  // C-1127 card example rule (27.11.2026): "the card has its example" by the same rule the card SHOWS it (SQL
+  // d10_card_example_state_v1): an example of the card's sense, or a pair checked against the card's translation.
+  // A translated example of unknown sense is a candidate for the review (checkExampleCandidates), never "present";
+  // a Lexin sentence of the card's sense without its Ukrainian sentence is translated by step 12 (no AI example).
+  // A catalog entry without a card yet: the earlier rule (any translated example).
+  const cardId = candidate.kind === 'expression' ? candidate.lexemeId : candidate.id;
+  let need: ExampleNeed | null = null;
+  if (cardId) {
+    const { data: states, error: stateError } = await supabase.rpc('d10_card_example_state_v1', { p_lexeme_ids: [cardId] });
+    if (stateError) throw new Error(`EXAMPLE_STATE_READ_FAILED: ${stateError.message}`);
+    need = exampleNeed(allExamples as any[], (states ?? []) as any[], { revalidateAi: candidate.revalidateAi === true,
+      stale: staleAi, translated: translatedNorwegianExample, norwegian: norwegianExample, cardIsWord: candidate.kind === 'lexeme' });
+  }
+  const hasUsableExample = need ? (need.usable || need.waitForLexinTranslation) : (allExamples ?? []).some(
     (e: any) => (!candidate.revalidateAi || String(e.source).toLowerCase() !== AI_SOURCE) && !staleAi(e) && translatedNorwegianExample(e),
   );
-  const hasAuthoritativeExample = (allExamples ?? []).some(
+  const hasAuthoritativeExample = need ? need.authoritative : (allExamples ?? []).some(
     (e: any) =>
       String(e?.source ?? '').toLowerCase() !== AI_SOURCE &&
       norwegianExample(e),
   );
+  candidate.exampleCandidates = need && !hasUsableExample ? need.candidates : [];
 
   const missing: string[] = [];
   if (!hasUsableUk) missing.push('translation_ua');
@@ -2315,6 +2333,8 @@ async function processCandidatesBatch(
   await reviewExistingTranslations(supabase, pending, processed, errors);
   // C-1123-35: an example-only card - the example follows the card's own translation
   await anchorExampleToCardTranslation(supabase, pending, processed, errors);
+  // C-1127: a translated dictionary example of unknown sense is checked against the card's translation (no generation)
+  await checkExampleCandidates(supabase, pending, processed, errors);
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].missing.length === 0) pending.splice(i, 1);
 
   // D10 27.10.2026: AI translations written in this run, per card id; the
@@ -2964,6 +2984,69 @@ async function anchorExampleToCardTranslation(
     // refused: the example is generated new below, for the card's translation (withKeptSense is in the context)
     c.qualityReview = undefined;
     c.qualityDiagnostic = undefined;
+  }
+}
+
+// C-1127 (27.11.2026, agreed): the translated dictionary examples of unknown sense (a Lexin pair, a translated Lexin
+// sentence without an address) are candidates: both sentences are reviewed against the card's CURRENT translation and
+// sense (the same review as a kept example, C-1123-35; no generation). The decision is stored on the example bound to
+// this pair and this card translation / sense (card_sense_check; the SQL rule shows an accepted pair second, after an
+// example of the card's sense, and never a refused one for this card). Accepted -> the card has its example; refused
+// -> the next candidate, else the AI example is made below for the card's translation. A failed call or no verdict
+// stores nothing (the pair stays unchecked, the example is made as before).
+async function checkExampleCandidates(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
+  processed: Record<string, unknown>[],
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  const inputs: Array<{ p: typeof pending[number]; cand: NonNullable<EntityCandidate['exampleCandidates']>[number];
+    basis: { uk: string; senseRef: string | null }; context: string; answer: Record<string, unknown> }> = [];
+  for (const p of pending) {
+    const c = p.candidate;
+    if (c.diagnoseOnly || !c.selectedContext || !c.exampleCandidates?.length) continue;
+    if (!p.missing.includes('example') || p.missing.includes('translation_ua')) continue;
+    try {
+      const t = await currentCardTranslation(supabase, c);
+      if (!t) continue;
+      const context = c.keptTranslation ? c.selectedContext : withKeptSense(c.selectedContext, [t.uk], t.en ? [t.en] : []);
+      const holder = { candidate: { keptTranslation: c.keptTranslation ?? { uk: [t.uk], en: t.en ? [t.en] : [], senseRefs: t.senseRef ? [t.senseRef] : [] } },
+        missing: ['example'] };
+      for (const cand of c.exampleCandidates) {
+        inputs.push({ p, cand, basis: { uk: t.uk, senseRef: t.senseRef ?? null }, context,
+          answer: withCardTranslation({ lemma: c.lemma, kept_example: true, example_nb: cand.example_nb,
+            example_translation_ua: cand.translation_uk, example_highlights_nb: [], example_highlights_uk: [] }, holder) });
+      }
+    } catch (e) { throwIfSourceDeferred();
+      errors.push({ id: c.id, lemma: c.lemma, error: `EXAMPLE_CANDIDATE_BASIS: ${safeStringify(e)}` });
+    }
+  }
+  if (!inputs.length) return;
+  let decisions = new Map<number, string | null>();
+  try {
+    decisions = await reviewAll(inputs.map((x, ref) => ({ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
+      context: x.context, missing: ['example'], answer: x.answer })), () => {}, () => {});
+  } catch (e) { throwIfSourceDeferred();
+    errors.push({ error: `EXAMPLE_CANDIDATE_REVIEW_FAILED: ${safeStringify(e)}` });
+    return;
+  }
+  const accepted = new Set<EntityCandidate>();
+  for (let ref = 0; ref < inputs.length; ref++) {
+    const { p, cand, basis } = inputs[ref];
+    const reason = decisions.has(ref) ? decisions.get(ref)! : 'AI_POS_SENSE_REVIEW_MISSING';
+    if (!isVerdict(reason)) continue;
+    const check = cardSenseCheck(reason === null ? 'accepted' : 'refused', basis, cand,
+      { ...(reason ? { reason: String(reason).slice(0, 300) } : {}), review_version: QUALITY_VERSION, card_id: p.candidate.kind === 'expression' ? p.candidate.lexemeId : p.candidate.id });
+    const { error } = await supabase.from('entity_examples')
+      .update({ enrichment_evidence: { ...cand.evidence, card_sense_check: check } })
+      .eq('id', cand.id).eq('example_text', cand.example_nb).eq('translation_uk', cand.translation_uk);
+    if (error) { errors.push({ id: p.candidate.id, lemma: p.candidate.lemma, error: `EXAMPLE_CANDIDATE_WRITE_FAILED: ${error.message}` }); continue; }
+    if (reason === null) accepted.add(p.candidate);
+  }
+  for (const p of pending) {
+    if (!accepted.has(p.candidate)) continue;
+    p.missing = p.missing.filter((f) => f !== 'example');
+    processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma, kept_dictionary_example: true });
   }
 }
 

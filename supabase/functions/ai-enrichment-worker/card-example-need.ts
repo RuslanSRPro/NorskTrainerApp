@@ -1,0 +1,54 @@
+// C-1127 card example rule (27.11.2026, agreed with the external review): the enrichment decides "the card has its
+// example" by THE SAME rule the card shows it (SQL private.d10_card_example_candidates_v1, read here through
+// d10_card_example_state_v1). Before, any translated non-AI example counted - a Lexin pair of another entry (never
+// shown: the card stayed without an example) or of unknown sense (shown next to the card's translation unchecked;
+// frisk: «здоровий» with «friske grønnsaker - свіжі овочі»). Pure (tests/c1127-card-example-rule.test.mts).
+//   own      - the example's sense is the card's (address, Lexin entry, AI example made for the card's translation,
+//              manual) ;  checked - no address, but THIS pair was accepted against THIS card translation and sense;
+//   refused  - THIS pair was refused for THIS card translation (it stays a good example elsewhere);
+//   other    - another sense is established;  unknown - nothing known yet (a candidate for the review).
+export type ExampleState = { id: string; sense_class: 'own' | 'checked' | 'refused' | 'other' | 'unknown'; translated: boolean };
+export type ExampleRow = { id: string; source: string | null; example_text: string | null; translation_uk: string | null;
+  enrichment_evidence?: any; updated_at?: string | null };
+export type ExampleNeed = { usable: boolean; authoritative: boolean; waitForLexinTranslation: boolean;
+  candidates: Array<{ id: string; example_nb: string; translation_uk: string; evidence: Record<string, unknown> }> };
+
+export const EXAMPLE_CANDIDATES_MAX = 2;
+
+export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { revalidateAi: boolean; stale: (r: ExampleRow) => boolean;
+  translated: (r: ExampleRow) => boolean; norwegian: (r: ExampleRow) => boolean; cardIsWord: boolean }): ExampleNeed {
+  const byId = new Map(states.map((s) => [String(s.id), s]));
+  const cls = (r: ExampleRow) => byId.get(String(r.id))?.sense_class ?? 'unknown';
+  const ai = (r: ExampleRow) => String(r.source ?? '').toLowerCase() === 'ai_fallback';
+  const fits = (r: ExampleRow) => cls(r) === 'own' || cls(r) === 'checked';
+  // in the audit an earlier AI example does not count as present (it is reviewed again with the translation - G7 /
+  // C-1123-35); a dictionary example of the card's sense counts
+  const usable = rows.some((r) => (!opts.revalidateAi || !ai(r)) && !opts.stale(r) && opts.translated(r) && fits(r));
+  const authoritative = rows.some((r) => !ai(r) && opts.norwegian(r) && fits(r));
+  // a Lexin sentence of the card's own sense without its Ukrainian sentence: step 12 (lexin-example-translation-worker,
+  // words only) translates exactly that sentence - no AI example is made instead (Lexin first, 13.11)
+  const waitForLexinTranslation = opts.cardIsWord && rows.some((r) => String(r.source) === 'lexin' && cls(r) === 'own' &&
+    !opts.translated(r) && opts.norwegian(r));
+  const candidates = rows.filter((r) => !ai(r) && cls(r) === 'unknown' && opts.translated(r))
+    .sort((a, b) => Number(String(b.source) === 'lexin') - Number(String(a.source) === 'lexin') ||
+      String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || String(a.id).localeCompare(String(b.id)))
+    .slice(0, EXAMPLE_CANDIDATES_MAX)
+    .map((r) => ({ id: String(r.id), example_nb: String(r.example_text ?? '').trim(), translation_uk: String(r.translation_uk ?? '').trim(),
+      evidence: (r.enrichment_evidence ?? {}) as Record<string, unknown> }));
+  return { usable, authoritative, waitForLexinTranslation, candidates };
+}
+
+// The stored decision on one pair for one card translation and sense; the SQL rule trusts it only while the pair
+// (Norwegian and Ukrainian sentence) and the card's translation and sense are exactly these.
+export function cardSenseCheck(status: 'accepted' | 'refused', basis: { uk: string; senseRef: string | null },
+  pair: { example_nb: string; translation_uk: string }, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { status, card_translation: basis.uk, card_sense_ref: basis.senseRef ?? null, example_nb: pair.example_nb.trim(),
+    translation_uk: pair.translation_uk.trim(), checked_at: new Date().toISOString(), ...extra };
+}
+
+// A refusal that is no verdict (no answer from the review, a failed call) leaves the pair unchecked.
+export function isVerdict(reason: string | null | undefined): boolean {
+  if (reason === null) return true;
+  const r = String(reason ?? '');
+  return !!r && !/REVIEW_MISSING|AI_CALL_FAILED|TIMEOUT|DEFERRED|_FAILED/i.test(r);
+}

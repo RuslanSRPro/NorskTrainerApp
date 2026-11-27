@@ -33,6 +33,15 @@ export function carryLexinAiTranslations(
   currentVersion: string = LEXIN_AI_TRANSLATION_VERSION,
 ): { rows: LexinExampleRow[]; carried: number; recheck: number } {
   const previous = new Map<string, { uk: string; ai: Record<string, unknown> }>();
+  // C-1127: the decision "this pair fits the card's translation" (card_sense_check) of an unchanged pair goes on too:
+  // the rewrite of the Lexin rows would erase it and the same pair would be reviewed again in every analysis
+  const checks = new Map<string, { uk: string; check: Record<string, unknown> }>();
+  for (const e of existing ?? []) {
+    const check = (e?.enrichment_evidence as any)?.card_sense_check;
+    if (e?.language_code === 'nb' && check && typeof check === 'object' && linguisticText(e.translation_uk) && linguisticText(e.example_text)) {
+      checks.set(lexinSentenceKey(e.example_text), { uk: String(e.translation_uk).trim(), check });
+    }
+  }
   for (const e of existing ?? []) {
     if (e?.language_code !== 'nb' || !linguisticText(e.example_text)) continue;
     const ai = (e.enrichment_evidence as any)?.ai_translation;
@@ -42,7 +51,14 @@ export function carryLexinAiTranslations(
   }
   let carried = 0;
   let recheck = 0;
-  const out = rows.map((r) => {
+  const withCheck = (r: LexinExampleRow): LexinExampleRow => {
+    const hit = r?.language_code === 'nb' ? checks.get(lexinSentenceKey(r.example_text)) : undefined;
+    if (!hit || !linguisticText(r.translation_uk) || String(r.translation_uk).trim() !== hit.uk) return r;
+    return { ...r, enrichment_evidence: { ...(r.enrichment_evidence ?? {}), card_sense_check: hit.check } };
+  };
+  const out = rows.map((r) => withCheck(carryOne(r)));
+  return { rows: out, carried, recheck };
+  function carryOne(r: LexinExampleRow): LexinExampleRow {
     if (r?.language_code !== 'nb' || linguisticText(r.translation_uk)) return r;
     const hit = previous.get(lexinSentenceKey(r.example_text));
     if (!hit) return r;
@@ -63,8 +79,7 @@ export function carryLexinAiTranslations(
       enrichment_evidence: { ...(r.enrichment_evidence ?? {}),
         ai_translation_recheck: { translation_value: hit.uk, previous: hit.ai, queued_at: now } },
     };
-  });
-  return { rows: out, carried, recheck };
+  }
 }
 
 // The answer to re-review for an ai_translation_recheck: the approved proposal of the previous review when it is the
