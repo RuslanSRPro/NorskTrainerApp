@@ -95,7 +95,7 @@ import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentE
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses } from './pos-sense-guard.ts';
 import { planKeptPairs, mainSenseRecord } from './main-sense-plan.ts';
-import { exampleNeed, cardSenseCheck, isVerdict, type ExampleNeed } from './card-example-need.ts';
+import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
 import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 // D10 26.10.2026: source cascade for an article without an explanation
@@ -2746,14 +2746,7 @@ async function existingAiExample(supabase: ReturnType<typeof createEnrichmentCli
     .select('example_text, translation_uk, enrichment_evidence')
     .eq(column, candidate.id).eq('language_code', 'nb').eq('source', AI_SOURCE).limit(2);
   if (error || !data || data.length !== 1) return null;
-  const row: any = data[0];
-  const nb = String(row.example_text ?? '').trim();
-  const uk = String(row.translation_uk ?? '').trim();
-  const h = row.enrichment_evidence?.example_highlights;
-  if (!nb || !uk || h?.version !== 1 || h?.nb?.text !== nb || h?.uk?.text !== uk ||
-      !Array.isArray(h?.nb?.fragments) || !Array.isArray(h?.uk?.fragments)) return null;
-  return { example_nb: nb, example_translation_ua: uk,
-    example_highlights_nb: h.nb.fragments.map(String), example_highlights_uk: h.uk.fragments.map(String) };
+  return oldAiExamplePair(data[0]);
 }
 
 async function reviewExistingTranslations(

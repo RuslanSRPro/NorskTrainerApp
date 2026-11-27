@@ -2,7 +2,7 @@
 // node --experimental-strip-types --test supabase/functions/tests/c1127-card-example-rule.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exampleNeed, cardSenseCheck, isVerdict } from '../ai-enrichment-worker/card-example-need.ts';
+import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair } from '../ai-enrichment-worker/card-example-need.ts';
 import { carryLexinAiTranslations } from '../_shared/lexin-ai-translation-carry.ts';
 
 const tr = (r: any) => !!(r.translation_uk && /\p{L}/u.test(r.translation_uk));
@@ -50,4 +50,12 @@ test('the Lexin rewrite carries the check of an unchanged pair, drops it when th
   assert.deepEqual((same.rows[0].enrichment_evidence as any).card_sense_check, check);
   const changed = carryLexinAiTranslations([{ language_code: 'nb', example_text: 'friske grønnsaker', translation_uk: 'свіжа городина', enrichment_evidence: {} }], prev);
   assert.equal((changed.rows[0].enrichment_evidence as any).card_sense_check, undefined);
+});
+
+test('an old AI example without a review record is reviewed too (empty highlights), not replaced unseen', () => {
+  assert.deepEqual(oldAiExamplePair({ example_text: 'Han måtte klippe av tråden.', translation_uk: 'Йому довелося відрізати нитку.', enrichment_evidence: null }),
+    { example_nb: 'Han måtte klippe av tråden.', example_translation_ua: 'Йому довелося відрізати нитку.', example_highlights_nb: [], example_highlights_uk: [] });
+  const h = { version: 1, nb: { text: 'A b.', fragments: ['b'] }, uk: { text: 'В г.', fragments: ['г'] } };
+  assert.deepEqual(oldAiExamplePair({ example_text: 'A b.', translation_uk: 'В г.', enrichment_evidence: { example_highlights: h } }).example_highlights_nb, ['b']);
+  assert.equal(oldAiExamplePair({ example_text: 'A b.', translation_uk: null }), null);
 });

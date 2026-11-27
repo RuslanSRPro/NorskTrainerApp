@@ -52,3 +52,20 @@ export function isVerdict(reason: string | null | undefined): boolean {
   const r = String(reason ?? '');
   return !!r && !/REVIEW_MISSING|AI_CALL_FAILED|TIMEOUT|DEFERRED|_FAILED/i.test(r);
 }
+
+// C-1127 (external review 27.11, p. 2): the card's old AI example is reviewed together with the card's current
+// translation (G7 / C-1123-35) and stays when it fits. Before, only a pair with stored highlights of this version was
+// reviewed; an old example without that record (written before the reviews: klippe av, slå seg til, synge på siste
+// verset - no evidence at all) was replaced unseen. Now any old pair with both sentences is reviewed; without stored
+// highlights it goes with empty ones, and the accepted pair gets its highlights from the existing repair step.
+export function oldAiExamplePair(row: any): { example_nb: string; example_translation_ua: string;
+  example_highlights_nb: string[]; example_highlights_uk: string[] } | null {
+  const nb = String(row?.example_text ?? '').trim();
+  const uk = String(row?.translation_uk ?? '').trim();
+  if (!nb || !uk) return null;
+  const h = row?.enrichment_evidence?.example_highlights;
+  const stored = h?.version === 1 && h?.nb?.text === nb && h?.uk?.text === uk &&
+    Array.isArray(h?.nb?.fragments) && Array.isArray(h?.uk?.fragments);
+  return { example_nb: nb, example_translation_ua: uk,
+    example_highlights_nb: stored ? h.nb.fragments.map(String) : [], example_highlights_uk: stored ? h.uk.fragments.map(String) : [] };
+}
