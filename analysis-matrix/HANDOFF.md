@@ -952,3 +952,11 @@ Lexin / Wiktionary своей части речи — по выдержке эт
 - For the five test units: no new duplicates created; other four have one lexeme each, each expression one catalog row. These checks are scoped, not a whole-base uniqueness guarantee.
 - Six lookup tests and helper type check passed. Old prefixes and display_form preserved. No runtime worker changes needed for this read package; server migration active. App build/update REQUIRED for client lookup and earlier repeated-span renderer. Existing backend deployment confirmations do not update bundled client code.
 - Open: semantic quality of personen bak nicket -> людиною за нікнеймом remains imperfect despite accepted model verdict; this read change does not claim to repair model quality. Cross-language main ordering (Lexin EN can list multiple senses while UK AI uses BM primary) is recorded for a focused future audit, not silently changed. Unknown/unbound old examples retain fallback priority; no whole-base cleanup.
+
+
+## 27.11 — готовность к полной перезаписи: R1–R9 в коде (решение decisions/D10-20261127-rewrite-readiness-R1-R9.md)
+- Сделано и задеплоено: R1/R9 (учёт прогона), R3, R2+R8, R4, R5; R6/R7 закоммичены (`013a169`), деплой
+  ai-enrichment-worker ожидается. Масштаб R6/R7 — запрос 782 (эффект мал: R6 — 2 выражения, R7 — 0 сейчас).
+- Открыто: O1 (выражения, подтверждённые Lexin, без записей Lexin — возможная потеря пары), O2 (15 «≈» без
+  подтверждения), O3 (frisk), O4 (раздел «создано в прогоне»).
+- Дальше: O4, состав пробного пакета по ID, пробный пакет, затем полная перезапись.
