@@ -20,7 +20,19 @@ export function planKeptPairs(source: any, uk: OldRow[], en: OldRow[]): KeptPlan
     senseRefs: ukRefs.filter((x): x is string => Boolean(x)) });
   if (!expected.ref) return same(`no_expected_sense:${expected.reason ?? 'none'}`);
   if (basisSenses(source).senses.length < 2) return same('single_sense_basis');
-  if (ukRefs[0] === expected.ref) return same('first_pair_is_expected');
+  // both languages carry sense addresses: the pairs are built BY ADDRESS in every branch (external review 27.11: the
+  // keep branch used the old EN order - UK [2, 4] with EN [4, 2] went to the review crossed)
+  const enBound = enRefs.length > 0 && enRefs.every(Boolean);
+  const boundBoth = uk.length === en.length && ukRefs.every(Boolean) && enBound &&
+    new Set(ukRefs).size === ukRefs.length && new Set(enRefs).size === enRefs.length &&
+    ukRefs.every((r) => enRefs.includes(r));
+  if (ukRefs[0] === expected.ref) {
+    if (boundBoth) return { action: 'keep', reason: 'first_pair_is_expected', expected, uk: ukT,
+      en: ukRefs.map((r) => enT[enRefs.indexOf(r)]), senseRefs: ukRefs as string[] };
+    // EN rows name senses, but not the same ones as UK: the pairing is not proven -> a new translation
+    if (enRefs.some(Boolean)) return { action: 'regenerate', reason: 'pair_binding_unproven', expected, uk: [], en: [], senseRefs: [] };
+    return same('first_pair_is_expected');
+  }
   // an old single row written before rows carried a sense address (before C-1117-06, or an expression before R4): not
   // invalidated by the format change (agreed R8 condition) - it is put to the review AS the expected sense; the review
   // keeps it only if it renders that sense, otherwise a new translation is made
@@ -30,10 +42,7 @@ export function planKeptPairs(source: any, uk: OldRow[], en: OldRow[]): KeptPlan
   const i = ukRefs.indexOf(expected.ref);
   if (i < 0) return regenerate(ukRefs.some((r) => !r) ? 'old_pair_without_sense' : 'expected_sense_missing');
   // reorder only with both languages bound: every UK and EN row names a sense, the same set, one row per sense
-  const bound = uk.length === en.length && ukRefs.every(Boolean) && enRefs.every(Boolean) &&
-    new Set(ukRefs).size === ukRefs.length && new Set(enRefs).size === enRefs.length &&
-    ukRefs.every((r) => enRefs.includes(r));
-  if (!bound) return regenerate('pair_binding_unproven');
+  if (!boundBoth) return regenerate('pair_binding_unproven');
   const order = [i, ...ukRefs.map((_, k) => k).filter((k) => k !== i)];
   return { action: 'reorder', reason: 'expected_sense_was_second', expected,
     uk: order.map((k) => ukT[k]), en: order.map((k) => enT[enRefs.indexOf(ukRefs[k])]),

@@ -82,3 +82,14 @@ test('R8 record: expected, accepted, offered, g7 outcome', () => {
   assert.deepEqual(r.offered_refs, ['42000:1', '42000:2']); assert.equal(r.no_ref_reason, undefined);
   assert.equal((mainSenseRecord(naa, '42000:1', null) as any).g7, 'new');
 });
+
+test('keep branch pairs EN by address too: UK [1, 2] with EN [2, 1] -> EN reordered to [1, 2] (external review 27.11)', () => {
+  const p = planKeptPairs(naa, [row('зараз', '42000:1'), row('ну', '42000:2')], [row('well', '42000:2'), row('now', '42000:1')]);
+  assert.equal(p.action, 'keep'); assert.deepEqual(p.uk, ['зараз', 'ну']); assert.deepEqual(p.en, ['now', 'well']);
+  assert.deepEqual(p.senseRefs, ['42000:1', '42000:2']);
+});
+test('keep branch: EN naming other senses than UK -> not proven, new translation; EN without addresses -> as before', () => {
+  assert.equal(planKeptPairs(naa, [row('зараз', '42000:1')], [row('well', '42000:2')]).action, 'regenerate');
+  const old = planKeptPairs(naa, [row('зараз', '42000:1')], [row('now', null)]);
+  assert.equal(old.action, 'keep'); assert.deepEqual(old.en, ['now']);
+});
