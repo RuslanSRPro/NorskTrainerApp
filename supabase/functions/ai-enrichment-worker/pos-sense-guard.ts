@@ -94,10 +94,45 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
   const subArticles: string[] = [];
   // C-1117-07: an explanation of only references ("jf." + article refs, or a bare article ref) is a "see also"
   // headword, never a meaning of this word
-  const referenceOnly = (x: any): boolean => typeof x?.content === 'string' && Array.isArray(x.items) &&
-    x.content.replace(/\$/g, '').trim() === '' && x.items.some((i: any) => i?.type_ === 'article_ref') &&
-    x.items.every((i: any) => i?.type_ === 'article_ref' ||
-      (i?.type_ === 'entity' && typeof i.id === 'string' && conceptLabel(i.id).role === 'reference'));
+  // R3 (27.11.2026, agreed): only an explanation whose refs stand WITH a reference label ("jf." / "se" as a coded label,
+  // or the text "se" / "jf." / "sjå" before the refs) is a "see also". An explanation that is ONLY article refs, without
+  // any label, defines the sense by a synonym (korrespondanse 31675:2 = brevveksling): it is that sense's explanation,
+  // "= <word>", with the sense's own id, place and examples. Was: both were dropped, and the synonym sense vanished
+  // from definitions and senses. Applies to explanation nodes only (etymology, examples, sub-articles untouched).
+  const onlyRefs = (x: any): boolean => typeof x?.content === 'string' && Array.isArray(x.items) &&
+    x.items.some((i: any) => i?.type_ === 'article_ref');
+  const referenceLabel = (i: any): boolean =>
+    i?.type_ === 'entity' && typeof i.id === 'string' && conceptLabel(i.id).role === 'reference';
+  const referenceOnly = (x: any): boolean => onlyRefs(x) && (
+    (x.content.replace(/\$/g, '').trim() === '' && x.items.some(referenceLabel) &&
+      x.items.every((i: any) => i?.type_ === 'article_ref' || referenceLabel(i))) ||
+    (/^\s*(se|jf\.?|sjå)\s+\$(\s*[,;/]\s*\$)*\s*\.?\s*$/i.test(x.content) &&
+      x.items.every((i: any) => i?.type_ === 'article_ref')));
+  const synonymOnly = (x: any): boolean => onlyRefs(x) && x.content.replace(/[$,;/\s]/g, '') === '' &&
+    x.items.every((i: any) => i?.type_ === 'article_ref');
+  // R3: the synonym explanation counts only where it IS the sense's definition - the definition node has no other
+  // own explanation with text (korrespondanse 31675:2). Beside an own text («kunngjøre offentlig» + = erklære,
+  // = tillyse in lyse 36321:5) it stays as before (a "see also"), so a sense with its own text is unchanged.
+  const soleSynonym = new WeakSet<object>();
+  const markSole = (nodes: any): void => {
+    for (const d of Array.isArray(nodes) ? nodes : []) {
+      if (!d || typeof d !== 'object') continue;
+      if (d.type_ === 'definition') {
+        const els = Array.isArray(d.elements) ? d.elements : [];
+        const own = els.filter((e: any) => e?.type_ === 'explanation' && !referenceOnly(e));
+        if (own.length && own.every(synonymOnly)) for (const e of own) soleSynonym.add(e);
+        markSole(els);
+      }
+    }
+  };
+  markSole(article?.body?.definitions);
+  const seeAlsoOnly = (x: any): boolean => referenceOnly(x) || (synonymOnly(x) && !soleSynonym.has(x));
+  // the text of an own explanation: null for a "see also"; "= <word>" for a synonym definition; else the rendered text
+  const explanationText = (x: any, labels?: ConceptLabel[]): string | null => {
+    if (seeAlsoOnly(x)) return null;
+    const text = render(x, labels);
+    return text && synonymOnly(x) ? `= ${text}` : text;
+  };
   const visit = (x: any) => {
     if (Array.isArray(x)) { x.forEach(visit); return; }
     if (x && typeof x === 'object' && x.type_ === 'sub_article') {
@@ -111,14 +146,14 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     }
     if (!x || typeof x !== 'object') return;
     if (x.type_ === 'explanation') {
-      if (referenceOnly(x)) {
+      if (seeAlsoOnly(x)) {
         for (const item of x.items) for (const l of (item?.type_ === 'article_ref' ? item.lemmas ?? [] : [])) {
           if (typeof l?.lemma === 'string' && l.lemma.trim()) seeAlso.push(l.lemma.trim());
         }
         return;
       }
       const labels: ConceptLabel[] = [];
-      const text = render(x, labels);
+      const text = explanationText(x, labels);
       if (text) for (const label of labels) allLabels.push({ ...label, sense_id: null });
       if (text) definitions.push(text);
       return;
@@ -150,8 +185,8 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
       const elements = Array.isArray(def.elements) ? def.elements : [];
       const ownLabels: ConceptLabel[] = [];
       const own = elements.filter((e: any) => e?.type_ === 'explanation')
-        .filter((e: any) => !referenceOnly(e))
-        .map((e: any) => { const labels: ConceptLabel[] = []; const text = render(e, labels);
+        .filter((e: any) => !seeAlsoOnly(e))
+        .map((e: any) => { const labels: ConceptLabel[] = []; const text = explanationText(e, labels);
           if (text) ownLabels.push(...labels); return text; })
         .filter((t: string | null): t is string => Boolean(t));
       const ownExamples: string[] = elements.filter((e: any) => e?.type_ === 'example').map((e: any) => render(e.quote))

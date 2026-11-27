@@ -63,7 +63,10 @@ test('lyse 36321 (verb): the figurative sense keeps its explanation; overført i
 
 test('ta 59502 (verb): three explanations restored, reading and grammar labels are not usage labels', () => {
   const c = ctx(fixture('ordbokene_ta_59502.json'), '59502', 'ta', 'verb');
-  assert.equal(c.senses.length, 24);
+  // R3 (27.11.2026): + the sense defined only by a synonym (59502:27 = måle: ta mål, ta temperaturen, ta pulsen),
+  // dropped before as a "see also"; 24 -> 25
+  assert.equal(c.senses.length, 25);
+  assert.equal(sense(c, '59502:27').definition, '= måle');
   assert.equal(c.ordbokene_labels_undecided, undefined);
   const restored: Array<[string, string, any[]]> = [
     ['59502:20', 'få i seg mat, drikke, medisin eller lignende', [{ code: 'e_l', text: 'eller lignende', role: 'reading' }]],
