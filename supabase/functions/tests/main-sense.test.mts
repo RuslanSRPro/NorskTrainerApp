@@ -27,12 +27,13 @@ test('the sentence of this occurrence does not change the card main sense, even 
   assert.equal(ask(c, { sense_refs: ['36320:4'], main_sense_evidence: 'brukte tran' }), 'AI_MAIN_SENSE_UNDETERMINED');
   assert.equal(ask(c, { sense_refs: ['36320:2'], main_sense_evidence: 'tente en lyse' }), null);   // the card's own first sense
 });
-test('a previous choice is kept; a sentence is no reason to change it (C-1117-19)', () => {
+// R2 (27.11.2026): on an ORDERED basis the first ordinary sense decides; an old choice is no longer a fallback
+test('ordered basis: a previous choice does not override the first sense; a sentence neither (R2, C-1117-19)', () => {
   const c = lyse({ previous_main_sense: '36320:4' });
-  assert.equal(ask(c, { sense_refs: ['36320:4'] }), null);
-  assert.equal(ask(c, { sense_refs: ['36320:2'] }), 'AI_MAIN_SENSE_UNDETERMINED');
+  assert.equal(ask(c, { sense_refs: ['36320:4'] }), 'AI_MAIN_SENSE_UNDETERMINED');
+  assert.equal(ask(c, { sense_refs: ['36320:2'] }), null);
   assert.equal(ask(lyse({ previous_main_sense: '36320:4', ...sentence('Lampen brant med lyse.') }),
-    { sense_refs: ['36320:2'], main_sense_evidence: 'Lampen brant med lyse' }), 'AI_MAIN_SENSE_UNDETERMINED');
+    { sense_refs: ['36320:4'], main_sense_evidence: 'Lampen brant med lyse' }), 'AI_MAIN_SENSE_UNDETERMINED');
 });
 test('a hint source is never a translation reference', () => {
   assert.equal(ask(lyse(), { sense_refs: ['lexin:2757'] }), 'AI_SENSE_REF_UNKNOWN');
@@ -51,7 +52,7 @@ test('Lexin records in Lexin order: the first one with a Lexin uk translation is
   assert.equal(defaultMainSense(JSON.parse(c)), 'lexin:2757');
   assert.equal(ask(c, { sense_refs: ['lexin:2757'] }), null);
   assert.equal(ask(c, { sense_refs: ['lexin:2758'] }), 'AI_MAIN_SENSE_UNDETERMINED');
-  assert.equal(ask(JSON.stringify({ ...JSON.parse(c), previous_main_sense: 'lexin:2758' }), { sense_refs: ['lexin:2758'] }), null);
+  assert.equal(ask(JSON.stringify({ ...JSON.parse(c), previous_main_sense: 'lexin:2758' }), { sense_refs: ['lexin:2758'] }), 'AI_MAIN_SENSE_UNDETERMINED');   // R2
   const uk = noArticleContext('lyse', 'verb', { Lexin: 'Lexin (verb): sense lexin:2757 (pol-1): gi ifra seg lys | sense lexin:2758 (pol-2): rette lys; Lexin uk translation: світити' }, { basisSource: 'Lexin' });
   assert.equal(defaultMainSense(JSON.parse(uk)), 'lexin:2758');
 });
@@ -104,13 +105,13 @@ test('(b) two translations that may not stay: the first one with the main sense 
   const two = { translation_ua: ['ворвань', 'смолоскип'], translation_en: ['train oil', 'torch'], sense_refs: ['36320:2', '36320:4'] };
   assert.equal(normalizeSenseAnswer(lyse(), m, two), two);
 });
-test('(c) no sense named: the previous choice, else the default main sense is named for the review', () => {
+test('(c) no sense named: the expected main sense (ordered: the first sense, R2) is named for the review', () => {
   const m = ['translation_ua', 'translation_en'];
   const plain = normalizeSenseAnswer(lyse(), m, { translation_ua: ['ворвань'], translation_en: ['train oil'], sense_refs: [] });
   assert.deepEqual(plain.sense_refs, ['36320:2']);
   assert.deepEqual(plain.normalized_by, ['main_sense_named_by_code']);
   const prev = normalizeSenseAnswer(lyse({ previous_main_sense: '36320:4' }), m, { translation_ua: ['смолоскип'], translation_en: ['torch'] });
-  assert.deepEqual(prev.sense_refs, ['36320:4']);
+  assert.deepEqual(prev.sense_refs, ['36320:2']);   // R2: ordered basis, the old choice is not used
   // only an example asked: nothing to name
   const ex = { example_nb: 'x' };
   assert.equal(normalizeSenseAnswer(lyse(), ['example'], ex), ex);

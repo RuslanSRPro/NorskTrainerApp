@@ -467,6 +467,29 @@ export function defaultMainSense(source: any): string | null {
   return (b.senses.find((s) => !senseBlocked(s)) ?? null)?.ref ?? null;
 }
 
+// R2 (27.11.2026, agreed): the card's EXPECTED main sense, from today's basis, decided before any old translation is
+// kept. Ordered basis (an Ordbokene article, one NAOB article, Lexin records in Lexin's order, Wiktionary numbering): its
+// first ordinary sense (for Lexin the first ordinary record with its own Ukrainian translation - the agreed main entry);
+// none ordinary -> null with a reason, never the previous choice. Unordered basis: the previous choice, when it is still
+// valid (withPreviousMainSense checked it: approved, of the basis, no restrictive label). No sense records -> null:
+// nothing is decided here (an expression with one explanation stays as it is until R4).
+export type ExpectedMainSense = { ref: string | null; basis: 'first_ordinary_sense' | 'lexin_main_entry' | 'previous_choice' | 'none';
+  reason: string | null; offered: string[]; kind: 'ordered' | 'unordered' | 'none' };
+export function expectedMainSense(source: any): ExpectedMainSense {
+  const b = basisSenses(source);
+  const offered = b.senses.map((s) => s.ref).slice(0, 40);
+  if (b.kind === 'none' || !b.senses.length) return { ref: null, basis: 'none', reason: 'NO_SENSE_RECORDS', offered, kind: b.kind };
+  if (b.kind === 'ordered') {
+    const ref = defaultMainSense(source);
+    if (!ref) return { ref: null, basis: 'none', reason: 'NO_ORDINARY_SENSE', offered, kind: b.kind };
+    const lexin = source?.basis !== 'expression' && source?.basis_source === 'Lexin' && !(Array.isArray(source?.senses) && source.senses.length);
+    return { ref, basis: lexin ? 'lexin_main_entry' : 'first_ordinary_sense', reason: null, offered, kind: b.kind };
+  }
+  const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
+  if (previous && b.senses.some((s) => s.ref === previous)) return { ref: previous, basis: 'previous_choice', reason: null, offered, kind: b.kind };
+  return { ref: null, basis: 'none', reason: previous ? 'PREVIOUS_NOT_IN_BASIS' : 'UNORDERED_NO_PREVIOUS', offered, kind: b.kind };
+}
+
 // C-1117-05: why the named main sense is justified; null = not justified (AI_MAIN_SENSE_UNDETERMINED)
 // C-1117-19: the sentence path is off (MAIN_SENSE_BY_SENTENCE_ENABLED) - the sentence no longer changes the card's main
 // sense; the code stays for the texts feature (translation of one occurrence)
@@ -477,9 +500,11 @@ export function mainSenseJustification(source: any, answer: any): string | null 
   const fragment = typeof answer?.main_sense_evidence === 'string' ? answer.main_sense_evidence.trim() : '';
   if (MAIN_SENSE_BY_SENTENCE_ENABLED && usage?.status === 'sentence' && fragment.length >= 2 &&
       String(usage.sentence ?? '').toLocaleLowerCase('nb-NO').includes(fragment.toLocaleLowerCase('nb-NO'))) return 'sentence';
-  const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
-  if (previous) return main === previous ? 'previous_choice' : null;
-  return main === defaultMainSense(source) ? 'first_ordinary_sense' : null;
+  // R2: an ordered basis decides by its order alone (the previous choice no longer overrides it - a wrong old choice
+  // stayed forever: nå noun «мить» 41205:4 over 41205:2); the previous choice only for an unordered basis
+  const expected = expectedMainSense(source);
+  if (expected.kind === 'ordered') return expected.ref && main === expected.ref ? 'first_ordinary_sense' : null;
+  return expected.ref && main === expected.ref ? 'previous_choice' : null;
 }
 
 // C-1117-25 (agreed 17.11.2026): whether the main sense saved with the card's old AI translation may be kept as the
@@ -588,9 +613,8 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
     (Array.isArray(out.translation_en) && out.translation_en.length > 0);
   if (hasTranslation && !answerSenseRefs(out).length && out.kept_translation !== true) {
     const basis = basisSenses(source);
-    const previous = typeof source?.previous_main_sense === 'string' ? source.previous_main_sense : null;
-    const named = basis.senses.length >= 2
-      ? (previous && basis.senses.some((x) => x.ref === previous) ? previous : defaultMainSense(source)) : null;
+    // R2: the expected main sense (ordered basis: its order; unordered: a valid previous choice)
+    const named = basis.senses.length >= 2 ? expectedMainSense(source).ref : null;
     if (named) { out.sense_refs = [named]; out.sense_ref = named; notes.push('main_sense_named_by_code'); }
   }
   if (!notes.length) return answer;
@@ -636,6 +660,12 @@ export function sourceSenseError(input: ReviewInput): string | null {
     // first ordinary sense of an editorial article); a kept old translation (G7) is checked by the review only
     if (basis.senses.length >= 2 && input.answer?.kept_translation !== true && !mainSenseJustification(source, input.answer)) {
       return 'AI_MAIN_SENSE_UNDETERMINED';
+    }
+    // R2: a kept old translation (G7) is held to the same expected main sense (G7 reorders or regenerates before the
+    // review; this is the guard behind it)
+    if (basis.senses.length >= 2 && input.answer?.kept_translation === true) {
+      const expected = expectedMainSense(source);
+      if (expected.ref && named.length && named[0] !== expected.ref) return 'AI_MAIN_SENSE_UNDETERMINED';
     }
     if (source.sense_choice_required === true && !named.length) return 'AI_SENSE_AMBIGUOUS';
     const uk = input.answer?.translation_ua, en = input.answer?.translation_en;

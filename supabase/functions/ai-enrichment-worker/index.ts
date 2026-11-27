@@ -93,7 +93,8 @@ import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } 
 import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
-  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer } from './pos-sense-guard.ts';
+  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses } from './pos-sense-guard.ts';
+import { planKeptPairs, mainSenseRecord } from './main-sense-plan.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
 import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 // D10 26.10.2026: source cascade for an article without an explanation
@@ -682,6 +683,13 @@ async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmen
   const ref = oldSenseRef(data[0]);
   if (!ref) return;
   if (!MAIN_SENSE_BY_SENTENCE_ENABLED && chosenBySentence(data[0])) return;
+  // R2 (27.11.2026): an ordered basis (Ordbokene/NAOB numbered senses, Lexin entry order) decides the main sense by
+  // itself - its first ordinary sense; an old choice is never a fallback there (nå, hekk, grunnfjell)
+  if (basisSenses(parsed).kind === 'ordered') {
+    parsed.previous_main_sense_skipped = { ref, reason: 'ordered_basis_first_sense' };
+    candidate.selectedContext = JSON.stringify(parsed);
+    return;
+  }
   // C-1117-25: kept only when that sense is valid for today's basis and was a real choice; otherwise not used (the
   // reason goes into the context and into a refusal's diagnostic; the old translation itself is not touched)
   const skip = previousMainSenseSkip(parsed, ref, data[0]?.enrichment_evidence);
@@ -1463,6 +1471,8 @@ type EntityCandidate = {
   // C-1123-35: the card's own translation an example must illustrate (kept AI translation or a dictionary one);
   // set once - the generation context and the review answer carry it
   keptTranslation?: { uk: string[]; en: string[]; senseRefs: string[] };
+  // R8: what G7 did with the old AI translation (kept / reordered / regenerated:<why>); unset = a new translation
+  g7Outcome?: string;
   diagnoseOnly?: boolean;
 };
 
@@ -1596,12 +1606,16 @@ async function writeTranslations(
 ): Promise<{ written: number; errors: string[] }> {
   // Validate ALL row bindings before the existing delete/upsert path.
   // C-1117-06: each word row also records the sense it renders (sense_ref, in the order of the answer)
-  const boundEvidence = candidate.kind === 'lexeme' ? params.list.map((value, i) => ({
+  // R8: every row records the expected main sense of today's basis, the sense accepted and what G7 did
+  let senseSource: any = null;
+  try { senseSource = JSON.parse(candidate.selectedContext!); } catch { throwIfSourceDeferred(); }
+  const mainSense = mainSenseRecord(senseSource, params.senseRefs?.[0] ?? null, candidate.g7Outcome ?? null);
+  const boundEvidence = (candidate.kind === 'lexeme' ? params.list.map((value, i) => ({
     ...buildEnrichmentEvidence(candidate.selectedContext!, candidate.qualityReview, {
       lexemeId: candidate.id, languageCode: params.languageCode, value }),
     ...(params.senseRefs?.[i] ? { sense_ref: params.senseRefs[i] } : {}) })) : params.list.map(value =>
         expressionEvidence(candidate.selectedContext!, candidate.qualityReview, candidate.id,
-          { language_code: params.languageCode, translation: value }));
+          { language_code: params.languageCode, translation: value }))).map((e: any) => ({ ...e, main_sense: mainSense }));
   const errors: string[] = [];
   let written = 0;
 
@@ -2730,6 +2744,15 @@ async function reviewExistingTranslations(
     try {
       const old = await existingAiTranslations(supabase, c);
       if (!old) continue;
+      // R2 (27.11.2026): the old pairs against the expected main sense of today's basis BEFORE the review: kept,
+      // reordered (both languages bound to the same senses) or made new (expected sense missing / binding unproven)
+      let source: any = null;
+      try { source = JSON.parse(c.selectedContext); } catch { throwIfSourceDeferred(); }
+      const plan = planKeptPairs(source,
+        old.uk.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })),
+        old.en.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })));
+      if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; continue; }
+      c.g7Outcome = plan.action === 'reorder' ? 'reordered' : 'kept';
       // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
       // parentheses (rule: always); otherwise a new translation is made (bok II «бук» -> «бук (дерево)»)
       if (c.kind === 'lexeme' && (await loadHomographSiblings(supabase, c)).length &&
@@ -2738,9 +2761,9 @@ async function reviewExistingTranslations(
       const oldExample = p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
       eligible.push({ p, old, reviewed: oldExample ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
         answer: { lemma: c.lemma, kept_translation: true,
-        sense_refs: old.uk.map((r: any) => oldSenseRef(r)).filter(Boolean),
-        translation_ua: old.uk.map((r: any) => r.translation.trim()),
-        translation_en: old.en.map((r: any) => r.translation.trim()),
+        sense_refs: plan.senseRefs,
+        translation_ua: plan.uk,
+        translation_en: plan.en,
         ...(oldExample ? { kept_example: true, ...oldExample } : {}) } });
     } catch (e) { throwIfSourceDeferred();
       errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
@@ -2811,6 +2834,7 @@ async function reviewExistingTranslations(
         errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
       }
     } else {
+      c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {} })),
         reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500) };
     }

@@ -1,0 +1,50 @@
+// R2 (27.11.2026, agreed): what G7 (the re-check of a card's old AI translation) does with the old pairs, decided
+// against the EXPECTED main sense of today's basis before the review. Pure (tests/r2-main-sense-plan.test.mts).
+//   keep        - the first old pair renders the expected sense (or nothing to decide: no expected sense, one sense);
+//   reorder     - the expected sense is the old SECOND pair, and both languages are bound to their senses (UK and EN
+//                 rows name the same sense refs): the pairs swap, the review checks them again in the new order;
+//   regenerate  - the expected sense is not among the old pairs, or the binding of a pair is not proven (an EN row
+//                 without its sense, a row without a sense where the basis has several): no old text is kept, a new
+//                 translation is made for the expected sense.
+import { basisSenses, expectedMainSense, type ExpectedMainSense } from './pos-sense-guard.ts';
+
+export type OldRow = { translation: string; sense: string | null };
+export type KeptPlan = { action: 'keep' | 'reorder' | 'regenerate'; reason: string; expected: ExpectedMainSense;
+  uk: string[]; en: string[]; senseRefs: string[] };
+
+export function planKeptPairs(source: any, uk: OldRow[], en: OldRow[]): KeptPlan {
+  const expected = expectedMainSense(source);
+  const ukT = uk.map((r) => r.translation.trim()), enT = en.map((r) => r.translation.trim());
+  const ukRefs = uk.map((r) => r.sense), enRefs = en.map((r) => r.sense);
+  const same = (reason: string): KeptPlan => ({ action: 'keep', reason, expected, uk: ukT, en: enT,
+    senseRefs: ukRefs.filter((x): x is string => Boolean(x)) });
+  if (!expected.ref) return same(`no_expected_sense:${expected.reason ?? 'none'}`);
+  if (basisSenses(source).senses.length < 2) return same('single_sense_basis');
+  if (ukRefs[0] === expected.ref) return same('first_pair_is_expected');
+  // an old single row written before rows carried a sense address (before C-1117-06): not invalidated by the format
+  // change - the review decides it as before (agreed R8 condition)
+  if (uk.length === 1 && !ukRefs[0]) return same('old_row_without_address');
+  const regenerate = (reason: string): KeptPlan => ({ action: 'regenerate', reason, expected, uk: [], en: [], senseRefs: [] });
+  const i = ukRefs.indexOf(expected.ref);
+  if (i < 0) return regenerate(ukRefs.some((r) => !r) ? 'old_pair_without_sense' : 'expected_sense_missing');
+  // reorder only with both languages bound: every UK and EN row names a sense, the same set, one row per sense
+  const bound = uk.length === en.length && ukRefs.every(Boolean) && enRefs.every(Boolean) &&
+    new Set(ukRefs).size === ukRefs.length && new Set(enRefs).size === enRefs.length &&
+    ukRefs.every((r) => enRefs.includes(r));
+  if (!bound) return regenerate('pair_binding_unproven');
+  const order = [i, ...ukRefs.map((_, k) => k).filter((k) => k !== i)];
+  return { action: 'reorder', reason: 'expected_sense_was_second', expected,
+    uk: order.map((k) => ukT[k]), en: order.map((k) => enT[enRefs.indexOf(ukRefs[k])]),
+    senseRefs: order.map((k) => ukRefs[k] as string) };
+}
+
+// R8: the record saved with every AI translation row: what was expected, what was accepted, what G7 did, and why a
+// row has no sense address when it has none. Additive: an old row without it stays valid.
+export function mainSenseRecord(source: any, acceptedRef: string | null, g7: string | null): Record<string, unknown> {
+  const e = expectedMainSense(source);
+  return { version: 'r2_main_sense_v1', expected_ref: e.ref, expected_basis: e.basis, expected_reason: e.reason,
+    basis_kind: e.kind, offered_refs: e.offered, accepted_ref: acceptedRef,
+    basis_step: typeof source?.basis_step === 'string' ? source.basis_step : (source?.basis === 'expression' ? 'expression' : source?.article_id ? 'ordbokene_article' : null),
+    basis_source: typeof source?.basis_source === 'string' ? source.basis_source : null,
+    g7: g7 ?? 'new', ...(acceptedRef ? {} : { no_ref_reason: e.offered.length ? 'answer_named_no_sense' : 'source_gives_no_sense_address' }) };
+}

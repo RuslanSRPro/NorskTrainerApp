@@ -53,7 +53,9 @@ test('one translation stays the normal case: it renders the first sense, the sen
   const bySentence = { translation_ua: ['зберігати'], translation_en: ['keep'], sense_refs: [c.senses[1].ref], main_sense_evidence: 'kvitteringen' };
   assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context, missing, answer: bySentence }), 'AI_MAIN_SENSE_UNDETERMINED');
   const kept = JSON.stringify({ ...c, previous_main_sense: c.senses[1].ref });
-  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context: kept, missing, answer: bySentence }), null);
+  // R2 (27.11.2026): the senses are in a fixed order, so an old choice of the second one is no longer kept
+  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context: kept, missing, answer: bySentence }), 'AI_MAIN_SENSE_UNDETERMINED');
+  assert.equal(sourceSenseError({ ref: 0, lemma: 'ta vare på', pos: 'expression', context: kept, missing, answer: first }), null);
 });
 
 test('records of an unconfirmed check are not used', () => {
