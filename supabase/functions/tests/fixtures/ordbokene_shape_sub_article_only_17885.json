@@ -1,0 +1,107 @@
+{
+ "_note": "C-1130 test shape: an article WITHOUT its own explanation whose only content is a sub-article (the frisk 18087 shape). The sub-article node is the real cached node of Ordbokene bm 17885 (fremst) -> 'først og fremst', exported by 807 on 30.11.2026; only the wrapper is synthetic.",
+ "article_id": 17885,
+ "lemmas": [
+  {
+   "lemma": "fremst",
+   "paradigm_info": [
+    {
+     "to": null,
+     "tags": [
+      "ADJ"
+     ]
+    }
+   ]
+  }
+ ],
+ "body": {
+  "definitions": [
+   {
+    "id": 10,
+    "type_": "definition",
+    "elements": [
+     {
+      "intro": {
+       "items": [],
+       "content": ""
+      },
+      "type_": "sub_article",
+      "lemmas": [
+       "først og fremst"
+      ],
+      "article": {
+       "body": {
+        "definitions": [
+         {
+          "id": 2,
+          "type_": "definition",
+          "elements": [
+           {
+            "items": [],
+            "type_": "explanation",
+            "content": "framfor alt"
+           },
+           {
+            "items": [],
+            "type_": "explanation",
+            "content": "særlig"
+           },
+           {
+            "quote": {
+             "items": [],
+             "content": "de er først og fremst opptatt av kvalitet"
+            },
+            "type_": "example",
+            "explanation": {
+             "items": [],
+             "content": ""
+            }
+           }
+          ]
+         }
+        ],
+        "pronunciation": []
+       },
+       "owner": "18",
+       "type_": "article",
+       "author": "162",
+       "lemmas": [
+        {
+         "id": 1140965,
+         "hgno": 0,
+         "lemma": "først og fremst",
+         "type_": "lemma"
+        }
+       ],
+       "dict_id": "BM",
+       "updated": null,
+       "version": 2,
+       "frontpage": false,
+       "article_id": 102126,
+       "properties": {
+        "edit_state": "Eksisterende"
+       },
+       "word_class": "EXPR",
+       "article_type": "SUB_ARTICLE",
+       "latest_status": 8,
+       "referenced_by": [
+        {
+         "hgno": 0,
+         "art_id": 18753,
+         "word_form": "først"
+        },
+        {
+         "hgno": 0,
+         "art_id": 17885,
+         "word_form": "fremst"
+        }
+       ]
+      },
+      "article_id": 102126
+     }
+    ],
+    "sub_definition": false
+   }
+  ]
+ }
+}

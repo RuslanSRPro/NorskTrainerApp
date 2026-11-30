@@ -16,7 +16,7 @@ import { reviewExpressions, generateExpressions } from './expression-ai.ts';
 import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
 import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
-import type { ReviewInput } from './pos-sense-guard.ts';
+import type { ReviewInput, SubArticleUsage } from './pos-sense-guard.ts';
 import { cardTranslationFromBasis, pickCardTranslation, withCardTranslation } from './card-translation-anchor.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
@@ -98,7 +98,7 @@ import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentE
 import { planKeptPairs, mainSenseRecord, selectOldPairs } from './main-sense-plan.ts';
 import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
-import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE } from './main-sense-rules.ts';
+import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
 // D10 26.10.2026: source cascade for an article without an explanation
 import { basePos as sharedBasePos } from '../_shared/part-of-speech.ts';
 import { NORWEGIAN_POS, lexinPosExcerpt, selectNaobSenses, wiktionaryPosExcerpt,
@@ -433,7 +433,8 @@ async function loadLexemeContext(
     const message = error instanceof Error ? error.message : String(error);
     // D10 26.10.2026 (agreed): own article without an explanation -> cascade
     if (message.startsWith('SELECTED_ARTICLE_DEFINITION_MISSING')) {
-      return await definitionMissingContext(supabase, candidate, missing, message);
+      // C-1130 T-2: the sub-articles' own explanations / examples travel with the error
+      return await definitionMissingContext(supabase, candidate, missing, message, (error as any)?.subArticleUsage);
     }
     if (!message.startsWith('SELECTED_BM_ARTICLE_REQUIRED')) throw error;
     // D10 15.10.2026: the Ordbøkene check saw several articles (styr I/II),
@@ -732,6 +733,7 @@ async function definitionMissingContext(
   candidate: EntityCandidate,
   missing: string[],
   message: string,
+  subArticleUsage?: SubArticleUsage[],
 ): Promise<string[]> {
   const refuse = (reason: string) => new Error(`${message}; definition-missing path: ${reason}`);
   if (!candidate.pos || !NORWEGIAN_POS[candidate.pos]) throw refuse('NO_ARTICLE_POS_REQUIRED');
@@ -831,7 +833,7 @@ async function definitionMissingContext(
   let articleIds: string[] | undefined;
   try { articleIds = [selectedArticle(candidate.verificationEvidence, candidate.pos)]; } catch { throwIfSourceDeferred(); articleIds = undefined; }
   candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
-    { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds, subArticles,
+    { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds, subArticles, subArticleUsage,
       ...(fallback && fallback.available.length > 1 ? { cascadeChoice: { chosen: fallback.reason, offered: fallback.available } } : {}),
       ...(senseChoiceRequired ? { senseChoiceRequired: true } : {}),
       // C-1117-05: the step that gave the sources is the basis (NAOB / Lexin); Wiktionary only is no basis
@@ -1108,6 +1110,9 @@ function aiResponseSchema(batch: boolean) {
     // C-1117-05: one sense id per translation (sense_refs[0] = main sense) and the sentence fragment that decided it
     sense_refs: { type: 'ARRAY', items: { type: 'STRING' } },
     main_sense_evidence: { type: 'STRING', nullable: true },
+    // C-1130 T-1: an honest refusal from the closed list (APPROXIMATE_PATH_RULE) with its reason; empty otherwise
+    refusal_code: { type: 'STRING', nullable: true },
+    refusal_reason: { type: 'STRING', nullable: true },
   };
   if (batch) { properties.ref = { type: 'INTEGER' }; properties.lemma = { type: 'STRING' }; }
   const object = { type: 'OBJECT', properties, required: Object.keys(properties) };
@@ -1210,7 +1215,8 @@ Return JSON:
 Rules:
 - Ukrainian translations: natural learner-dictionary meanings, MAX ${input.max_variants}, most common sense first.
 - English translations: natural learner-dictionary meanings, MAX ${input.max_variants}, most common sense first.
-- AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
+- AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only when you cannot give a meaning honestly, and then fill refusal_code and refusal_reason.
+- ${APPROXIMATE_PATH_RULE}
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
 For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. ${HIGHLIGHT_RULE} For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD} SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.
@@ -1326,7 +1332,7 @@ the same part of speech as that item's own "pos". A noun translation must be
 a noun phrase (never an infinitive verb like "to mix"). An adjective/adverb
 translation must be an adjective/adverb, not a verb. If you are only
 confident about a different sense than the one matching that item's POS,
-return null/[] for that item instead of guessing.
+return null/[] for that item instead of guessing, with refusal_code ONLY_OTHER_POS_KNOWN.
 
 For Ukrainian translation of each item:
 - If "existing_english_translation" is not null, translate FROM that English
@@ -1368,7 +1374,8 @@ is not.
 
 Rules:
 - Ukrainian/English translations: natural learner-dictionary meanings, respect each item's own "max_variants" cap, most common sense first.
-- AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only if uncertain.
+- AI fallback must return exactly ONE equivalent for each requested language. Never add a second synonym or sense. Return [] only when you cannot give a meaning honestly, and then fill refusal_code and refusal_reason.
+- ${APPROXIMATE_PATH_RULE}
 - Preserve the exact definition: a period/phase is not a moment; a process is not a result.
 - When source context includes translation_constraints, obey them for translations AND example translation.
 For each requested example also return example_highlights_nb and example_highlights_uk: arrays of exact unique substrings of the respective sentences that realize the target word/expression. Include its inflected forms and pronoun slot realizations. ${HIGHLIGHT_RULE} For a discontinuous expression use separate fragments, excluding unrelated intervening words. Each fragment must start/end at word boundaries and occur exactly once. A target word repeated right next to itself (an intensifying «lyse lyse») is ONE fragment covering the whole repetition; the same in Ukrainian. Do not highlight the whole sentence unless the target itself is the whole sentence. Return [] when no example requested. SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD} SECOND TRANSLATION (C-1117-06): normally exactly one translation per language; never add a second one just to have two. Only when the card's own basis has ANOTHER ordinary sense (no label such as dated, dialectal, rare or specialist) that is clearly different from the main sense and a standard use worth learning, you may add a second translation in each language (same order in Ukrainian and English) that renders it, with its id as sense_refs[1]. Never two translations of one sense, never a sense of another source. In Ukrainian also use [] if the natural translation has no overt counterpart, such as an omitted copula; never alter a correct translation merely to create a highlight.

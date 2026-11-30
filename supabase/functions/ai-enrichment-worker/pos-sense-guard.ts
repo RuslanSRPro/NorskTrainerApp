@@ -5,7 +5,7 @@ import { proposalHighlights, highlightReview } from '../_shared/example-highligh
 import { basePos } from '../_shared/part-of-speech.ts';
 import { conceptLabel, isLabelItem, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
-import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE } from './main-sense-rules.ts';
+import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE, REFUSAL_CODES } from './main-sense-rules.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 // C-1123-27: since C-1122-12 an all-positive verdict with an EMPTY reason is accepted (the prompt asks the reason to
 // name what failed - on success the models often leave it empty). Every write / read gate of a word translation or
@@ -92,6 +92,10 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
   // D10 27.10.2026: names of the sub-articles (bare -> "bare seg"); used only
   // when the article itself has no explanation (source cascade, variant B)
   const subArticles: string[] = [];
+  // C-1130 T-2 (30.11.2026): the sub-articles' own explanations and examples. They describe the EXPRESSION, not this
+  // word; passed (only when the article itself has no explanation) as usage of the word inside expressions (frisk noun:
+  // only the name «på ny frisk» reached the AI, its explanation was dropped)
+  const subArticleUsage: SubArticleUsage[] = [];
   // C-1117-07: an explanation of only references ("jf." + article refs, or a bare article ref) is a "see also"
   // headword, never a meaning of this word
   // R3 (27.11.2026, agreed): only an explanation whose refs stand WITH a reference label ("jf." / "se" as a coded label,
@@ -133,6 +137,24 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
     const text = render(x, labels);
     return text && synonymOnly(x) ? `= ${text}` : text;
   };
+  // C-1130 T-2: own explanations and examples of ONE sub-article (nested sub-articles and "see also" refs are not read)
+  const subArticleUsageOf = (x: any, names: any[]): SubArticleUsage | null => {
+    const name = names.map((n) => typeof n === 'string' ? n : n?.lemma).find((v) => typeof v === 'string' && v.trim());
+    if (!name) return null;
+    const explanations: string[] = [];
+    const quotes: string[] = [];
+    const walk = (n: any) => {
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (!n || typeof n !== 'object' || n.type_ === 'sub_article') return;
+      if (n.type_ === 'explanation') { if (!referenceOnly(n)) { const t = render(n); if (t) explanations.push(t); } return; }
+      if (n.type_ === 'example') { const t = render(n.quote); if (t) quotes.push(t); return; }
+      walk(n.elements); walk(n.definitions);
+    };
+    walk(x.article?.body?.definitions);
+    const cut = (list: string[]) => [...new Set(list)].slice(0, SUB_ARTICLE_USAGE_LIMIT).map((t) => t.slice(0, 300));
+    if (!explanations.length && !quotes.length) return null;
+    return { expression: String(name).trim(), explanations: cut(explanations), examples: cut(quotes) };
+  };
   const visit = (x: any) => {
     if (Array.isArray(x)) { x.forEach(visit); return; }
     if (x && typeof x === 'object' && x.type_ === 'sub_article') {
@@ -142,6 +164,8 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
         const value = typeof name === 'string' ? name : typeof name?.lemma === 'string' ? name.lemma : null;
         if (value && value.trim()) subArticles.push(value.trim());
       }
+      const usage = subArticleUsageOf(x, names);
+      if (usage) subArticleUsage.push(usage);
       return;
     }
     if (!x || typeof x !== 'object') return;
@@ -210,9 +234,12 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
   if (!definitions.length) {
     // the code stays first (review marks match its start); sub-articles are appended
     const subs = [...new Set(subArticles)];
-    throw new Error(subs.length
+    const missingError = new Error(subs.length
       ? `SELECTED_ARTICLE_DEFINITION_MISSING; sub_articles=${JSON.stringify(subs)}`
       : 'SELECTED_ARTICLE_DEFINITION_MISSING');
+    // C-1130 T-2: the content travels with the error (the message, kept in the journal, stays as before)
+    if (subArticleUsage.length) (missingError as any).subArticleUsage = subArticleUsage.slice(0, SUB_ARTICLE_USAGE_LIMIT);
+    throw missingError;
   }
   const constraints = definitions.some(x => /tid da månen vokser/i.test(x))
     ? ['Translate the period of the waxing/growing moon, not the instant of new moon. Use an explicit phase/period translation.']
@@ -277,6 +304,12 @@ export function noArticleBlocker(evidence: any, pos: string | null,
 //   note       - 'ordbokene_article_without_explanation' (review rule below).
 // Without opts the context is exactly as before.
 export const ARTICLE_WITHOUT_EXPLANATION = 'ordbokene_article_without_explanation';
+// C-1130 T-2: an expression of the article and its own explanations / examples (usage of the word, not its meaning)
+export type SubArticleUsage = { expression: string; explanations: string[]; examples: string[] };
+export const SUB_ARTICLE_USAGE_LIMIT = 3;
+export const SUB_ARTICLE_USAGE_RULE = 'usage_in_expressions lists fixed EXPRESSIONS of this article with their own ' +
+  'dictionary explanations and examples. They are the meaning of the EXPRESSION, never a meaning of the word alone: use ' +
+  'them only as evidence of how this word is used. Never give an expression\'s meaning as the translation of the word.';
 export function noArticleContext(lemma: string, pos: string | null,
   sources: Record<string, string | null>,
   opts?: { allowEmpty?: boolean; step?: string; note?: string;
@@ -286,6 +319,8 @@ export function noArticleContext(lemma: string, pos: string | null,
     // no explanation; the completion check accepts this translation while
     // the card has exactly these articles (ai-review-binding.ts)
     articleIds?: string[]; subArticles?: string[]; publications?: PublicationProof[];
+    // C-1130 T-2: the sub-articles' own explanations / examples (usage of the word inside expressions)
+    subArticleUsage?: SubArticleUsage[];
     // C-1116-18 (G4): several source records of the part of speech - the AI must name the one it used
     senseChoiceRequired?: boolean;
     // C-1117-03: the sources whose list of senses was cut for the request size
@@ -299,10 +334,13 @@ export function noArticleContext(lemma: string, pos: string | null,
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0);
   if (!present.length && !opts?.allowEmpty) throw new Error('NO_ARTICLE_SOURCE_CONTEXT_MISSING');
   return JSON.stringify({ dictionary: null, article_id: null, basis: NO_ARTICLE_BASIS, lemma, pos,
-    definitions: [], examples: [], translation_constraints: opts?.subArticles?.length
+    definitions: [], examples: [], translation_constraints: opts?.subArticleUsage?.length
+      ? [SUB_ARTICLE_USAGE_RULE]
+      : opts?.subArticles?.length
       ? ["The listed sub-articles are separate expressions. Use their names only to identify the scope of this article. For the word itself use its own POS and eligible sources under the usual fallback policy."]
       : [],
     ...(opts?.subArticles?.length ? { ordbokene_sub_articles: opts.subArticles } : {}),
+    ...(opts?.subArticleUsage?.length ? { usage_in_expressions: opts.subArticleUsage } : {}),
     sources: Object.fromEntries(present),
     ...(opts?.publications?.length ? { publication_evidence: opts.publications } : {}),
     ...(opts?.step ? { basis_step: opts.step } : {}),
@@ -554,7 +592,18 @@ export function senseRefusalDiagnostic(input: ReviewInput): Record<string, unkno
     translation_counts: { uk: Array.isArray(input.answer?.translation_ua) ? input.answer.translation_ua.length : null,
       en: Array.isArray(input.answer?.translation_en) ? input.answer.translation_en.length : null },
     two_translations_allowed: twoTranslationsAllowed(source, input.answer),
+    // C-1130 T-1: the AI's own refusal (closed list; anything else is recorded as UNLISTED)
+    refusal: refusalOf(input.answer),
   };
+}
+
+// C-1130 T-1: the refusal the AI gave with an empty answer (null = none)
+export function refusalOf(answer: any): { code: string; reason: string } | null {
+  const raw = typeof answer?.refusal_code === 'string' ? answer.refusal_code.trim() : '';
+  if (!raw) return null;
+  const code = (REFUSAL_CODES as readonly string[]).includes(raw) ? raw : 'UNLISTED';
+  const reason = typeof answer?.refusal_reason === 'string' ? answer.refusal_reason.trim().slice(0, 300) : '';
+  return { code, reason };
 }
 
 // C-1117-30: the refusal codes that get the diagnostic above (words and expressions)
@@ -574,7 +623,9 @@ export function senseDiagnosticLine(reason: string, d: any): string {
     ? (offered ? ' (no translation returned although the basis offers senses)' : ' (no translation returned: no meaning source was offered, lemma and part of speech only)')
     : reason === 'AI_SINGLE_TRANSLATION_REQUIRED' && empty(d.translation_counts?.uk) && empty(d.translation_counts?.en)
     ? ' (no translation returned: the AI does not know the meaning)' : '';
-  return `${reason}${none}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
+  const refusal = d.refusal && typeof d.refusal === 'object' && d.refusal.code
+    ? ` [AI refusal ${d.refusal.code}${d.refusal.reason ? ` «${d.refusal.reason}»` : ''}]` : '';
+  return `${reason}${none}${refusal}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
     `; default ${d.default_main_sense ?? '-'}; uk ${d.translation_counts?.uk ?? '-'} ${quoted(d.translations?.uk)}` +
     `; en ${d.translation_counts?.en ?? '-'}; two allowed ${d.two_translations_allowed === true ? 'yes' : 'no'}`;
 }
@@ -843,7 +894,11 @@ This specific exception overrides the source-only requirement above. For those i
 not empty, check against those sources as above. When context.sources is empty, accept a translation only if
 it is a well-known, standard meaning of this Norwegian lemma used as exactly this POS. Reject a meaning that
 belongs to another POS of the same spelling (for example an adverb meaning for a verb), to another word or
-to an English look-alike, and reject when you are not sure.
+to an English look-alike, and reject when you are not sure. Reject a meaning derived from another part of speech of the
+same spelling (an adjective's quality made into a noun, a noun's object made into a verb) unless the context shows it for
+this part of speech. context.usage_in_expressions shows expressions of the article: reject a translation that renders an
+expression's meaning instead of the word's own meaning. The example must use the word as this part of speech in the same
+meaning as the translation, and its Ukrainian translation must render that same meaning.
 `
     : '';
   // D10 27.10.2026 (agreed): two-gender nouns, form in parentheses
