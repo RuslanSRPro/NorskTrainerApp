@@ -24,6 +24,9 @@ export const GATE_REVIEW_CODES: ReadonlySet<string> = new Set([
 export const ENRICHMENT_REVIEW_CODES: readonly string[] = [
   'AI_POS_SENSE_REVIEW_REJECTED',
   'AI_SINGLE_TRANSLATION_REQUIRED',
+  // C-1130 T-3 (30.11.2026): the AI returned no translation (was reported under AI_SINGLE_TRANSLATION_REQUIRED) -
+  // still a decision about one card, never a failure of the job
+  'AI_NO_TRANSLATION_RETURNED',
   'AI_REQUESTED_EXAMPLE_MISSING',
   'AI_SOURCE_PERIOD_CHANGED_TO_NEW_MOON',
   'pos_mismatch_filtered',

@@ -93,7 +93,8 @@ import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } 
 import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
-  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses } from './pos-sense-guard.ts';
+  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses,
+  noTranslationReturned } from './pos-sense-guard.ts';
 import { planKeptPairs, mainSenseRecord, selectOldPairs } from './main-sense-plan.ts';
 import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
@@ -1846,6 +1847,8 @@ async function writeAiResult(
   for (const field of ['translation_ua', 'translation_en'] as const) {
     if (missing.includes(field)) {
       const list = ai[field];
+      // C-1130 T-3: an empty answer has its own code (not a count problem)
+      if (noTranslationReturned(list)) throw new Error(`AI_NO_TRANSLATION_RETURNED: ${field}`);
       if (!Array.isArray(list) || list.length < 1 || list.length > (twoAllowed ? 2 : 1) ||
           list.some((x: unknown) => typeof x !== 'string' || !x.trim())) {
         throw new Error(`AI_SINGLE_TRANSLATION_REQUIRED: ${field}`);
@@ -3132,6 +3135,8 @@ async function markOldTranslationUnconfirmed(
 // judged, not the request). Transport/model failures are retried by the job.
 const REVIEW_RETRY_REASONS = new Set([
   'AI_POS_SENSE_REVIEW_REJECTED', 'AI_SINGLE_TRANSLATION_REQUIRED', 'AI_EXAMPLE_REVIEW_REJECTED',
+  // C-1130 T-3: an empty answer gets one more try with the reason, as before under the old code
+  'AI_NO_TRANSLATION_RETURNED',
   'AI_REQUESTED_EXAMPLE_MISSING', 'AI_SOURCE_PERIOD_CHANGED_TO_NEW_MOON', 'AI_EXAMPLE_HIGHLIGHTS_INVALID',
   // C-1116-18: one more try with the reason in the prompt
   'AI_SENSE_AMBIGUOUS', 'AI_SENSE_REF_UNKNOWN',

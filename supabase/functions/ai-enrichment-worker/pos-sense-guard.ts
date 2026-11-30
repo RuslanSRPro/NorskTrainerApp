@@ -559,7 +559,7 @@ export function senseRefusalDiagnostic(input: ReviewInput): Record<string, unkno
 
 // C-1117-30: the refusal codes that get the diagnostic above (words and expressions)
 export const SENSE_DIAGNOSTIC_REASONS = new Set(['AI_MAIN_SENSE_UNDETERMINED', 'AI_SENSE_REF_UNKNOWN', 'AI_SENSE_AMBIGUOUS',
-  'AI_SINGLE_TRANSLATION_REQUIRED']);
+  'AI_SINGLE_TRANSLATION_REQUIRED', 'AI_NO_TRANSLATION_RETURNED']);
 
 // C-1117-30: one line for the job journal / problem list (an expression has no refusal record of its own)
 export function senseDiagnosticLine(reason: string, d: any): string {
@@ -568,7 +568,11 @@ export function senseDiagnosticLine(reason: string, d: any): string {
   const quoted = (x: unknown) => Array.isArray(x) && x.length ? x.map((v) => `«${String(v)}»`).join(', ') : '-';
   // C-1119-02: an empty answer is the AI saying it does not know the meaning (the "≈" path allows it), not a count problem
   const empty = (c: unknown) => c === 0 || c === null || c === undefined;
-  const none = reason === 'AI_SINGLE_TRANSLATION_REQUIRED' && empty(d.translation_counts?.uk) && empty(d.translation_counts?.en)
+  // C-1130 T-3: the own code says whether the card offered the AI any meaning (senses / source records) at all
+  const offered = Array.isArray(d.allowed_refs) && d.allowed_refs.length > 0;
+  const none = reason === 'AI_NO_TRANSLATION_RETURNED'
+    ? (offered ? ' (no translation returned although the basis offers senses)' : ' (no translation returned: no meaning source was offered, lemma and part of speech only)')
+    : reason === 'AI_SINGLE_TRANSLATION_REQUIRED' && empty(d.translation_counts?.uk) && empty(d.translation_counts?.en)
     ? ' (no translation returned: the AI does not know the meaning)' : '';
   return `${reason}${none}: named ${list(d.proposed_sense_refs)}; allowed ${list(Array.isArray(d.allowed_refs) ? d.allowed_refs.slice(0, 6) : [])}` +
     `; default ${d.default_main_sense ?? '-'}; uk ${d.translation_counts?.uk ?? '-'} ${quoted(d.translations?.uk)}` +
@@ -628,6 +632,11 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
   return out;
 }
 
+// C-1130 T-3: an absent field, an empty list or a list of blank strings = no translation returned
+export function noTranslationReturned(list: unknown): boolean {
+  return list == null || (Array.isArray(list) && list.every((x) => typeof x === 'string' && !x.trim()));
+}
+
 export function sourceSenseError(input: ReviewInput): string | null {
   let source: any;
   try { source = JSON.parse(input.context); } catch { return 'AI_SOURCE_CONTEXT_INVALID'; }
@@ -639,6 +648,9 @@ export function sourceSenseError(input: ReviewInput): string | null {
       const list = input.answer?.[field];
       // C-1116-20 (G2): an expression with two or more own senses may get TWO translations, one per named sense
       const max = twoTranslationsAllowed(source, input.answer) ? 2 : 1;
+      // C-1130 T-3 (30.11.2026): nothing returned for a requested language is the AI not giving a meaning, not a count
+      // problem - its own code, so the problem list and the journal say what happened (frisk noun, 29.11)
+      if (noTranslationReturned(list)) return 'AI_NO_TRANSLATION_RETURNED';
       // C-1117-31 (a, agreed 18.11.2026): one translation is one meaning - several meanings listed in one line with ";"
       // («встановити; збудувати; підняти (ціни); …», kept by G7 for «å sette opp») count as several translations
       if (!Array.isArray(list) || list.length < 1 || list.length > max ||
