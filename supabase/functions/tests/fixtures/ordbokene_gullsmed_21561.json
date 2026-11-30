@@ -1,0 +1,93 @@
+{
+ "body": {
+  "definitions": [
+   {
+    "id": 3,
+    "type_": "definition",
+    "elements": [
+     {
+      "id": 2,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "id": "el",
+          "type_": "relation"
+         }
+        ],
+        "type_": "explanation",
+        "content": "person som bearbeider $ selger gjenstander av edle metaller"
+       },
+       {
+        "items": [
+         {
+          "id": "jf",
+          "type_": "relation"
+         },
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 33268,
+            "hgno": 0,
+            "lemma": "juveler",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 28079,
+          "definition_id": null
+         }
+        ],
+        "type_": "explanation",
+        "content": "$ $"
+       }
+      ]
+     },
+     {
+      "id": 4,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 43482,
+            "hgno": 0,
+            "lemma": "marihøne",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 37066,
+          "definition_id": null
+         }
+        ],
+        "type_": "explanation",
+        "content": "$"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "lemmas": [
+  {
+   "lemma": "gullsmed",
+   "paradigm_info": [
+    {
+     "to": null,
+     "tags": [
+      "NOUN",
+      "Masc"
+     ]
+    }
+   ]
+  }
+ ],
+ "dict_id": null,
+ "article_id": 21561,
+ "word_class": null
+}

@@ -1,0 +1,1599 @@
+{
+ "body": {
+  "definitions": [
+   {
+    "id": 5,
+    "type_": "definition",
+    "elements": [
+     {
+      "id": 2,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "legge over"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "skjule"
+       },
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 35411,
+            "hgno": 0,
+            "lemma": "kle",
+            "type_": "lemma"
+           },
+           {
+            "id": 35416,
+            "hgno": 2,
+            "lemma": "klede",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 30011,
+          "definition_id": 7,
+          "definition_order": 3
+         }
+        ],
+        "type_": "explanation",
+        "content": "$"
+       },
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 1141732,
+            "hgno": 0,
+            "lemma": "dekke til",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 111211,
+          "definition_id": null
+         }
+        ],
+        "type_": "explanation",
+        "content": "$"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke gulvet med tepper"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke plantene før vinteren"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "malingen dekker godt"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "området er dekket av skog"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "intro": {
+         "items": [],
+         "content": ""
+        },
+        "type_": "sub_article",
+        "lemmas": [
+         "dekke til"
+        ],
+        "article": {
+         "body": {
+          "definitions": [
+           {
+            "id": 2,
+            "type_": "definition",
+            "elements": [
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 69476,
+                  "hgno": 0,
+                  "lemma": "tildekke",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 60737,
+                "definition_id": null
+               }
+              ],
+              "type_": "explanation",
+              "content": "legge over, $"
+             },
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 35411,
+                  "hgno": 0,
+                  "lemma": "kle",
+                  "type_": "lemma"
+                 },
+                 {
+                  "id": 35416,
+                  "hgno": 2,
+                  "lemma": "klede",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 30011,
+                "definition_id": 7,
+                "definition_order": 3
+               }
+              ],
+              "type_": "explanation",
+              "content": "$"
+             },
+             {
+              "items": [],
+              "type_": "explanation",
+              "content": "skjule"
+             },
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 11249,
+                  "hgno": 2,
+                  "lemma": "dekke",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 9542,
+                "definition_id": 2,
+                "definition_order": 1
+               }
+              ],
+              "type_": "explanation",
+              "content": "$"
+             },
+             {
+              "quote": {
+               "items": [],
+               "content": "vinduene var dekket til med avispapir"
+              },
+              "type_": "example",
+              "explanation": {
+               "items": [],
+               "content": ""
+              }
+             },
+             {
+              "quote": {
+               "items": [],
+               "content": "dekke til håret"
+              },
+              "type_": "example",
+              "explanation": {
+               "items": [],
+               "content": ""
+              }
+             }
+            ]
+           }
+          ],
+          "pronunciation": []
+         },
+         "owner": "142",
+         "type_": "article",
+         "author": "142",
+         "lemmas": [
+          {
+           "id": 1141732,
+           "hgno": 0,
+           "lemma": "dekke til",
+           "type_": "lemma"
+          }
+         ],
+         "dict_id": "BM",
+         "updated": null,
+         "version": 2,
+         "frontpage": false,
+         "article_id": 111211,
+         "properties": {
+          "edit_state": "Eksisterende"
+         },
+         "word_class": "EXPR",
+         "article_type": "SUB_ARTICLE",
+         "latest_status": 8,
+         "referenced_by": [
+          {
+           "hgno": 2,
+           "art_id": 9542,
+           "word_form": "dekke"
+          },
+          {
+           "hgno": 0,
+           "art_id": 60737,
+           "word_form": "tildekke"
+          },
+          {
+           "hgno": 0,
+           "art_id": 132146,
+           "word_form": "tildekket"
+          },
+          {
+           "hgno": 0,
+           "art_id": 132042,
+           "word_form": "tildekking"
+          }
+         ]
+        },
+        "article_id": 111211
+       },
+       {
+        "intro": {
+         "items": [],
+         "content": ""
+        },
+        "type_": "sub_article",
+        "lemmas": [
+         "dekke inn"
+        ],
+        "article": {
+         "body": {
+          "definitions": [
+           {
+            "id": 2,
+            "type_": "definition",
+            "elements": [
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 36556,
+                  "hgno": 0,
+                  "lemma": "kompensere",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 31038,
+                "definition_id": null
+               }
+              ],
+              "type_": "explanation",
+              "content": "$ for"
+             },
+             {
+              "items": [],
+              "type_": "explanation",
+              "content": "betale"
+             },
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 1147258,
+                  "hgno": 0,
+                  "lemma": "dekke opp",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 101343,
+                "definition_id": 4,
+                "definition_order": 1
+               }
+              ],
+              "type_": "explanation",
+              "content": "$"
+             },
+             {
+              "quote": {
+               "items": [],
+               "content": "dekke inn det manglende beløpet"
+              },
+              "type_": "example",
+              "explanation": {
+               "items": [],
+               "content": ""
+              }
+             }
+            ]
+           }
+          ],
+          "pronunciation": []
+         },
+         "owner": "142",
+         "type_": "article",
+         "author": "142",
+         "lemmas": [
+          {
+           "id": 1144459,
+           "hgno": 0,
+           "lemma": "dekke inn",
+           "type_": "lemma"
+          }
+         ],
+         "dict_id": "BM",
+         "updated": null,
+         "version": 2,
+         "frontpage": false,
+         "article_id": 111210,
+         "properties": {
+          "edit_state": "Eksisterende"
+         },
+         "word_class": "EXPR",
+         "article_type": "SUB_ARTICLE",
+         "latest_status": 8,
+         "referenced_by": [
+          {
+           "hgno": 2,
+           "art_id": 9542,
+           "word_form": "dekke"
+          },
+          {
+           "hgno": 0,
+           "art_id": 101343,
+           "word_form": "dekke opp"
+          }
+         ]
+        },
+        "article_id": 111210
+       },
+       {
+        "intro": {
+         "items": [],
+         "content": ""
+        },
+        "type_": "sub_article",
+        "lemmas": [
+         "dekke opp"
+        ],
+        "article": {
+         "body": {
+          "definitions": [
+           {
+            "id": 3,
+            "type_": "definition",
+            "elements": [
+             {
+              "id": 4,
+              "type_": "definition",
+              "elements": [
+               {
+                "items": [
+                 {
+                  "type_": "article_ref",
+                  "lemmas": [
+                   {
+                    "id": 36556,
+                    "hgno": 0,
+                    "lemma": "kompensere",
+                    "type_": "lemma"
+                   }
+                  ],
+                  "article_id": 31038,
+                  "definition_id": null
+                 }
+                ],
+                "type_": "explanation",
+                "content": "$ for"
+               },
+               {
+                "items": [],
+                "type_": "explanation",
+                "content": "betale"
+               },
+               {
+                "items": [
+                 {
+                  "type_": "article_ref",
+                  "lemmas": [
+                   {
+                    "id": 1144459,
+                    "hgno": 0,
+                    "lemma": "dekke inn",
+                    "type_": "lemma"
+                   }
+                  ],
+                  "article_id": 111210,
+                  "definition_id": null
+                 }
+                ],
+                "type_": "explanation",
+                "content": "$"
+               },
+               {
+                "quote": {
+                 "items": [],
+                 "content": "dekke opp utgifter"
+                },
+                "type_": "example",
+                "explanation": {
+                 "items": [],
+                 "content": ""
+                }
+               }
+              ]
+             },
+             {
+              "id": 5,
+              "type_": "definition",
+              "elements": [
+               {
+                "items": [
+                 {
+                  "id": "i_idr",
+                  "type_": "domain"
+                 },
+                 {
+                  "id": "e_l",
+                  "type_": "entity"
+                 }
+                ],
+                "type_": "explanation",
+                "content": "$: holde seg nær en motspiller for å hindre denne i å få ballen $"
+               },
+               {
+                "quote": {
+                 "items": [],
+                 "content": "han var flink til å dekke opp spillerne på det andre laget"
+                },
+                "type_": "example",
+                "explanation": {
+                 "items": [],
+                 "content": ""
+                }
+               }
+              ]
+             }
+            ]
+           }
+          ],
+          "pronunciation": []
+         },
+         "owner": "162",
+         "type_": "article",
+         "author": "162",
+         "lemmas": [
+          {
+           "id": 1147258,
+           "hgno": 0,
+           "lemma": "dekke opp",
+           "type_": "lemma"
+          }
+         ],
+         "dict_id": "BM",
+         "updated": null,
+         "version": 2,
+         "frontpage": false,
+         "article_id": 101343,
+         "properties": {
+          "edit_state": "Eksisterende"
+         },
+         "word_class": "EXPR",
+         "article_type": "SUB_ARTICLE",
+         "latest_status": 8,
+         "referenced_by": [
+          {
+           "hgno": 2,
+           "art_id": 9542,
+           "word_form": "dekke"
+          },
+          {
+           "hgno": 0,
+           "art_id": 111210,
+           "word_form": "dekke inn"
+          },
+          {
+           "hgno": 0,
+           "art_id": 42374,
+           "word_form": "oppdekking"
+          },
+          {
+           "hgno": 0,
+           "art_id": 63724,
+           "word_form": "udekket"
+          }
+         ]
+        },
+        "article_id": 101343
+       },
+       {
+        "intro": {
+         "items": [],
+         "content": ""
+        },
+        "type_": "sub_article",
+        "lemmas": [
+         "komme til dekket bord"
+        ],
+        "article": {
+         "body": {
+          "definitions": [
+           {
+            "id": 2,
+            "type_": "definition",
+            "elements": [
+             {
+              "items": [
+               {
+                "id": "e_l",
+                "type_": "entity"
+               }
+              ],
+              "type_": "explanation",
+              "content": "komme til arbeid $ der alt er gjort ferdig på forhånd"
+             },
+             {
+              "items": [],
+              "type_": "explanation",
+              "content": "få alt tilrettelagt for seg"
+             }
+            ]
+           }
+          ],
+          "pronunciation": []
+         },
+         "owner": "162",
+         "type_": "article",
+         "author": "162",
+         "lemmas": [
+          {
+           "id": 1142712,
+           "hgno": 0,
+           "lemma": "komme til dekket bord",
+           "type_": "lemma"
+          }
+         ],
+         "dict_id": "BM",
+         "updated": null,
+         "version": 2,
+         "frontpage": false,
+         "article_id": 101341,
+         "properties": {
+          "edit_state": "Eksisterende"
+         },
+         "word_class": "EXPR",
+         "article_type": "SUB_ARTICLE",
+         "latest_status": 8,
+         "referenced_by": [
+          {
+           "hgno": 2,
+           "art_id": 7000,
+           "word_form": "bord"
+          },
+          {
+           "hgno": 2,
+           "art_id": 9542,
+           "word_form": "dekke"
+          }
+         ]
+        },
+        "article_id": 101341
+       },
+       {
+        "intro": {
+         "items": [],
+         "content": ""
+        },
+        "type_": "sub_article",
+        "lemmas": [
+         "dekke over"
+        ],
+        "article": {
+         "body": {
+          "definitions": [
+           {
+            "id": 2,
+            "type_": "definition",
+            "elements": [
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 61223,
+                  "hgno": 0,
+                  "lemma": "skjule",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 53108,
+                "definition_id": null
+               }
+              ],
+              "type_": "explanation",
+              "content": "$"
+             },
+             {
+              "items": [
+               {
+                "type_": "article_ref",
+                "lemmas": [
+                 {
+                  "id": 33710,
+                  "hgno": 0,
+                  "lemma": "kamuflere",
+                  "type_": "lemma"
+                 }
+                ],
+                "article_id": 28484,
+                "definition_id": null
+               }
+              ],
+              "type_": "explanation",
+              "content": "$"
+             },
+             {
+              "quote": {
+               "items": [],
+               "content": "dekke over problemene med et smil"
+              },
+              "type_": "example",
+              "explanation": {
+               "items": [],
+               "content": ""
+              }
+             }
+            ]
+           }
+          ],
+          "pronunciation": []
+         },
+         "owner": "162",
+         "type_": "article",
+         "author": "162",
+         "lemmas": [
+          {
+           "id": 1144501,
+           "hgno": 0,
+           "lemma": "dekke over",
+           "type_": "lemma"
+          }
+         ],
+         "dict_id": "BM",
+         "updated": null,
+         "version": 2,
+         "frontpage": false,
+         "article_id": 101342,
+         "properties": {
+          "edit_state": "Eksisterende"
+         },
+         "word_class": "EXPR",
+         "article_type": "SUB_ARTICLE",
+         "latest_status": 8,
+         "referenced_by": [
+          {
+           "hgno": 2,
+           "art_id": 9542,
+           "word_form": "dekke"
+          }
+         ]
+        },
+        "article_id": 101342
+       }
+      ]
+     },
+     {
+      "id": 8,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "gjøre et bord klart for måltid"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "sette fram tallerkener, glass, bestikk, duker og lignende"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke bordet"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke til jul"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "hvor mange har du dekket til?"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 9,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 75131,
+            "hgno": 0,
+            "lemma": "utligne",
+            "type_": "lemma"
+           },
+           {
+            "id": 75133,
+            "hgno": 0,
+            "lemma": "utlikne",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 65514,
+          "definition_id": 4,
+          "definition_order": 2
+         }
+        ],
+        "type_": "explanation",
+        "content": "være stor nok til å $ eller betale"
+       },
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 49563,
+            "hgno": 0,
+            "lemma": "oppfylle",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 42419,
+          "definition_id": 3,
+          "definition_order": 0
+         }
+        ],
+        "type_": "explanation",
+        "content": "$"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "få dekket et behov"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke selskapets utgifter"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke driftskostnadene"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 12,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 30567,
+            "hgno": 0,
+            "lemma": "identisk",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 25604,
+          "definition_id": null
+         },
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 36734,
+            "hgno": 0,
+            "lemma": "kongruent",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 31212,
+          "definition_id": null
+         }
+        ],
+        "type_": "explanation",
+        "content": "være $ eller $ med"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "tilsvare, være lik"
+       },
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 40944,
+            "hgno": 0,
+            "lemma": "likeverdig",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 35186,
+          "definition_id": null
+         }
+        ],
+        "type_": "explanation",
+        "content": "være $ med"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "de to trekantene dekker hverandre"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "definisjonen dekker ikke hele betydningen"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 13,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "type_": "article_ref",
+          "lemmas": [
+           {
+            "id": 64407,
+            "hgno": 2,
+            "lemma": "spenne",
+            "type_": "lemma"
+           }
+          ],
+          "article_id": 55965,
+          "definition_id": 7,
+          "definition_order": 5
+         }
+        ],
+        "type_": "explanation",
+        "content": "omfatte, $ om"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "gjelde"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke alle målene i læreplanen"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "serien dekker en periode på 500 år"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "legen skal dekke hele distriktet"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 14,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "id": "e_l",
+          "type_": "entity"
+         }
+        ],
+        "type_": "explanation",
+        "content": "verne mot angrep, mistanke $"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "beskytte"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke seg mot et eventuelt tap"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "moren lyver for å dekke sønnen"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekke seg bak flertallet"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 15,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "id": "el",
+          "type_": "relation"
+         }
+        ],
+        "type_": "explanation",
+        "content": "referere $ rapportere fra"
+       },
+       {
+        "items": [],
+        "type_": "explanation",
+        "content": "beskrive alt om"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "alle de store avisene dekket begivenheten"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": 16,
+      "type_": "definition",
+      "elements": [
+       {
+        "items": [
+         {
+          "id": "saerl",
+          "type_": "entity"
+         }
+        ],
+        "type_": "explanation",
+        "content": "om hund, $ i kommando: legge seg ned"
+       },
+       {
+        "quote": {
+         "items": [],
+         "content": "dekk!"
+        },
+        "type_": "example",
+        "explanation": {
+         "items": [],
+         "content": ""
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "lemmas": [
+  {
+   "id": 11249,
+   "hgno": 2,
+   "lemma": "dekke",
+   "split_inf": false,
+   "added_norm": false,
+   "final_lexeme": "dekke",
+   "paradigm_info": [
+    {
+     "to": null,
+     "from": "1996-01-01",
+     "tags": [
+      "VERB"
+     ],
+     "inflection": [
+      {
+       "tags": [
+        "Inf"
+       ],
+       "word_form": "dekke"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Pres"
+       ],
+       "word_form": "dekker"
+      },
+      {
+       "tags": [
+        "Inf",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Pres",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Past"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [
+        "<PerfPart>"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Neuter",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Masc/Fem",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Def",
+        "Sing"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Plur"
+       ],
+       "word_form": "dekka"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PresPart>"
+       ],
+       "word_form": "dekkende"
+      },
+      {
+       "tags": [
+        "Imp"
+       ],
+       "word_form": "dekk"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [],
+       "word_form": null
+      }
+     ],
+     "paradigm_id": 1,
+     "standardisation": "STANDARD",
+     "inflection_group": "VERB_regular"
+    },
+    {
+     "to": null,
+     "from": "1996-01-01",
+     "tags": [
+      "VERB"
+     ],
+     "inflection": [
+      {
+       "tags": [
+        "Inf"
+       ],
+       "word_form": "dekke"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Pres"
+       ],
+       "word_form": "dekker"
+      },
+      {
+       "tags": [
+        "Inf",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Pres",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Past"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "<PerfPart>"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Neuter",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Masc/Fem",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Def",
+        "Sing"
+       ],
+       "word_form": "dekkete"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Plur"
+       ],
+       "word_form": "dekkete"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PresPart>"
+       ],
+       "word_form": "dekkende"
+      },
+      {
+       "tags": [
+        "Imp"
+       ],
+       "word_form": "dekk"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [],
+       "word_form": null
+      }
+     ],
+     "paradigm_id": 6,
+     "standardisation": "STANDARD",
+     "inflection_group": "VERB_regular"
+    },
+    {
+     "to": null,
+     "from": "1996-01-01",
+     "tags": [
+      "VERB"
+     ],
+     "inflection": [
+      {
+       "tags": [
+        "Inf"
+       ],
+       "word_form": "dekke"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Pres"
+       ],
+       "word_form": "dekker"
+      },
+      {
+       "tags": [
+        "Inf",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Pres",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Past"
+       ],
+       "word_form": "dekte"
+      },
+      {
+       "tags": [
+        "<PerfPart>"
+       ],
+       "word_form": "dekt"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Neuter",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekt"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Masc/Fem",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekt"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Def",
+        "Sing"
+       ],
+       "word_form": "dekte"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Plur"
+       ],
+       "word_form": "dekte"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PresPart>"
+       ],
+       "word_form": "dekkende"
+      },
+      {
+       "tags": [
+        "Imp"
+       ],
+       "word_form": "dekk"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [],
+       "word_form": null
+      }
+     ],
+     "paradigm_id": 17,
+     "standardisation": "STANDARD",
+     "inflection_group": "VERB_regular"
+    },
+    {
+     "to": null,
+     "from": "1996-01-01",
+     "tags": [
+      "VERB"
+     ],
+     "inflection": [
+      {
+       "tags": [
+        "Inf"
+       ],
+       "word_form": "dekke"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Pres"
+       ],
+       "word_form": "dekker"
+      },
+      {
+       "tags": [
+        "Inf",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Pres",
+        "Pass"
+       ],
+       "word_form": "dekkes"
+      },
+      {
+       "tags": [
+        "Past"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "<PerfPart>"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Neuter",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Masc/Fem",
+        "Ind",
+        "Sing"
+       ],
+       "word_form": "dekket"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Def",
+        "Sing"
+       ],
+       "word_form": "dekkede"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PerfPart>",
+        "Plur"
+       ],
+       "word_form": "dekkede"
+      },
+      {
+       "tags": [
+        "Adj",
+        "<PresPart>"
+       ],
+       "word_form": "dekkende"
+      },
+      {
+       "tags": [
+        "Imp"
+       ],
+       "word_form": "dekk"
+      },
+      {
+       "tags": [],
+       "word_form": null
+      },
+      {
+       "tags": [],
+       "word_form": null
+      }
+     ],
+     "paradigm_id": 7,
+     "standardisation": "STANDARD",
+     "inflection_group": "VERB_regular"
+    }
+   ],
+   "inflection_class": "verb"
+  }
+ ],
+ "dict_id": null,
+ "article_id": 9542,
+ "word_class": null
+}

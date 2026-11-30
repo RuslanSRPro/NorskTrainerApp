@@ -26,7 +26,7 @@ import { selectR9Entries } from '../_shared/d10-lexin-r9.ts';
 import { cleanTranslationSenseGroups } from '../_shared/lexin-translation-text.ts';
 import { normalizeWord, planNaobHomographs, type NaobArticle } from '../_shared/d10-naob-forms.ts';
 import { loadNaobNounArticles } from '../naob-forms-worker/index.ts';
-import { conceptLabel } from '../_shared/ordbokene-concepts.ts';
+import { conceptLabel, isLabelItem } from '../_shared/ordbokene-concepts.ts';
 import {
   buildAuthoritativeDisplayGroups,
   normalizeNorwegian,
@@ -111,7 +111,7 @@ function renderNode(node: any): string | null {
     if (item?.type_ === 'usage' && typeof item.text === 'string') return item.text;
     // C-1117-08 (agreed 17.11.2026): a label is shown as its expansion from the concept snapshot (was removed, which
     // left a hole in the explanation); an unknown code is shown as it is
-    if (item?.type_ === 'entity') return conceptLabel(String(item.id ?? '')).text;
+    if (isLabelItem(item)) return conceptLabel(String(item.id ?? '')).text;
     unresolved = true;
     return '';
   }).replace(/\s+/g, ' ').replace(/^[\s:,;]+/, '').trim();

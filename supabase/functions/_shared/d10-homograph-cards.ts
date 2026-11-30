@@ -15,6 +15,7 @@
 // The comparison works on the Ordbøkene article JSON of BOTH articles, so
 // like is compared with like (all paradigms of the POS, every word form).
 
+import { conceptLabel, isLabelItem } from './ordbokene-concepts.ts';
 export type ParsedArticle = {
   articleId: number;
   hgno: number;
@@ -70,6 +71,12 @@ function collectExplanations(node: unknown, defs: string[], refs: number[]): voi
         return lemmas.map((l) => String(l.lemma ?? '')).join(' / ');
       }
       if (typeof item?.text === 'string') return item.text;
+      // C-1130: a label (type_ entity or relation) is read by the concept snapshot, as in the other readers.
+      // Was an empty hole («person som bearbeider  selger …», gullsmed 21561). An unknown code stays empty, as before.
+      if (isLabelItem(item) && typeof item.id === 'string') {
+        const label = conceptLabel(item.id);
+        if (label.role !== 'unknown') return label.text;
+      }
       return '';
     });
     const clean = normDef(text);

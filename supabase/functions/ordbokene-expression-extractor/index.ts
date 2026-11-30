@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { conceptLabel } from '../_shared/ordbokene-concepts.ts';
+import { conceptLabel, isLabelItem } from '../_shared/ordbokene-concepts.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -38,7 +38,7 @@ export function renderContent(node: any): string | null {
 
       // C-1117-08 (agreed 17.11.2026): a label is read by the concept snapshot (its expansion); an unknown code stays
       // visible as [code], as before. The original code stays in the saved payload of the sub-article.
-      if (item.type_ === 'entity') {
+      if (isLabelItem(item)) {
         if (typeof item.text === 'string') return item.text;
         const label = conceptLabel(String(item.id ?? ''));
         return label.role === 'unknown' ? `[${item.id}]` : label.text;
@@ -133,7 +133,7 @@ function referenceOnly(node: any): boolean {
   return typeof node?.content === 'string' && Array.isArray(node.items) && node.content.replace(/\$/g, '').trim() === '' &&
     node.items.some((i: any) => i?.type_ === 'article_ref') &&
     node.items.every((i: any) => i?.type_ === 'article_ref' ||
-      (i?.type_ === 'entity' && conceptLabel(String(i.id ?? '')).role === 'reference'));
+      (isLabelItem(i) && conceptLabel(String(i.id ?? '')).role === 'reference'));
 }
 
 // C-1117-08: the expression's OWN first explanation: a nested sub-article (an expression of this expression) is not

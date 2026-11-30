@@ -440,6 +440,15 @@ export const ORDBOKENE_CONCEPTS: Record<string, Concept> = {
 export type ConceptLabel = { code: string; text: string; role: ConceptRole | 'unknown'; restrictive?: boolean };
 
 // The label of one code: its text in the explanation (the expansion; an unknown code stays as its code) and purpose
+// C-1130 (30.11.2026): a label stands in an Ordbokene explanation either as type_ "entity" or as type_ "relation"
+// (el = eller, jf = jamfør, mots, sms_er, t_forsk_f - all in this snapshot). C-1117-07/08 taught the readers the
+// "entity" form only, so an explanation with a relation was dropped (gullsmed 21561 lost its goldsmith sense).
+// This is the one rule for every reader; each reader keeps its own policy for an unknown code.
+export function isLabelItem(item: unknown): item is { type_: 'entity' | 'relation'; id: unknown } {
+  const t = (item as { type_?: unknown } | null)?.type_;
+  return t === 'entity' || t === 'relation';
+}
+
 export function conceptLabel(code: string): ConceptLabel {
   const c = Object.prototype.hasOwnProperty.call(ORDBOKENE_CONCEPTS, code) ? ORDBOKENE_CONCEPTS[code] : null;
   if (!c) return { code, text: code, role: 'unknown' };

@@ -3,7 +3,7 @@ import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights, highlightReview } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
-import { conceptLabel, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
+import { conceptLabel, isLabelItem, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
 import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE } from './main-sense-rules.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
@@ -71,10 +71,10 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
         if (labels.length) return labels.join(' / ');
       }
       if (item?.type_ === 'usage' && typeof item.text === 'string') return item.text;
-      if (item?.type_ === 'entity' && item.id === 'mots') return 'motsatt';
+      if (isLabelItem(item) && item.id === 'mots') return 'motsatt';
       // C-1117-07 (decided 17.11.2026): a label is read by the concept snapshot instead of dropping the explanation;
       // an unknown code stays as its code (reported, the sense is not chosen automatically)
-      if (item?.type_ === 'entity' && typeof item.id === 'string' && item.id) {
+      if (isLabelItem(item) && typeof item.id === 'string' && item.id) {
         const label = conceptLabel(item.id);
         labels?.push(label);
         return label.text;
@@ -102,7 +102,7 @@ export function articleContext(article: any, id: string, lemma: string, pos: str
   const onlyRefs = (x: any): boolean => typeof x?.content === 'string' && Array.isArray(x.items) &&
     x.items.some((i: any) => i?.type_ === 'article_ref');
   const referenceLabel = (i: any): boolean =>
-    i?.type_ === 'entity' && typeof i.id === 'string' && conceptLabel(i.id).role === 'reference';
+    isLabelItem(i) && typeof i.id === 'string' && conceptLabel(i.id).role === 'reference';
   const referenceOnly = (x: any): boolean => onlyRefs(x) && (
     (x.content.replace(/\$/g, '').trim() === '' && x.items.some(referenceLabel) &&
       x.items.every((i: any) => i?.type_ === 'article_ref' || referenceLabel(i))) ||

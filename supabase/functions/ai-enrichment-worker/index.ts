@@ -1,4 +1,3 @@
-import { duplicateContent, duplicateTranslationProposal, duplicateExampleProposal } from './duplicate-content.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { reviewRefusalDetail } from './review-refusal-detail.ts';
 import { latestExpressionCheck } from './expression-source-check.ts';
@@ -2721,8 +2720,10 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
   // numbers with both languages present -> the rank-1 pair alone goes to the review (797: 452 expressions were skipped);
   // no English row -> null (a new translation, as before)
   const own = selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
-  if (own) return { ...own, borrowedFrom: undefined as string | undefined };
-  return duplicateTranslationProposal(await duplicateContent(supabase, candidate), oldSenseRef);
+  // C-1130 (30.11.2026): only the card's OWN old pair. The content of a hidden duplicate card is not offered to the
+  // main card any more (C-1129 M179 removed): another card's data is never a basis. No own pair -> null -> a new
+  // translation from the card's own sources, exactly as before C-1129.
+  return own ? { ...own, borrowedFrom: undefined as string | undefined } : null;
 }
 
 // C-1117-36 (agreed 18.11.2026): the card's old AI example with its reviewed highlights (null = none usable). It is
@@ -2737,7 +2738,8 @@ async function existingAiExample(supabase: ReturnType<typeof createEnrichmentCli
   const row = data?.length === 1 ? data[0] : null;
   const answer = row ? oldAiExamplePair(row) : null;
   if (answer && row) return { ...answer, stored: { id: row.id, updatedAt: row.updated_at } };
-  return duplicateExampleProposal(await duplicateContent(supabase, candidate));
+  // C-1130: no example of a hidden duplicate card (C-1129 M179 removed); no own old example -> a new one, as before
+  return null;
 }
 
 async function recordOldExampleReview(
