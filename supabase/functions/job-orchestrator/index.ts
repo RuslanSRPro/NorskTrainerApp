@@ -993,6 +993,18 @@ serve(sourceHandler(async (req) => {
           }
         }
 
+        // C-1129 M181: prove identity after R8/R9 bindings, before enrichment. Fresh checks for a redirected input
+        // stay in its existing job slot; no new stage-2 candidates or child jobs.
+        const identity = await rpcOrThrow<{ ok: boolean; recheck_items_added: number; has_more: boolean }>(
+          'd10_prepare_job_identity_v2', { p_job_id: jobId, p_limit: 40 });
+        if (!identity?.ok) throw new Error('IDENTITY_PREPARATION_FAILED');
+        if (identity.recheck_items_added > 0 || identity.has_more) {
+          processedJobs.push({ job_id: jobId, orchestrator_incomplete: true,
+            identity_rechecks: identity.recheck_items_added, identity_has_more: identity.has_more,
+            enrichment_pending: false });
+          continue;
+        }
+
         // C-1113-14: family injection and the homograph step have run in this call -> the job may be skipped again
         if (job.summary?.family_post_steps_pending === true) {
           await supabase.rpc('append_job_summary_field', {

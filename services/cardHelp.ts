@@ -5,6 +5,7 @@ import { createCardHelpCache } from './cardHelpCache';
 import type { DefinitionRow } from './definitionText';
 import type { ServerRatingDetail } from './serverStars';
 export type HelpContext = {
+  translation_help?: Array<{ lang: string; value: string; source: string; step: string | null; provider: string | null; gloss: string | null; entry: string | null; sense: string | null; others: string[] }>;
   analysis?: { started_at: string; kind: string } | null;
   expression_source?: 'NAOB' | 'Ordbøkene' | null;
   expression_sources?: string[] | null;

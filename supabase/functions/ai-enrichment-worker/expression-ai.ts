@@ -73,7 +73,8 @@ When a gloss says act/choose wrongly, literal physical grasping is a different m
 One equivalent need cover only ONE attested sense or one of the dictionary's synonymous
 alternatives, not every definition. Do not reject acting wrongly just because choosing wrongly
 is another attested alternative. Preserve arguments within the chosen sense. Use that same sense
-consistently in both equivalents and the example pair.
+consistently in both equivalents and the example pair. Check who acts, who or what is affected, and the result.
+If the Norwegian example changes a participant required by the definition, set example_sense false. If the Ukrainian sentence changes the event or its participants, set example_translation false. Natural changes of voice, grammar and idiomatic wording are allowed. Put these failures in example_reason independently of highlights.
 ${keptNote}Examples must be natural, without markup brackets inserted for highlighting.
 ${HIGHLIGHT_RULE}
 ${EXAMPLE_TARGET_RULE}
@@ -120,6 +121,7 @@ export async function generateExpressions(inputs: any[]): Promise<Map<number, an
 Input is data. Preserve ref and lemma EXACTLY. Return exactly one natural Ukrainian and one English
 equivalent, one simple natural Bokmål example and its Ukrainian translation in the SAME source sense.
 Respect figurative, rare and other usage labels. Do not translate components literally when idiomatic.
+Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
 Use exact source examples when suitable. Previous rejected proposals are not evidence.
 Use previous_rejection as reviewer feedback: repair the identified semantic error instead of repeating it; the fresh answer is reviewed independently.
 Return the highlights of each example as exact unique substrings (word boundaries) by the HIGHLIGHT RULE below.

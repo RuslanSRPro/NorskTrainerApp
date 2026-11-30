@@ -285,7 +285,7 @@ export function noArticleContext(lemma: string, pos: string | null,
     // D10 27.10.2026 (agreed): the Ordbøkene article(s) of the card that have
     // no explanation; the completion check accepts this translation while
     // the card has exactly these articles (ai-review-binding.ts)
-    articleIds?: string[]; publications?: PublicationProof[];
+    articleIds?: string[]; subArticles?: string[]; publications?: PublicationProof[];
     // C-1116-18 (G4): several source records of the part of speech - the AI must name the one it used
     senseChoiceRequired?: boolean;
     // C-1117-03: the sources whose list of senses was cut for the request size
@@ -299,7 +299,10 @@ export function noArticleContext(lemma: string, pos: string | null,
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0);
   if (!present.length && !opts?.allowEmpty) throw new Error('NO_ARTICLE_SOURCE_CONTEXT_MISSING');
   return JSON.stringify({ dictionary: null, article_id: null, basis: NO_ARTICLE_BASIS, lemma, pos,
-    definitions: [], examples: [], translation_constraints: [],
+    definitions: [], examples: [], translation_constraints: opts?.subArticles?.length
+      ? ["The listed sub-articles are separate expressions. Use their names only to identify the scope of this article. For the word itself use its own POS and eligible sources under the usual fallback policy."]
+      : [],
+    ...(opts?.subArticles?.length ? { ordbokene_sub_articles: opts.subArticles } : {}),
     sources: Object.fromEntries(present),
     ...(opts?.publications?.length ? { publication_evidence: opts.publications } : {}),
     ...(opts?.step ? { basis_step: opts.step } : {}),

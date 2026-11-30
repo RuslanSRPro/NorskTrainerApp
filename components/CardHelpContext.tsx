@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Text,View } from 'react-native';
 import { useCardHelp, hasCardHelpFailed } from '@/services/cardHelp';
 import { levelInfo } from '@/components/LevelBadge';
@@ -7,6 +8,7 @@ import { levelInfo } from '@/components/LevelBadge';
 export function CardHelpContext({entityId,lang,enabled,styles,part}:{
   entityId?:string|null;lang:string;enabled:boolean;styles:any;part?:'main'|'frequency';
 }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const help=useCardHelp(entityId);
   const value=help?.context??null;
   const failed=hasCardHelpFailed(entityId);
@@ -55,5 +57,24 @@ export function CardHelpContext({entityId,lang,enabled,styles,part}:{
         {f.check_needed?<Text style={styles.definitionItem}>{tr('Джерела розходяться — варто перевірити','Sources disagree — worth checking','Kildene spriker — bør sjekkes')}</Text>:null}
       </View>;
     })()}
+    {showFrequency && value?.translation_help?.length ? <View style={styles.definitionBox}>
+      <Text style={styles.sectionTitle}>{tr('Підстава перекладу','Translation basis','Oversettelsesgrunnlag')}</Text>
+      {value.translation_help.map(row => {
+        const ai = row.source === 'ai_fallback';
+        const source = ai ? tr('ШІ','AI','KI') : row.source === 'lexin' ? 'Lexin' :
+          row.source === 'manual_verified' ? tr('Перевірено вручну','Manually verified','Manuelt kontrollert') : row.source;
+        const basis = row.gloss || (row.step === 'none' ? tr('≈ Лема й частина мови','≈ Lemma and part of speech','≈ Oppslagsord og ordklasse') :
+          ai && !row.provider ? tr('Підставу не записано','Basis unavailable','Grunnlag ikke registrert') : null);
+        return <View key={row.lang}>
+          <Text style={styles.definitionItem}>{row.lang.toUpperCase()} · {row.value}</Text>
+          <Text style={styles.definitionItem}>{[source,row.provider,basis,row.sense || row.entry].filter(Boolean).join(' · ')}</Text>
+          {expandedId === entityId && row.others?.length ? <Text style={styles.definitionItem}>{row.others.join(' · ')}</Text> : null}
+        </View>;
+      })}
+      {value.translation_help.some(r => r.others?.length) ? <Text accessibilityRole="button" style={styles.definitionItem}
+        onPress={() => setExpandedId(expandedId === entityId ? null : entityId ?? null)}>
+        {expandedId === entityId ? tr('Згорнути','Show less','Vis mindre') : tr('Інші переклади Lexin','Other Lexin translations','Andre Lexin-oversettelser')}
+      </Text> : null}
+    </View> : null}
   </>;
 }

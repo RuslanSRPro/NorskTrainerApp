@@ -763,13 +763,12 @@ serve(async (req) => {
           });
 
           if (ukrIdi?.text?.trim()) {
-            const parsedUkrIdi = parseIdiomText(ukrIdi.text);
             const entryIdForRow = ukrIdi.id ?? entryId;
             translations.push({
               lexeme_id: expressionId ? null : lexemeId,
               expression_id: expressionId,
               language_code: 'uk',
-              translation: cleanTranslationText(parsedUkrIdi.expressionText),
+              translation: cleanTranslationText(ukrIdi.text),
               translation_type: expressionId ? 'expression_primary' : 'primary',
               translation_rank: 0,
               sense_rank: 1,
@@ -783,13 +782,12 @@ serve(async (req) => {
           }
 
           if (bIdi?.text?.trim()) {
-            const parsedBIdi = parseIdiomText(bIdi.text);
             const entryIdForRow = bIdi.id ?? entryId;
             translations.push({
               lexeme_id: expressionId ? null : lexemeId,
               expression_id: expressionId,
               language_code: 'en',
-              translation: cleanTranslationText(parsedBIdi.expressionText),
+              translation: cleanTranslationText(bIdi.text),
               translation_type: expressionId ? 'expression_primary' : 'primary',
               translation_rank: 0,
               sense_rank: 1,

@@ -1,3 +1,4 @@
+import { normalizeTier, TIER_COLORS, TIER_RANK } from '../services/verification';
 import { formatVariantLemma } from '../supabase/functions/_shared/expression-variants';
 import { variantTitleNodes } from './VariantLemmaText';
 import { HighlightedExample } from './HighlightedExample';
@@ -695,6 +696,21 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
 
   // (RPC issued above, in parallel; candidateExpressionsError already
   // logged above.)
+  const linkedIds = [...new Set<string>((candidateExpressions ?? []).map((row: any) =>
+    normalizeText(row.lexeme_id)).filter(Boolean))];
+  const linkedTiers = new Map<string, ReturnType<typeof normalizeTier>>();
+  for (let offset = 0; offset < linkedIds.length; offset += 100) {
+    const { data: cards, error } = await supabase.from('lexemes')
+      .select('id, verification_tier').eq('dictionary_status', 'active')
+      .in('id', linkedIds.slice(offset, offset + 100));
+    if (error) throw error;
+    for (const card of cards ?? []) {
+      if (card.verification_tier && Object.prototype.hasOwnProperty.call(TIER_RANK, card.verification_tier)) {
+        linkedTiers.set(card.id, normalizeTier(card.verification_tier));
+      }
+    }
+  }
+
   const candidateRelations: RelatedItem[] = ((candidateExpressions ?? []) as any[])
     .map((row, index) => {
       const id = normalizeText(row.id);
@@ -711,8 +727,12 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
       // ФИКС: та же защита по статусу, что и для ready-веток.
       if (isDeletedOrObsoleteStatus((row as any).status)) return null;
 
+      const linkedId = normalizeText(row.lexeme_id);
+      const tier = linkedTiers.get(linkedId);
+      const confirmed = tier !== undefined && TIER_RANK[tier] >= TIER_RANK.usage_evidence;
       return {
-        id: `candidate-${id}`,
+        id: confirmed ? linkedId : `candidate-${id}`,
+        accentColor: tier ? TIER_COLORS[tier].dot : undefined,
         lemma: expressionLemma,
         expressionId: id,
         translation_ua: normalizeText(row.translation_uk),
@@ -729,8 +749,8 @@ async function fetchLexeme360(effectiveId: string, requestedId: string): Promise
         semantic_shift_score: 0,
         learner_value_score: 0,
         source_system: 'expression_catalog',
-        status: 'candidate',
-        canOpen: false,
+        status: confirmed ? 'ready' : 'candidate',
+        canOpen: confirmed,
         canAdd: false,
         sourceLabel: normalizeText(row.verification_reason) === 'linked_to_verified_lexeme'
           ? 'Knyttet til verifisert oppslagsord'

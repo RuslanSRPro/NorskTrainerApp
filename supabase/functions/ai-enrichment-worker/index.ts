@@ -1,3 +1,4 @@
+import { duplicateContent, duplicateTranslationProposal, duplicateExampleProposal } from './duplicate-content.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { reviewRefusalDetail } from './review-refusal-detail.ts';
 import { latestExpressionCheck } from './expression-source-check.ts';
@@ -830,7 +831,7 @@ async function definitionMissingContext(
   let articleIds: string[] | undefined;
   try { articleIds = [selectedArticle(candidate.verificationEvidence, candidate.pos)]; } catch { throwIfSourceDeferred(); articleIds = undefined; }
   candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
-    { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds,
+    { allowEmpty: true, step: evidenceStep, note: ARTICLE_WITHOUT_EXPLANATION, naobChoice, articleIds, subArticles,
       ...(fallback && fallback.available.length > 1 ? { cascadeChoice: { chosen: fallback.reason, offered: fallback.available } } : {}),
       ...(senseChoiceRequired ? { senseChoiceRequired: true } : {}),
       // C-1117-05: the step that gave the sources is the basis (NAOB / Lexin); Wiktionary only is no basis
@@ -2719,19 +2720,49 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
   // C-1127 (27.11.2026, agreed): selectOldPairs - a bound pair as before; two rows without sense addresses or unequal
   // numbers with both languages present -> the rank-1 pair alone goes to the review (797: 452 expressions were skipped);
   // no English row -> null (a new translation, as before)
-  return selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
+  const own = selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
+  if (own) return { ...own, borrowedFrom: undefined as string | undefined };
+  return duplicateTranslationProposal(await duplicateContent(supabase, candidate), oldSenseRef);
 }
 
 // C-1117-36 (agreed 18.11.2026): the card's old AI example with its reviewed highlights (null = none usable). It is
 // reviewed together with the old translation (one review call, cheaper than a new generation); kept when approved.
 async function existingAiExample(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate):
-  Promise<{ example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[] } | null> {
+  Promise<{ example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[]; stored: { id: string; updatedAt: string }; borrowedFrom?: string } | null> {
   const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   const { data, error } = await supabase.from('entity_examples')
-    .select('example_text, translation_uk, enrichment_evidence')
+    .select('id, updated_at, example_text, translation_uk, enrichment_evidence')
     .eq(column, candidate.id).eq('language_code', 'nb').eq('source', AI_SOURCE).limit(2);
-  if (error || !data || data.length !== 1) return null;
-  return oldAiExamplePair(data[0]);
+  if (error) return null;
+  const row = data?.length === 1 ? data[0] : null;
+  const answer = row ? oldAiExamplePair(row) : null;
+  if (answer && row) return { ...answer, stored: { id: row.id, updatedAt: row.updated_at } };
+  return duplicateExampleProposal(await duplicateContent(supabase, candidate));
+}
+
+async function recordOldExampleReview(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  old: NonNullable<Awaited<ReturnType<typeof existingAiExample>>>,
+  candidate: EntityCandidate,
+  decision: string | null | undefined,
+  errors: Record<string, unknown>[],
+  verdict: Record<string, unknown> | null | undefined = candidate.qualityDiagnostic,
+): Promise<void> {
+  // A main-card verdict must never rewrite the hidden card's historical review.
+  if (old.borrowedFrom) return;
+  const diagnostic = verdict as any;
+  const rejected = decision != null && diagnostic?.stage === 'model_review' &&
+    diagnostic.identity_matches === true && diagnostic.example_supported === false;
+  console.info('ai-enrichment-worker: old example review', {
+    card: candidate.id, example: old.stored.id, decision, rejected,
+    reason: diagnostic?.reason ?? null,
+  });
+  if (!rejected) return;
+  const { error } = await supabase.rpc('d10_mark_old_word_example_rejected_v1', {
+    p_id: old.stored.id, p_updated_at: old.stored.updatedAt,
+    p_lexeme_id: candidate.id, p_reason: String(diagnostic.reason ?? '').slice(0, 800),
+  });
+  if (error) errors.push({ id: candidate.id, error: 'OLD_EXAMPLE_REJECTION_WRITE_FAILED' });
 }
 
 async function reviewExistingTranslations(
@@ -2741,14 +2772,23 @@ async function reviewExistingTranslations(
   errors: Record<string, unknown>[],
 ): Promise<void> {
   const eligible: Array<{ p: typeof pending[number]; old: { uk: any[]; en: any[] }; answer: Record<string, unknown>;
-    reviewed: string[] }> = [];
+    reviewed: string[]; oldExample: Awaited<ReturnType<typeof existingAiExample>> }> = [];
+  const examplesToReview: Array<{
+    candidate: EntityCandidate;
+    old: NonNullable<Awaited<ReturnType<typeof existingAiExample>>>;
+  }> = [];
   for (const p of pending) {
     const c = p.candidate;
     if (!c.revalidateAi || c.diagnoseOnly || !c.selectedContext) continue;
     if (!p.missing.includes('translation_ua') || !p.missing.includes('translation_en')) continue;
     try {
+      const oldExample = p.missing.includes('example') && c.kind === 'lexeme'
+        ? await existingAiExample(supabase, c) : null;
+      const queueExample = () => {
+        if (oldExample) examplesToReview.push({ candidate: c, old: oldExample });
+      };
       const old = await existingAiTranslations(supabase, c);
-      if (!old) continue;
+      if (!old) { queueExample(); continue; }
       // R2 (27.11.2026): the old pairs against the expected main sense of today's basis BEFORE the review: kept,
       // reordered (both languages bound to the same senses) or made new (expected sense missing / binding unproven)
       let source: any = null;
@@ -2756,22 +2796,43 @@ async function reviewExistingTranslations(
       const plan = planKeptPairs(source,
         old.uk.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })),
         old.en.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })));
-      if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; continue; }
+      if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; queueExample(); continue; }
       c.g7Outcome = plan.action === 'reorder' ? 'reordered' : old.rank1Only ? 'kept:rank1_of_unbound_rows' : 'kept';
       // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
       // parentheses (rule: always); otherwise a new translation is made (bok II «бук» -> «бук (дерево)»)
       if (c.kind === 'lexeme' && (await loadHomographSiblings(supabase, c)).length &&
-          [...old.uk, ...old.en].some((r: any) => !hasClarification(r?.translation))) continue;
+          [...old.uk, ...old.en].some((r: any) => !hasClarification(r?.translation))) {
+        queueExample();
+        continue;
+      }
       // C-1117-36: the old example goes into the same review when an example is asked
-      const oldExample = p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
-      eligible.push({ p, old, reviewed: oldExample ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
+      const example = c.kind === 'lexeme' ? oldExample :
+        p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
+      eligible.push({ p, old, oldExample: example, reviewed: example ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
         answer: { lemma: c.lemma, kept_translation: true,
+        ...(old.borrowedFrom ? { duplicate_content_origin: old.borrowedFrom } : {}),
         sense_refs: plan.senseRefs,
         translation_ua: plan.uk,
         translation_en: plan.en,
-        ...(oldExample ? { kept_example: true, ...oldExample } : {}) } });
+        ...(example ? { kept_example: true, example_nb: example.example_nb, example_translation_ua: example.example_translation_ua,
+          example_highlights_nb: example.example_highlights_nb, example_highlights_uk: example.example_highlights_uk } : {}) } });
     } catch (e) { throwIfSourceDeferred();
       errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
+    }
+  }
+  if (examplesToReview.length) {
+    try {
+      const diagnostics = new Map<number, Record<string, unknown>>();
+      const results = await reviewAll(examplesToReview.map(({ candidate, old }, ref) => {
+        const { stored, ...pair } = old;
+        return { ref, lemma: candidate.lemma, pos: candidate.pos, context: candidate.selectedContext!,
+          missing: ['example'], answer: { lemma: candidate.lemma, kept_example: true, ...pair } };
+      }), undefined, (ref, evidence) => { diagnostics.set(ref, evidence); });
+      for (const [ref, { candidate, old }] of examplesToReview.entries()) {
+        await recordOldExampleReview(supabase, old, candidate, results.get(ref), errors, diagnostics.get(ref) ?? null);
+      }
+    } catch (error) { throwIfSourceDeferred();
+      errors.push({ error: `OLD_EXAMPLE_REVIEW_FAILED: ${safeStringify(error)}` });
     }
   }
   if (!eligible.length) return;
@@ -2781,6 +2842,11 @@ async function reviewExistingTranslations(
         context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
       (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; });
+    for (const [ref, x] of eligible.entries()) {
+      if (x.p.candidate.kind === 'lexeme' && x.oldExample) {
+        await recordOldExampleReview(supabase, x.oldExample, x.p.candidate, decisions.get(ref), errors);
+      }
+    }
     // C-1117-36: the old example failed but the translation may still be good -> the translation alone is reviewed
     // again (as before C-1117-36); the example is then made new
     const again = eligible.map((x, ref) => ({ x, ref })).filter(({ x, ref }) => x.reviewed.includes('example') &&
@@ -2795,7 +2861,7 @@ async function reviewExistingTranslations(
           context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
         (i, evidence) => { again[i].x.p.candidate.qualityReview = evidence; },
         (i, evidence) => { again[i].x.p.candidate.qualityDiagnostic = evidence; });
-      again.forEach(({ ref }, i) => decisions.set(ref, second.get(i) ?? 'AI_POS_SENSE_REVIEW_MISSING'));
+      again.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
     }
   } catch (e) { throwIfSourceDeferred();
     // the review itself failed: nothing is decided about the old translation, generation goes on as before
@@ -2905,7 +2971,7 @@ async function anchorExampleToCardTranslation(
   processed: Record<string, unknown>[],
   errors: Record<string, unknown>[],
 ): Promise<void> {
-  const eligible: Array<{ p: typeof pending[number]; answer: Record<string, unknown> }> = [];
+  const eligible: Array<{ p: typeof pending[number]; oldExample: NonNullable<Awaited<ReturnType<typeof existingAiExample>>>; answer: Record<string, unknown> }> = [];
   for (const p of pending) {
     const c = p.candidate;
     if (c.diagnoseOnly || !c.selectedContext || c.keptTranslation) continue;
@@ -2917,7 +2983,10 @@ async function anchorExampleToCardTranslation(
       c.selectedContext = withKeptSense(c.selectedContext, [t.uk], t.en ? [t.en] : []);
       // in the audit the old AI example does not count as present; it is reviewed with the card's translation first
       const oldExample = c.revalidateAi ? await existingAiExample(supabase, c) : null;
-      if (oldExample) eligible.push({ p, answer: withCardTranslation({ lemma: c.lemma, kept_example: true, ...oldExample }, p) });
+      if (oldExample) {
+        const { stored, ...pair } = oldExample;
+        eligible.push({ p, oldExample, answer: withCardTranslation({ lemma: c.lemma, kept_example: true, ...pair }, p) });
+      }
     } catch (e) { throwIfSourceDeferred();
       errors.push({ id: c.id, lemma: c.lemma, error: `CARD_TRANSLATION_ANCHOR: ${safeStringify(e)}` });
     }
@@ -2936,8 +3005,11 @@ async function anchorExampleToCardTranslation(
     return;
   }
   for (let ref = 0; ref < eligible.length; ref++) {
-    const { p, answer } = eligible[ref];
+    const { p, answer, oldExample } = eligible[ref];
     const c = p.candidate;
+    if (c.kind === 'lexeme') {
+      await recordOldExampleReview(supabase, oldExample, c, decisions.get(ref), errors);
+    }
     if (decisions.get(ref) === null) {
       try {
         let keptAnswer: any = answer;
