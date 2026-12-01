@@ -1145,7 +1145,7 @@ async function callGeminiSingle(input: {
   const ukrainianInstruction = input.existing_english_translation
     ? `
 For Ukrainian translation:
-- Translate from this existing English meaning, not directly from Norwegian:
+- Translate the selected main sense of the Norwegian own basis. English is a hint, never a replacement for that basis:
   "${input.existing_english_translation}"
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
@@ -1153,7 +1153,7 @@ For Ukrainian translation:
     : `
 For Ukrainian translation:
 - No English meaning is available.
-- Translate directly from Norwegian lemma/display form.
+- Translate from the selected own Norwegian basis; use the lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `;
@@ -1335,9 +1335,9 @@ confident about a different sense than the one matching that item's POS,
 return null/[] for that item instead of guessing, with refusal_code ONLY_OTHER_POS_KNOWN.
 
 For Ukrainian translation of each item:
-- If "existing_english_translation" is not null, translate FROM that English
-  meaning, not directly from Norwegian.
-- If it is null, translate directly from the Norwegian lemma/display_form.
+- Translate the selected main sense of the own Norwegian basis. If "existing_english_translation" is present, it is a hint to check against that basis, never a replacement for it.
+- A retained other-language translation in the context must express the same main sense. If they conflict, return an honest refusal rather than borrowing its sense.
+- Without a usable definition, use lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - Each item has its own "max_variants" field — return AT MOST that many
   meanings for THAT item specifically, most common first. Different items
@@ -1441,7 +1441,11 @@ function maxVariantsFor(kind: EntityKind): number {
 // C-1117-06: the cap given to the AI for a word: 2 when its own basis offers a second sense, otherwise as before
 function maxVariantsForCandidate(candidate: { kind: EntityKind; selectedContext?: string | null }): number {
   if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return maxVariantsFor(candidate.kind);
-  try { return secondTranslationPossible(JSON.parse(candidate.selectedContext)) ? 2 : maxVariantsFor(candidate.kind); }
+  try {
+    const context = JSON.parse(candidate.selectedContext);
+    if (context.kept_english_translation || context.kept_ukrainian_translation) return 1;
+    return secondTranslationPossible(context) ? 2 : maxVariantsFor(candidate.kind);
+  }
   catch { throwIfSourceDeferred(); return maxVariantsFor(candidate.kind); }
 }
 
@@ -1654,7 +1658,7 @@ function translationRows(
           ? 'AI fallback without an Ordbøkene article: from part of speech and NAOB/Lexin/Wiktionary context (low reliability, review suggested)'
           : isUk
           ? params.existingEnglishTranslation
-            ? 'AI fallback: translated Ukrainian from existing English meaning'
+            ? 'AI fallback: own-basis Ukrainian translation with English hint'
             : 'AI fallback: translated Ukrainian directly from Norwegian'
           : 'AI fallback: no authoritative English primary translation found',
         updated_at: new Date().toISOString(),
@@ -2270,7 +2274,7 @@ async function processCandidatesBatch(
           needs_review_fields: needsReview.length > 0 ? needsReview : undefined,
           would_call_ai: true,
           ai_provider: AI_PROVIDER,
-          ukrainian_strategy: existingEnglishTranslation ? 'en_to_uk' : 'nb_to_uk',
+          ukrainian_strategy: existingEnglishTranslation ? 'own_basis_with_english_hint' : 'nb_to_uk',
           existing_english_translation: existingEnglishTranslation,
           has_naob_context: candidate.naobContext != null,
           has_lexin_context: candidate.lexinContext != null,
@@ -2300,6 +2304,7 @@ async function processCandidatesBatch(
         });
         continue;
       }
+      await attachRetainedLanguage(supabase, candidate, requested);
       candidate.selectedContext = withUsageContext(candidate.selectedContext, candidate.usageContext);
       await withPreviousMainSense(supabase, candidate);
       pending.push({ candidate, missing: requested, needsReview, existingEnglishTranslation });
@@ -2951,6 +2956,26 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
 // (withKeptSense + keptTranslation); (2) in the audit the card's old AI example is reviewed together with that
 // translation first (cheaper than a generation) and kept when approved; otherwise a new example is made for that
 // translation. A dictionary translation is never replaced because of an example.
+// C-1201-01: use the displayed main translation of the other language, not an arbitrary Lexin row.
+// Applies to both the batch pipeline and the single-card endpoint; no source rows are overwritten.
+async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichmentClient>,
+  candidate: EntityCandidate, missing: string[]): Promise<void> {
+  if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return;
+  const uk = missing.includes('translation_ua'), en = missing.includes('translation_en');
+  if (uk === en) return;
+  const { data, error } = await supabase.rpc('d10_card_translation_basis_v1', { p_lexeme_ids: [candidate.id] });
+  if (error) throw new Error(`RETAINED_LANGUAGE_READ_FAILED: ${error.message}`);
+  const retained = (data ?? []).find((row: any) => row.language_code === (uk ? 'en' : 'uk'));
+  if (!retained?.value?.trim()) return;
+  const context = JSON.parse(candidate.selectedContext);
+  context[uk ? 'kept_english_translation' : 'kept_ukrainian_translation'] = retained.value.trim();
+  context.retained_language_basis = { language: retained.language_code, source: retained.source,
+    entry_id: retained.entry_id, sense_ref: retained.sense_ref };
+  context.translation_constraints = [...(context.translation_constraints ?? []),
+    'The requested and retained other-language translations must express the same selected main sense of the own basis. The retained language is not authority overriding that basis. Return one translation, never an unpaired second sense.'];
+  candidate.selectedContext = JSON.stringify(context);
+}
+
 async function currentCardTranslation(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate):
   Promise<{ uk: string; en: string | null; senseRef: string | null } | null> {
   // C-1123-48: the translation the card SHOWS, from the same rule as the shown example (d10_card_translation_basis_v1:
@@ -3142,6 +3167,7 @@ async function markOldTranslationUnconfirmed(
 // judged, not the request). Transport/model failures are retried by the job.
 const REVIEW_RETRY_REASONS = new Set([
   'AI_POS_SENSE_REVIEW_REJECTED', 'AI_SINGLE_TRANSLATION_REQUIRED', 'AI_EXAMPLE_REVIEW_REJECTED',
+  'AI_EXISTING_LANGUAGE_SENSE_MISMATCH',
   // C-1130 T-3: an empty answer gets one more try with the reason, as before under the old code
   'AI_NO_TRANSLATION_RETURNED',
   'AI_REQUESTED_EXAMPLE_MISSING', 'AI_SOURCE_PERIOD_CHANGED_TO_NEW_MOON', 'AI_EXAMPLE_HIGHLIGHTS_INVALID',
@@ -3197,7 +3223,7 @@ async function processSingleCandidate(
       needs_review_fields: needsReview.length > 0 ? needsReview : undefined,
       would_call_ai: true,
       ai_provider: AI_PROVIDER,
-      ukrainian_strategy: existingEnglishTranslation ? 'en_to_uk' : 'nb_to_uk',
+      ukrainian_strategy: existingEnglishTranslation ? 'own_basis_with_english_hint' : 'nb_to_uk',
       existing_english_translation: existingEnglishTranslation,
       has_naob_context: candidate.naobContext != null,
       has_lexin_context: candidate.lexinContext != null,
@@ -3216,6 +3242,7 @@ async function processSingleCandidate(
         needs_review_fields: needsReview.length > 0 ? needsReview : undefined };
     }
   }
+  await attachRetainedLanguage(supabase, candidate, missing);
   await attachGenderRules(supabase, [{ candidate, missing }]);
   if (candidate.kind === 'expression') await loadExpressionContext(supabase, candidate);
   await attachExampleSourceContext(supabase, [{ candidate, missing }]);

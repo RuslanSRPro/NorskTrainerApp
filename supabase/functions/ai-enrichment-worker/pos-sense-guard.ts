@@ -586,6 +586,11 @@ export function senseRefusalDiagnostic(input: ReviewInput): Record<string, unkno
     basis_kind: basis.kind,
     basis_source: source?.basis_source ?? (Array.isArray(source?.senses) && source.senses.length ? 'article' : null),
     article_id: source?.article_id ?? null,
+    // Confirmed articles without a gloss are evidence of identity, not invented senses.
+    article_without_explanation_ids: source?.article_without_explanation_ids ?? [],
+    usage_in_expressions: Array.isArray(source?.usage_in_expressions) ? source.usage_in_expressions.slice(0, 8).map((x: any) => ({
+      expression: x.expression, explanations: (x.explanations ?? []).slice(0, 3), examples: (x.examples ?? []).slice(0, 2) })) : [],
+    basis_note: source?.basis_note ?? null,
     translations: { uk: Array.isArray(input.answer?.translation_ua) ? input.answer.translation_ua.slice(0, 2) : null,
       en: Array.isArray(input.answer?.translation_en) ? input.answer.translation_en.slice(0, 2) : null },
     // C-1117-30: how many translations the AI returned (AI_SINGLE_TRANSLATION_REQUIRED: none, or more than allowed)
@@ -698,7 +703,8 @@ export function sourceSenseError(input: ReviewInput): string | null {
     if (field === 'translation_en' || field === 'translation_ua') {
       const list = input.answer?.[field];
       // C-1116-20 (G2): an expression with two or more own senses may get TWO translations, one per named sense
-      const max = twoTranslationsAllowed(source, input.answer) ? 2 : 1;
+      const max = source.kept_english_translation || source.kept_ukrainian_translation
+        ? 1 : twoTranslationsAllowed(source, input.answer) ? 2 : 1;
       // C-1130 T-3 (30.11.2026): nothing returned for a requested language is the AI not giving a meaning, not a count
       // problem - its own code, so the problem list and the journal say what happened (frisk noun, 29.11)
       if (noTranslationReturned(list)) return 'AI_NO_TRANSLATION_RETURNED';
@@ -816,6 +822,15 @@ export function exampleFormError(input: ReviewInput): string | null {
     : null;
 }
 
+export function unchangedFormCheck(input: ReviewInput): 'supported' | 'unsupported' | 'not_applicable' {
+  if (!input.missing.includes('example') || !INVARIABLE_POS.has(basePos(input.pos) ?? '')) return 'not_applicable';
+  const tokens: string[] = norm(input.answer?.example_nb).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const lemmaTokens: string[] = norm(input.lemma).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const present = lemmaTokens.length > 0 && tokens.some((_, i) =>
+    lemmaTokens.every((token, j) => tokens[i + j] === token));
+  return present && exampleFormError(input) === null ? 'supported' : 'unsupported';
+}
+
 export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<number, string | null> {
   const decisions = new Map<number, string | null>();
   const rows = Array.isArray(parsed) ? parsed : [];
@@ -826,7 +841,11 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
     // cannot reject a good example; the example must still match this card and its current sense.
     const wantsTranslation = input.missing.some(f => f === 'translation_ua' || f === 'translation_en');
     const wantsExample = input.missing.includes('example');
-    const translationOk = !wantsTranslation || row?.translation_supported === true;
+    let source: any = {};
+    try { source = JSON.parse(input.context); } catch { /* sourceSenseError reports invalid JSON below */ }
+    const pairRequired = wantsTranslation && Boolean(source.kept_english_translation || source.kept_ukrainian_translation);
+    const translationOk = !wantsTranslation || (row?.translation_supported === true &&
+      (!pairRequired || row?.language_pair_supported === true));
     const exampleOk = !wantsExample || (row?.example_supported === true &&
       row?.target_realized === true && row?.form_supported === true);
     const valid = matches.length === 1 && row?.lemma === input.lemma && row?.pos === input.pos &&
@@ -839,7 +858,9 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
       Array.isArray(input.missing) && input.missing.includes('example') &&
       input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en');
     const decision = sourceSenseError(input) ??
-      (valid ? null : exampleOnly ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_POS_SENSE_REVIEW_REJECTED');
+      (pairRequired && matches.length === 1 && row?.language_pair_supported === false
+        ? 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH'
+        : valid ? null : exampleOnly ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_POS_SENSE_REVIEW_REJECTED');
     // C-1116-11: an approved answer whose example uses another word than the invariable lemma -> example rejection
     // (the translation is kept by the translation-only pass, as for any example rejection)
     decisions.set(input.ref, decision === null && exampleFormError(input) ? 'AI_EXAMPLE_REVIEW_REJECTED' : decision);
@@ -869,7 +890,7 @@ export async function reviewGenerated(inputs: ReviewInput[],
         example_highlights_uk: Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk.slice(0, 8) : null,
       } } : {}) });
   }
-  const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input) }));
+  const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input), unchanged_form_check: unchangedFormCheck(input) }));
   if (!eligible.length) return reviewDecisions(inputs, []);
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
@@ -976,11 +997,14 @@ Do not require identical grammatical categories across languages when a natural 
 uses a different construction, but reject a meaning borrowed from another Norwegian POS.
 Empty requested translations or example are unsupported; missing is preferable to guessing.
 Return a JSON array with exactly one {ref, lemma, pos, translation_supported: boolean,
-example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
+example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, language_pair_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
 translation_supported: every requested translation is correct for the attested sense (judge it without the example).
 True when neither translation_ua nor translation_en is requested; never demand an unrequested translation.
 highlights_supported: both highlight arrays correctly mark the target in the fixed example texts.
 target_realized and form_supported are true when no example is requested. Keep the target/form checks separate from example_supported; code combines them.
+unchanged_form_check reports an independent literal form check only, NOT a POS or semantic approval. A supported unchanged form sets form_supported=true; still judge example_supported for the actual POS and sense.
+For adverb, preposition, conjunction, subjunction and interjection, absence of an inflection table is NOT evidence of an unsupported form. The exact lemma itself is a supported unchanged form. Still reject a different word, a different POS use, or the wrong sense through the respective checks.
+When context.kept_english_translation or context.kept_ukrainian_translation exists, language_pair_supported must be true only when the requested translation and the retained other language express the SAME selected main sense. Treat English as a candidate to check against the own basis, never as authority overriding that basis. If they conflict, set language_pair_supported and translation_supported false and name the conflict. Otherwise language_pair_supported is true.
 example_supported: ONLY the requested Norwegian example and its Ukrainian translation are correct;
 true when no example was requested. A highlight problem never sets translation_supported or example_supported false. supported must equal translation_supported AND example_supported.
 The reason must name what failed: the translation, the example sense, the example translation or the highlights. A decision is an AI review, not source verification.
@@ -994,7 +1018,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
-      supported: { type: 'boolean' }, reason: { type: 'string' } }) } }), 'word_review');
+      language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' } }) } }), 'word_review');
     parsed = result?.items;
   } else {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -1007,9 +1031,9 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
               properties: {
                 ref: { type: 'INTEGER' }, lemma: { type: 'STRING' },
                 pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
-                example_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
+                example_supported: { type: 'BOOLEAN' }, language_pair_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
-              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'supported', 'reason'],
+              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'language_pair_supported', 'supported', 'reason'],
             },
           },
         } }),
@@ -1054,6 +1078,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
         // C-1123-38: the other flags too (a refusal with an approving reason was unexplained: target / form / highlights)
         target_realized: typeof row?.target_realized === 'boolean' ? row.target_realized : null,
         form_supported: typeof row?.form_supported === 'boolean' ? row.form_supported : null,
+        language_pair_supported: typeof row?.language_pair_supported === 'boolean' ? row.language_pair_supported : null,
         highlights_supported: typeof row?.highlights_supported === 'boolean' ? row.highlights_supported : null,
         example_target: exampleTargetEvidence(input) });
     }
@@ -1061,6 +1086,8 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
       const row = parsed.find((x: any) => x.ref === input.ref);
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
         provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: acceptedReviewReason(row.reason),
+        ...(JSON.parse(input.context).kept_english_translation || JSON.parse(input.context).kept_ukrainian_translation
+          ? { language_pair_supported: row.language_pair_supported === true } : {}),
         example_target:exampleTargetEvidence(input),
         highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported,
           { code_error: targetHighlightError(input), model_verdict: row.highlights_supported, model_reason: row.reason }),

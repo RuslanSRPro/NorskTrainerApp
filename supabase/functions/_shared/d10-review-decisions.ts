@@ -23,6 +23,7 @@ export const GATE_REVIEW_CODES: ReadonlySet<string> = new Set([
 // (15.10 / 17.10.2026); the last two are added on 25.10.2026.
 export const ENRICHMENT_REVIEW_CODES: readonly string[] = [
   'AI_POS_SENSE_REVIEW_REJECTED',
+  'AI_EXISTING_LANGUAGE_SENSE_MISMATCH', // retained language belongs to another sense; decision about one card
   'AI_SINGLE_TRANSLATION_REQUIRED',
   // C-1130 T-3 (30.11.2026): the AI returned no translation (was reported under AI_SINGLE_TRANSLATION_REQUIRED) -
   // still a decision about one card, never a failure of the job

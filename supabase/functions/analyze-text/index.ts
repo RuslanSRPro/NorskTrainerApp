@@ -338,7 +338,8 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
     addExpression(row);
   }
 
-  // 2. Expression catalog entries already linked to lexemes.
+  // 2. Linked expressions, plus own Ordbøkene sub-articles awaiting their first card.
+  // C-1201-01: recognition must precede card creation; admission still verifies the whole unit.
   // ФИКС (22.08.2026): ГЛАВНОЕ место сегодняшнего бага — было 1743 строки
   // без пагинации, PostgREST обрезал до ~1000. См. заголовочный комментарий
   // файла для полного разбора последствий (осиротевшие expression_id).
@@ -353,7 +354,7 @@ async function loadExpressions(): Promise<Map<string, ExpressionRow>> {
         expression_subtype,
         verification_status
       `)
-      .not('lexeme_id', 'is', null)
+      .or('lexeme_id.not.is.null,ordbokene_status.eq.sub_article')
       .order('id', { ascending: true })
       .range(from, to);
   });
