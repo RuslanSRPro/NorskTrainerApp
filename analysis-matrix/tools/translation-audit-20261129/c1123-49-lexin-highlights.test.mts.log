@@ -1,0 +1,6 @@
+running 2 tests from ./supabase/functions/tests/c1123-49-lexin-highlights.test.mts
+Lexin sentence translated by AI: the highlight inside ai_translation is used (nb and uk) ... ok (2ms)
+same checks: another text or a not accepted review is not coloured; the top level still wins ... ok (361µs)
+
+ok | 2 passed | 0 failed (13ms)
+

@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/independent-highlights.test.mts
+approved texts survive invalid highlight syntax as explicitly pending ... ok (2ms)
+semantic expression approval is independent of highlight rejection ... ok (632µs)
+repair changes only fragments, text and translations remain fixed ... ok (389µs)
+
+ok | 3 passed | 0 failed (13ms)
+

@@ -1,0 +1,11 @@
+running 7 tests from ./supabase/functions/tests/r5-lexin-carried-check.test.mts
+the card translation is part of the context, with the rendering rule ... ok (267ms)
+same review context (keys in another order) -> nothing to review again ... ok (223ms)
+the card translation changed (R2) or the review saw no card translation -> reviewed as a candidate ... ok (700µs)
+not carried (written in this analysis, older version, no AI) -> not this check ... ok (246µs)
+the candidate answer is the existing pair with its reviewed highlights ... ok (22ms)
+the carry drops the check of an earlier analysis (each analysis checks again) ... ok (135ms)
+run twice: after a re-review under today's context the next analysis finds the same context ... ok (316µs)
+
+ok | 7 passed | 0 failed (661ms)
+

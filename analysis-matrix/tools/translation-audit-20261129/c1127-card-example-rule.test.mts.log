@@ -1,0 +1,12 @@
+running 8 tests from ./supabase/functions/tests/c1127-card-example-rule.test.mts
+a translated example of unknown sense is not "present": it is a candidate for the review ... ok (2ms)
+a Lexin pair of another sense is neither present nor a candidate (the card gets its own example) ... ok (302µs)
+an accepted check makes the pair present; a refused one never comes back as a candidate ... ok (172µs)
+own Lexin sentence without translation: step 12 translates it, no AI example (words only) ... ok (145µs)
+in the audit an AI example of the card's sense is reviewed again (as before), outside it counts ... ok (198µs)
+the stored check is bound to the pair and to the card translation and sense; no verdict stores nothing ... ok (7ms)
+the Lexin rewrite carries the check of an unchanged pair, drops it when the Ukrainian sentence changed ... ok (966µs)
+an old AI example without a review record is reviewed too (empty highlights), not replaced unseen ... ok (270µs)
+
+ok | 8 passed | 0 failed (21ms)
+

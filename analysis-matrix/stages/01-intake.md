@@ -111,3 +111,4 @@ D1, D4, D5, D13 (сеть 360), W9.
 - 2026-11-22 C-1122-08 (M097): discover own expression source record. Проверка: real source fixtures verified.
 - 2026-11-22 C-1122-14 (M103): catalog alternatives stay whole. Проверка: 3 parser regressions.
 - 2026-11-26 C-1123-49 (M156): разбор текста — концы предложений, однобуквенные слова (i, ø, å), проверка глагола по точной форме; слово без контекста сохраняет все известные части речи. Проверка: тесты c1123-49.
+- 2026-12-01 C-1201-01 (M187): Recognize own sub-article before its card exists. Проверка: parser tests; publication separately M193. [запись добавлена 01.12 по матрице]

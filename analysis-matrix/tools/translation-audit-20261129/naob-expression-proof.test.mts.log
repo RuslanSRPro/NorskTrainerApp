@@ -1,0 +1,2 @@
+error: Specifier not found in cache: "https://esm.sh/@supabase/auth-js@2.112.4/denonext/auth-js.mjs", --cached-only is specified.
+    at https://esm.sh/@supabase/supabase-js@2.112.4:2:8

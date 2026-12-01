@@ -1,0 +1,11 @@
+running 7 tests from ./supabase/functions/tests/r4-expression-senses.test.mts
+two Ordbokene explanations: two sense records, the first is the expected main sense ... ok (45ms)
+references stay when the order of the explanations changes ... ok (885µs)
+one explanation (the 1160): the context is exactly as before - no sense records ... ok (626µs)
+NAOB: a restrictive label is not the main sense; labels kept as usage ... ok (56ms)
+a new answer without a sense is named by code; an answer naming the 2nd sense is refused ... ok (1ms)
+G7: an old unaddressed translation is put to the review as the expected sense (not refused for the format) ... ok (1ms)
+the written rows carry the sense address of the explanation ... ok (1ms)
+
+ok | 7 passed | 0 failed (118ms)
+

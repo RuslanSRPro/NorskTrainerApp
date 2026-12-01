@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/c1123-47-lexin-ai-carry.test.mts
+current review version: unchanged sentence (case / spaces ignored) keeps the translation and its record ... ok (2ms)
+older review version: not kept, queued for a re-check of the existing translation ... ok (377µs)
+Lexin's own pair wins; a changed sentence, a non-AI translation and a rejection are not carried ... ok (348µs)
+
+ok | 3 passed | 0 failed (13ms)
+

@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/ordbokene-expression-snapshot.test.mts
+fresh own article supplies own definitions/examples and optional initial å ... ok (333ms)
+changed snapshot is rejected ... ok (346ms)
+another expression cannot borrow the article ... ok (663µs)
+
+ok | 3 passed | 0 failed (691ms)
+

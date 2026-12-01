@@ -1,0 +1,114 @@
+[
+  {
+    "suite": "translation-fallback-binding.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\translation-fallback-binding.test.mts"
+  },
+  {
+    "suite": "source-check-state.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\source-check-state.test.mts"
+  },
+  {
+    "suite": "second-translation.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\second-translation.test.mts"
+  },
+  {
+    "suite": "r5-lexin-carried-check.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r5-lexin-carried-check.test.mts"
+  },
+  {
+    "suite": "r4-expression-senses.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r4-expression-senses.test.mts"
+  },
+  {
+    "suite": "r3-reference-senses.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r3-reference-senses.test.mts"
+  },
+  {
+    "suite": "r2-main-sense-plan.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r2-main-sense-plan.test.mts"
+  },
+  {
+    "suite": "ordbokene-expression-snapshot.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\ordbokene-expression-snapshot.test.mts"
+  },
+  {
+    "suite": "naob-expression-proof.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\naob-expression-proof.test.mts"
+  },
+  {
+    "suite": "main-sense.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\main-sense.test.mts"
+  },
+  {
+    "suite": "main-sense-ai.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\main-sense-ai.test.mts"
+  },
+  {
+    "suite": "lexin-order.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-order.test.mts"
+  },
+  {
+    "suite": "lexin-new-format-forms.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-new-format-forms.test.mts"
+  },
+  {
+    "suite": "lexin-idiom-pairs.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-idiom-pairs.test.mts"
+  },
+  {
+    "suite": "lexin-check-english.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-check-english.test.mts"
+  },
+  {
+    "suite": "independent-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\independent-highlights.test.mts"
+  },
+  {
+    "suite": "homograph-scope.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\homograph-scope.test.mts"
+  },
+  {
+    "suite": "example-pair-completeness.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\example-pair-completeness.test.mts"
+  },
+  {
+    "suite": "example-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\example-highlights.test.mts"
+  },
+  {
+    "suite": "accepted-example.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\accepted-example.test.mts"
+  },
+  {
+    "suite": "c1127-card-example-rule.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1127-card-example-rule.test.mts"
+  },
+  {
+    "suite": "c1123-49-lexin-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-49-lexin-highlights.test.mts"
+  },
+  {
+    "suite": "c1123-47-lexin-ai-carry.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-47-lexin-ai-carry.test.mts"
+  },
+  {
+    "suite": "c1123-35-card-translation-anchor.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-35-card-translation-anchor.test.mts"
+  },
+  {
+    "suite": "c1123-31-expression-variants.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-31-expression-variants.test.mts"
+  },
+  {
+    "suite": "expression-quality.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-quality.test.mts"
+  },
+  {
+    "suite": "expression-g2.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-g2.test.mts"
+  },
+  {
+    "suite": "expression-source-check.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-source-check.test.mts"
+  }
+]

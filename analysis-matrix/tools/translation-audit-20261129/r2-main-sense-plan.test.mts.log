@@ -1,0 +1,20 @@
+running 16 tests from ./supabase/functions/tests/r2-main-sense-plan.test.mts
+ordered basis: the expected sense is the first ordinary sense, never the previous choice ... ok (2ms)
+nå-shaped: the expected sense is the old SECOND pair, both languages bound -> reorder ... ok (47ms)
+reorder needs EN bound too: an EN row in another order is matched by its sense, an EN row without one regenerates ... ok (604µs)
+korrespondanse-shaped: the expected sense is not among the old rows -> regenerate (no mechanical :4 -> :2) ... ok (364µs)
+first pair already the expected sense -> keep, unchanged ... ok (413µs)
+an old single row without a sense address is not invalidated by the format change -> keep (review decides) ... ok (376µs)
+ordered basis with every sense blocked -> no expected sense, a reason, no fallback to the previous choice ... ok (363µs)
+single-definition expression (the 1160): nothing to decide, kept, record without a blocking reason ... ok (297µs)
+G7 kept answer naming another sense than expected is refused; the reordered answer passes ... ok (862µs)
+run twice: after a reorder (or a regeneration for the expected sense) the second run keeps the pair ... ok (31ms)
+unordered basis (two NAOB articles) keeps a valid previous choice; a stale one gives no expected sense ... ok (948µs)
+R8 record: expected, accepted, offered, g7 outcome ... ok (439µs)
+keep branch pairs EN by address too: UK [1, 2] with EN [2, 1] -> EN reordered to [1, 2] (external review 27.11) ... ok (312µs)
+keep branch: EN naming other senses than UK -> not proven, new translation; EN without addresses -> as before ... ok (345µs)
+old rows: bound pairs as before; unbound two rows or unequal numbers -> the rank-1 pair; no English -> null ... ok (499µs)
+the rank-1 pair is reviewed as the expected sense; UK and EN addressed to different senses regenerate ... ok (398µs)
+
+ok | 16 passed | 0 failed (247ms)
+

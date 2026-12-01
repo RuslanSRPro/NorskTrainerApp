@@ -30,6 +30,13 @@ C-1110-07, C-1111-09.
 - 2026-11-18 C-1117-32/33 (M075, M068): справка — `expression_sources`, при открытии старая копия убирается. Проверка: временная база; нужна сборка.
 - 2026-11-26 C-1123-45: get_job_problem_items_v1 — уточнены lexeme_id / reason (ошибка C-1123-30); правило D39.
 - 2026-11-27 R1/R9 (M159): учёт прогона — состав активных карточек на старте, списки слов из него, отчёт и сводка по каждой карточке. Миграция 20261127100000; отчёт различает исходы перенесённых переводов (20261127110000).
+- 2026-12-01 C-1201-02 (M194): Extra untranslated examples remain visible. Проверка: historical SQL rollback+52 tests; policy superseded M195. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-03 (M195): One required translated example; unused spare is information. Проверка: 115 Node tests and SQL rollback. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-03 (M196): Job-bound refusal and immutable job diagnostic. Проверка: SQL history isolation rollback; Node tests. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-04 (M200): Optional training of reference cards; default off. Проверка: 29 Node tests; changed files have no TS diagnostics. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-04 (M201): Rejected spare is information once own main pair accepted. Проверка: two SQL rollback suites; Node regressions. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-05 (M205): Word AI call timeout 40 s; late-written translation clears a timeout problem. Проверка: suites unchanged; SQL anchors tested locally. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-05 (M206): Reference cards: translation required and missing translation shown. Проверка: suites unchanged; SQL anchors tested locally. [запись добавлена 01.12 по матрице]
 
 ## Три списка проблем в приложении — откуда данные [проверено по коду 12.11]
 | Где | Источник | Что входит | Чего нет |

@@ -81,3 +81,18 @@ C-1110-01, C-1110-10, C-1111-01, -02, -03, -08, -11.
 - 2026-11-27 R8 выражения (M169): main_sense и в строках перевода выражений. Проверка: ждёт 794 (synge på siste verset).
 - 2026-11-27 C-1127 G7 (M170): основная пара старых строк без адресов / неравных — на проверку (ранг 1); перевод слова пишется одной транзакцией для обоих языков (20261127190000). Проверка: функция на локальном Postgres; тест r2; живая — первый анализ карточки старого вида.
 - 2026-11-27 C-1127 v7 (M171): Lexeme360 — фраза без перевода только если у карточки нет переведённого примера (регрессия v4). Проверка: локальный Postgres; живая — synge в 360.
+- 2026-11-27 (M172): Lexin idiom UK and EN equivalents preserve parenthesized content; Norwegian heading matching still uses the parsed expression. Проверка: local patch. [запись добавлена 01.12 по матрице]
+- 2026-11-27 (M173): Linked active expression candidates use the stored card tier and open by lexeme ID from usage evidence upwards. Проверка: local patch. [запись добавлена 01.12 по матрице]
+- 2026-11-28 (M174): Completed weak-evidence checks for existing active expressions enter enrichment; page and primary item share eligibility. Проверка: Production SQL verified: seven gray items selected. [запись добавлена 01.12 по матрице]
+- 2026-11-28 (M175): Verify source participants in Norwegian examples and preserve them in Ukrainian. Проверка: Production worker v219. [запись добавлена 01.12 по матрице]
+- 2026-11-29 (M183): translation structure audit 29.11. Проверка: 135 functional tests passed; one script; one suite not run. [запись добавлена 01.12 по матрице]
+- 2026-11-29 (M184): mixed expression translation bases. Проверка: reproduced function mismatch; no wrong live publication proved. [запись добавлена 01.12 по матрице]
+- 2026-11-29 (M185): optional variants reject own NAOB definition. Проверка: three reproduced function mismatches. [запись добавлена 01.12 по матрице]
+- 2026-11-29 (M186): cross evidence coverage. Проверка: bounded functional coverage; not end-to-end. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-01 (M188): Invariable form evidence for example review. Проверка: mock reviewer+negative tests; accepted old pair not proof of fresh review. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-01 (M189): No-gloss refusal retains identity evidence. Проверка: functional test and live refusal diagnostic with article 18087. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-01 (M190): Same main sense across retained and generated languages. Проверка: functional tests; live cross-language conflict outcome pending. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-01 (M191): Repeated Lexin texts already deduplicated for display. Проверка: read-only live SQL; no runtime change. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-01 (M192): English examples and accepted bare example not defective. Проверка: read-only SQL+negative tests; no runtime change. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-03 (M198): Recheck carried Lexin example after rule change. Проверка: old-version and current-version carry tests. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-05 (M202): Code check: expression meaning never given as the word's meaning. Проверка: 7 new tests; frisk refused; bare verb kept; all suites unchanged. [запись добавлена 01.12 по матрице]

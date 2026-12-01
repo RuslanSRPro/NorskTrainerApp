@@ -1,0 +1,25 @@
+(node:40916) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:40916) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/subbo/NorskTrainerApp/supabase/functions/ai-enrichment-worker/expression-quality.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\subbo\NorskTrainerApp\package.json.
+✔ own NAOB definition only, not parent or cross-reference (3.5309ms)
+✔ Ordbokene requires exact verified subarticle ID (1.2314ms)
+✔ missing verdict and rejected review cannot approve data (0.9739ms)
+✔ example must include Ukrainian translation (0.1583ms)
+✔ approval bound to owner and exact content (1.1964ms)
+✔ unchecked or changed rows stale; approved rows retained (0.4477ms)
+✔ shared reviewer separates accepted and rejected expressions in one batch (47.587ms)
+✔ explicit NAOB slash variant supplies the same expression, never another phrase (0.4261ms)
+✔ usage context survives without pretending to be a definition (0.2975ms)
+✔ initial infinitive marker does not hide the same NAOB expression (0.2856ms)
+✔ Ordbokene own bound definition reaches an originally NAOB card (0.2952ms)
+✔ unconfirmed Ordbokene candidate cannot supply a definition (0.189ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 495.1644

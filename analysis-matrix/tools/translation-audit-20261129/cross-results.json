@@ -1,0 +1,4874 @@
+{
+  "counts": {
+    "cases": 332,
+    "passed": 327,
+    "failed": 5
+  },
+  "cases": [
+    {
+      "group": "word_fallback",
+      "id": "0",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "none",
+        "text": null
+      },
+      "actual": {
+        "step": "none",
+        "text": null
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "1",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "lexin excerpt"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "lexin excerpt"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "2",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "wiki excerpt"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "wiki excerpt"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "3",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "wiki excerpt"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "wiki excerpt"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "4",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "5",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "6",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "7",
+      "input": {
+        "lexinSenses": null,
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "8",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "9",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "10",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "11",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "12",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "13",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "14",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "15",
+      "input": {
+        "lexinSenses": "own lexin definition",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "actual": {
+        "step": "wiktionary",
+        "text": "own wiki definition"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "16",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "17",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "18",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "19",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": null,
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "20",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "21",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": null,
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "22",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": null
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_fallback",
+      "id": "23",
+      "input": {
+        "lexinSenses": "own lexin definition; Lexin uk translation: переклад",
+        "wiktionarySenses": "own wiki definition",
+        "wiktionaryExcerpt": "wiki excerpt",
+        "lexinExcerpt": "lexin excerpt"
+      },
+      "expected": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "actual": {
+        "step": "lexin",
+        "text": "own lexin definition; Lexin uk translation: переклад"
+      },
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "24",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "25",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "26",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "27",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "28",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "29",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "30",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "31",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": false,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "32",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "33",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "34",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "35",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "36",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "37",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "38",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "39",
+      "input": {
+        "pos": null,
+        "homograph": "",
+        "sibling": true,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "40",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "41",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "42",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "43",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "44",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "45",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "46",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "47",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": false,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "48",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "49",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "50",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "51",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "52",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "53",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "54",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "55",
+      "input": {
+        "pos": null,
+        "homograph": "II",
+        "sibling": true,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_POS_REQUIRED",
+      "actual": "NO_ARTICLE_POS_REQUIRED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "56",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "actual": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "57",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "actual": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "58",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "actual": "NO_ARTICLE_ORDBOKENE_NOT_ANSWERED",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "59",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "negative_partial"
+      },
+      "expected": null,
+      "actual": null,
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "60",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "negative_done"
+      },
+      "expected": null,
+      "actual": null,
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "61",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_ARTICLE_EXISTS",
+      "actual": "NO_ARTICLE_ARTICLE_EXISTS",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "62",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_ARTICLE_EXISTS",
+      "actual": "NO_ARTICLE_ARTICLE_EXISTS",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "63",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": false,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_AMBIGUOUS_ARTICLES",
+      "actual": "NO_ARTICLE_AMBIGUOUS_ARTICLES",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "64",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "65",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "66",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "67",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "68",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "69",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "70",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "71",
+      "input": {
+        "pos": "noun",
+        "homograph": "",
+        "sibling": true,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "actual": "NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "72",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "73",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "74",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "75",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "76",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "77",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "78",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "79",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": false,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "80",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "missing"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "81",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "pending"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "82",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "failed"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "83",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "negative_partial"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "84",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "negative_done"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "85",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "own_article"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "86",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "registered"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "word_admission",
+      "id": "87",
+      "input": {
+        "pos": "noun",
+        "homograph": "II",
+        "sibling": true,
+        "source": "ambiguous"
+      },
+      "expected": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "actual": "NO_ARTICLE_NOT_FOR_SECOND_CARD",
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "88",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "89",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "90",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 1,
+      "actual": 1,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "91",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "92",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 1,
+      "actual": 1,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "93",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "94",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "95",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "96",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "97",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "98",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "99",
+      "input": {
+        "source": "Lexin",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "100",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "101",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "102",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "103",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "104",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "105",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "106",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "107",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "108",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "109",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "110",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "111",
+      "input": {
+        "source": "Lexin",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "112",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "113",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "114",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "115",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "116",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "117",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "118",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "119",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "120",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "121",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "122",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "123",
+      "input": {
+        "source": "Lexin",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "124",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "125",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "126",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "127",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "128",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "129",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "130",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "131",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "132",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "133",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "134",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "135",
+      "input": {
+        "source": "Lexin",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "136",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "137",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "138",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "139",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "140",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 1,
+      "actual": 1,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "141",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "142",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "143",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "144",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 1,
+      "actual": 1,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "145",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "146",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "147",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "148",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "149",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "150",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "151",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "152",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "153",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "154",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "155",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "156",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "157",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "158",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "159",
+      "input": {
+        "source": "Wiktionary",
+        "status": "done",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "160",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "161",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "162",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "163",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "164",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "165",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "166",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "167",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "168",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "169",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "170",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "171",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "172",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "173",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "174",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "175",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "176",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "177",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "178",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "179",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "180",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "181",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "182",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "183",
+      "input": {
+        "source": "Wiktionary",
+        "status": "partial",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "184",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "185",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "186",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "187",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "188",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "189",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "190",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "191",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "192",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "193",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "194",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "195",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "196",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "197",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "198",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "199",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "200",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "201",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "202",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "203",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "204",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "205",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "206",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "207",
+      "input": {
+        "source": "Wiktionary",
+        "status": "failed",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "208",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "209",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "210",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "211",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "212",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "213",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "214",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "215",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "216",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "217",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "218",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "219",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": true,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "220",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "221",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "222",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "223",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "none",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "224",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "225",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "226",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "227",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "nb",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "228",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "229",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": true,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "230",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": true
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_record_gate",
+      "id": "231",
+      "input": {
+        "source": "Wiktionary",
+        "status": "pending",
+        "found": false,
+        "definition": "uk",
+        "exact": false,
+        "domain": false
+      },
+      "expected": 0,
+      "actual": 0,
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "0:false",
+      "input": {
+        "sources": [],
+        "definitions": false
+      },
+      "expected": "blocked",
+      "actual": "blocked",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "0:true",
+      "input": {
+        "sources": [],
+        "definitions": true
+      },
+      "expected": "blocked",
+      "actual": "blocked",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "1:false",
+      "input": {
+        "sources": [
+          "Ordbokene"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "1:true",
+      "input": {
+        "sources": [
+          "Ordbokene"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "2:false",
+      "input": {
+        "sources": [
+          "NAOB"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "2:true",
+      "input": {
+        "sources": [
+          "NAOB"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "3:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "3:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "4:false",
+      "input": {
+        "sources": [
+          "Lexin"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "4:true",
+      "input": {
+        "sources": [
+          "Lexin"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "5:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "5:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "6:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "6:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "7:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "7:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "8:false",
+      "input": {
+        "sources": [
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "8:true",
+      "input": {
+        "sources": [
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "9:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "9:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "10:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "10:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "11:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "11:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "12:false",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "12:true",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "13:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "13:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "14:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "14:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "15:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "15:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Wiktionary"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "16:false",
+      "input": {
+        "sources": [
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "blocked",
+      "actual": "blocked",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "16:true",
+      "input": {
+        "sources": [
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "blocked",
+      "actual": "blocked",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "17:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "17:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "18:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "18:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "19:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "19:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "20:false",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "20:true",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "21:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "21:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "22:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "22:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "23:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "23:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "24:false",
+      "input": {
+        "sources": [
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "24:true",
+      "input": {
+        "sources": [
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "25:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "25:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "26:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "26:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "27:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "27:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "28:false",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "28:true",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "29:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "29:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "30:false",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "30:true",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "31:false",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": false
+      },
+      "expected": "approximate_context",
+      "actual": "approximate_context",
+      "passed": true
+    },
+    {
+      "group": "expression_source_subsets",
+      "id": "31:true",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB",
+          "Lexin",
+          "Wiktionary",
+          "Språkrådet"
+        ],
+        "definitions": true
+      },
+      "expected": "own_definition_context",
+      "actual": "own_definition_context",
+      "passed": true
+    },
+    {
+      "group": "basis_isolation",
+      "id": "Ordbokene + NAOB",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "NAOB"
+        ],
+        "senses": [
+          {
+            "ref": "ordbokene:42:97575a9e",
+            "source": "Ordbokene",
+            "definition": "passe på",
+            "examples": [],
+            "address": {
+              "provider": "Ordbokene",
+              "dictionary": "bm",
+              "article_id": "42",
+              "parent_article_id": "1",
+              "candidate_id": "own-record"
+            }
+          },
+          {
+            "ref": "naob:vare:5761e3d8",
+            "source": "NAOB",
+            "definition": "beholde",
+            "examples": [],
+            "address": {
+              "provider": "NAOB",
+              "slug": "vare",
+              "anchor_id": null,
+              "context": null
+            }
+          }
+        ]
+      },
+      "expected": false,
+      "actual": true,
+      "passed": false
+    },
+    {
+      "group": "basis_isolation",
+      "id": "Ordbokene + Lexin",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Lexin"
+        ],
+        "senses": []
+      },
+      "expected": false,
+      "actual": false,
+      "passed": true
+    },
+    {
+      "group": "basis_isolation",
+      "id": "Ordbokene + Wiktionary",
+      "input": {
+        "sources": [
+          "Ordbokene",
+          "Wiktionary"
+        ],
+        "senses": []
+      },
+      "expected": false,
+      "actual": false,
+      "passed": true
+    },
+    {
+      "group": "basis_isolation",
+      "id": "NAOB + Lexin",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Lexin"
+        ],
+        "senses": []
+      },
+      "expected": false,
+      "actual": false,
+      "passed": true
+    },
+    {
+      "group": "basis_isolation",
+      "id": "NAOB + Wiktionary",
+      "input": {
+        "sources": [
+          "NAOB",
+          "Wiktionary"
+        ],
+        "senses": []
+      },
+      "expected": false,
+      "actual": false,
+      "passed": true
+    },
+    {
+      "group": "basis_isolation",
+      "id": "Lexin + Wiktionary",
+      "input": {
+        "sources": [
+          "Lexin",
+          "Wiktionary"
+        ],
+        "senses": [
+          {
+            "ref": "lexin:17",
+            "source": "Lexin",
+            "definition": "ta hånd om",
+            "examples": [],
+            "address": {
+              "provider": "Lexin",
+              "kind": "entry",
+              "entry_id": "17",
+              "sense_id": "17",
+              "sense_no": "1"
+            }
+          },
+          {
+            "ref": "wiktionary:expression:1",
+            "source": "Wiktionary",
+            "definition": "bevare",
+            "examples": [],
+            "address": {
+              "provider": "Wiktionary",
+              "kind": "entry",
+              "entry_id": "17",
+              "sense_id": "17",
+              "sense_no": "1"
+            }
+          }
+        ]
+      },
+      "expected": false,
+      "actual": true,
+      "passed": false
+    },
+    {
+      "group": "variant_proof",
+      "id": "gå (under) seil -> gå seil",
+      "input": {
+        "source": "gå (under) seil",
+        "card": "gå seil"
+      },
+      "expected": true,
+      "actual": false,
+      "passed": false
+    },
+    {
+      "group": "variant_proof",
+      "id": "gå (under) seil -> gå under seil",
+      "input": {
+        "source": "gå (under) seil",
+        "card": "gå under seil"
+      },
+      "expected": true,
+      "actual": false,
+      "passed": false
+    },
+    {
+      "group": "variant_proof",
+      "id": "[kikke|se] på -> se på",
+      "input": {
+        "source": "[kikke|se] på",
+        "card": "se på"
+      },
+      "expected": true,
+      "actual": true,
+      "passed": true
+    },
+    {
+      "group": "variant_proof",
+      "id": "kikke/se på -> se på",
+      "input": {
+        "source": "kikke/se på",
+        "card": "se på"
+      },
+      "expected": true,
+      "actual": true,
+      "passed": true
+    },
+    {
+      "group": "variant_proof",
+      "id": "se på -> [kikke|se] på",
+      "input": {
+        "source": "se på",
+        "card": "[kikke|se] på"
+      },
+      "expected": false,
+      "actual": false,
+      "passed": true
+    },
+    {
+      "group": "variant_proof",
+      "id": "ta noe(n) alvorlig -> ta noen alvorlig",
+      "input": {
+        "source": "ta noe(n) alvorlig",
+        "card": "ta noen alvorlig"
+      },
+      "expected": true,
+      "actual": false,
+      "passed": false
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:1:first",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "1",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:1:reverse",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "1",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:1:foreign",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "1",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:1:only_second",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "1",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:2:first",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "2",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:2:reverse",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "2",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:2:foreign",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "2",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Ordbokene:2:only_second",
+      "input": {
+        "basis": "Ordbokene",
+        "previous": "2",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:1:first",
+      "input": {
+        "basis": "Lexin",
+        "previous": "1",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:1:reverse",
+      "input": {
+        "basis": "Lexin",
+        "previous": "1",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:1:foreign",
+      "input": {
+        "basis": "Lexin",
+        "previous": "1",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:1:only_second",
+      "input": {
+        "basis": "Lexin",
+        "previous": "1",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:2:first",
+      "input": {
+        "basis": "Lexin",
+        "previous": "2",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:2:reverse",
+      "input": {
+        "basis": "Lexin",
+        "previous": "2",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:2:foreign",
+      "input": {
+        "basis": "Lexin",
+        "previous": "2",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "Lexin:2:only_second",
+      "input": {
+        "basis": "Lexin",
+        "previous": "2",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:1:first",
+      "input": {
+        "basis": "expression",
+        "previous": "1",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:1:reverse",
+      "input": {
+        "basis": "expression",
+        "previous": "1",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:1:foreign",
+      "input": {
+        "basis": "expression",
+        "previous": "1",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:1:only_second",
+      "input": {
+        "basis": "expression",
+        "previous": "1",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:2:first",
+      "input": {
+        "basis": "expression",
+        "previous": "2",
+        "state": "first"
+      },
+      "expected": "keep",
+      "actual": "keep",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:2:reverse",
+      "input": {
+        "basis": "expression",
+        "previous": "2",
+        "state": "reverse"
+      },
+      "expected": "reorder",
+      "actual": "reorder",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:2:foreign",
+      "input": {
+        "basis": "expression",
+        "previous": "2",
+        "state": "foreign"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    },
+    {
+      "group": "G7_basis_old_pairs",
+      "id": "expression:2:only_second",
+      "input": {
+        "basis": "expression",
+        "previous": "2",
+        "state": "only_second"
+      },
+      "expected": "regenerate",
+      "actual": "regenerate",
+      "passed": true
+    }
+  ]
+}

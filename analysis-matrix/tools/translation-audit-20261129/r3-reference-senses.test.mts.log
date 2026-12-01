@@ -1,0 +1,8 @@
+running 4 tests from ./supabase/functions/tests/r3-reference-senses.test.mts
+korrespondanse: the synonym sense = brevveksling keeps its id, place and own example; the transport sense follows ... ok (104ms)
+si (noun): "jf. ti" stays see-also, never a sense or a definition ... ok (868µs)
+textual "se X" stays a reference; an explanation with text and a reference stays whole ... ok (530µs)
+a sense with its own text keeps exactly its text; synonym refs beside it stay see-also (lyse 36321:5 shape) ... ok (425µs)
+
+ok | 4 passed | 0 failed (118ms)
+

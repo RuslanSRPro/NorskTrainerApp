@@ -1,0 +1,6 @@
+running 2 tests from ./supabase/functions/tests/lexin-order.test.mts
+ta: the same senses in the same order from two answers whose nodes come in different orders ... ok (17ms)
+vare: Lexin order kept (5356 before 5357) ... ok (2ms)
+
+ok | 2 passed | 0 failed (28ms)
+

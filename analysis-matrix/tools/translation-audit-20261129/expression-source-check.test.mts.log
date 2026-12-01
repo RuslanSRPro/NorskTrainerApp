@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/expression-source-check.test.mts
+two steps: the sort selects only id, the full row is read by that id ... ok (2ms)
+no items or no check -> undefined (as before) ... ok (255µs)
+history limit and read errors unchanged ... ok (1ms)
+
+ok | 3 passed | 0 failed (12ms)
+

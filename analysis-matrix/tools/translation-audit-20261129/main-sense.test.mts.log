@@ -1,0 +1,18 @@
+running 14 tests from ./supabase/functions/tests/main-sense.test.mts
+editorial article: the first sense is the default main sense ... ok (2ms)
+the sentence of this occurrence does not change the card main sense, even with a real fragment ... ok (459µs)
+ordered basis: a previous choice does not override the first sense; a sentence neither (R2, C-1117-19) ... ok (395µs)
+a hint source is never a translation reference ... ok (236µs)
+NAOB basis: senses with a restrictive label are skipped for the default ... ok (1ms)
+Lexin records in Lexin order: the first one with a Lexin uk translation is the default ... ok (724µs)
+one sense: nothing to choose, nothing required ... ok (303µs)
+a kept old translation (G7) is not asked for a new proof ... ok (288µs)
+previous main sense: kept only when accepted, a distinct choice and in today's basis ... ok (373µs)
+a main-sense refusal keeps what the AI named, the previous choice and the allowed senses ... ok (460µs)
+(a) one line with several meanings separated by ";" is not one translation (also a kept old one) ... ok (396µs)
+(b) two translations that may not stay: the first one with the main sense is kept ... ok (693µs)
+(c) no sense named: the expected main sense (ordered: the first sense, R2) is named for the review ... ok (359µs)
+single own sense: bind missing/article ref, reject another article ... ok (1ms)
+
+ok | 14 passed | 0 failed (19ms)
+

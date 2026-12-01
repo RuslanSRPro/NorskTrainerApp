@@ -1,0 +1,7 @@
+------- pre-test output -------
+PASS: fallback round trip, all four sources, POS/lemma/search rejection, changed translation and article, unconfirmed empty context
+----- pre-test output end -----
+running 0 tests from ./supabase/functions/tests/translation-fallback-binding.test.mts
+
+ok | 0 passed | 0 failed (19ms)
+

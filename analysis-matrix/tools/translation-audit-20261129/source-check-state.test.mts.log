@@ -1,0 +1,6 @@
+running 2 tests from ./supabase/functions/tests/source-check-state.test.mts
+completed negative Ordbokene must allow the NAOB path ... ok (4ms)
+outages and pending checks remain incomplete ... ok (1ms)
+
+ok | 2 passed | 0 failed (19ms)
+

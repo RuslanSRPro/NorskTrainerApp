@@ -1,0 +1,6 @@
+running 2 tests from ./supabase/functions/tests/example-pair-completeness.test.mts
+Norwegian source example alone does not satisfy translated pair completeness ... ok (2ms)
+blank and nonlinguistic translation do not make a complete pair ... ok (240µs)
+
+ok | 2 passed | 0 failed (12ms)
+

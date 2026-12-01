@@ -1,0 +1,11 @@
+running 7 tests from ./supabase/functions/tests/expression-g2.test.mts
+two own senses: stable references by address, choice required ... ok (5ms)
+end to end: two translations, each row keeps its own sense address ... ok (2ms)
+one translation stays the normal case: it renders the first sense, the sentence does not choose another ... ok (672µs)
+records of an unconfirmed check are not used ... ok (1ms)
+a longer list is reported, not silently cut ... ok (536µs)
+expression refusal diagnostic: translation counts, named and allowed senses in one line ... ok (1ms)
+one language: only en rows, bound to the review and the sense ... ok (745µs)
+
+ok | 7 passed | 0 failed (24ms)
+

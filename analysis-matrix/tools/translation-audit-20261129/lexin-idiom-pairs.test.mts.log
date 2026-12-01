@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/lexin-idiom-pairs.test.mts
+ta (4845): each expression gets its own Ukrainian and English translation ... ok (6ms)
+vare (5356): two senses of «ta vare på» keep their own translations, whatever the node order ... ok (3ms)
+an expression without its own translation gets none (not the first one of the entry) ... ok (701µs)
+
+ok | 3 passed | 0 failed (21ms)
+

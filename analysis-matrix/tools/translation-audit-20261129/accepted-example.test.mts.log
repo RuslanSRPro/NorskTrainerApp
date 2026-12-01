@@ -1,0 +1,6 @@
+running 2 tests from ./supabase/functions/tests/accepted-example.test.mts
+translation retry cannot replace an independently accepted example pair ... ok (1ms)
+an incomplete pair cannot be preserved as independently accepted ... ok (665µs)
+
+ok | 2 passed | 0 failed (11ms)
+

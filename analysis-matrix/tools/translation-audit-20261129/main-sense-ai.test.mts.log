@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/main-sense-ai.test.mts
+the prompt lists every entry with its id, definition and translations ... ok (2ms)
+an answer is taken only with an entry id of the same word ... ok (1ms)
+a missing answer is an error; an unknown confidence counts as low ... ok (491µs)
+
+ok | 3 passed | 0 failed (15ms)
+

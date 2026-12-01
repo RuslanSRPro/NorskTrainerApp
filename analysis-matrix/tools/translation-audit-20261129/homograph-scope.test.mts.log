@@ -1,0 +1,9 @@
+running 5 tests from ./supabase/functions/tests/homograph-scope.test.mts
+each lexeme_id sees only its own Lexin entries; the neighbour's entry never reaches its context ... ok (2ms)
+a Lexin context built from the book card's own entries: the beech entry is not offered ... ok (1ms)
+previous main sense with a restrictive label is not kept automatically ... ok (520µs)
+NAOB binding is the only article offered; a bound article without a definition stops fallback ... ok (915µs)
+C-1119-11 (W25): a failed binding read throws a retryable error, never "no binding" ... ok (829µs)
+
+ok | 5 passed | 0 failed (16ms)
+

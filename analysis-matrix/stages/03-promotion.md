@@ -104,3 +104,12 @@ D1, D4, D6 (выбор карточки-омонима), D12 (коды GATE).
 Добавлено 25.11 при сверке матрицы (подробно — CHANGELOG, строки M):
 - 2026-11-22 C-1122-06 (M095): POS-conflict admission guard. Проверка: verified live.
 - 2026-11-25 C-1123-29 (M146): личность карточки — дубли и неподтверждённая часть речи скрываются в конце задачи (проход по карточкам задачи), восстанавливаются сами. Проверка: локальный тест 7/7 случаев, восстановление, крючок.
+- 2026-11-29 C-1129-01 (M176): cross-source own-record protection. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-02 (M177): dictionary anchor for expression identity. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-03 (M178): one expression variant grammar. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-04 (M179): hidden-card useful content review. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-05 (M180): quality-aware canonical choice. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-06 (M181): early identity checkpoint. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-11-29 C-1129-07 (M182): bounded candidate discovery. Проверка: SQL verified; Edge deployed. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-02 (M193): Promoted expression must have active card. Проверка: live transaction tests passed. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-04 (M199): Six function-word POS become reference cards independently of lemma. Проверка: SQL transaction fixtures 6 reference + 7 ordinary POS. [запись добавлена 01.12 по матрице]

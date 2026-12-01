@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/lexin-new-format-forms.test.mts
+the N-mor inflection is read like E-mor ... ok (1ms)
+a homograph card takes the new-format entry whose N-mor fits its forms, and not the other one ... ok (1ms)
+variant forms "(el merka)": the entry fits the card of merke ... ok (347µs)
+
+ok | 3 passed | 0 failed (14ms)
+

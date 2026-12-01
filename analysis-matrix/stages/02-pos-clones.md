@@ -26,3 +26,5 @@ D1, D5.
 ## История
 C-1111-06.
 - 2026-11-26 C-1123-50 (M157): клоны для всех частей речи, которые показывают источники (NAOB-страница + found_pos каждого источника); Ordbøkene подтверждает новый клон только для noun / verb / adjective / determiner. Правило D40. Проверка: миграция v2 вживую — nå adverb, interjection, noun.
+- 2026-12-01 C-1201-03 (M197): Explicit multi-POS article and own POS meanings. Проверка: mock HTTP and fresh NAOB HTML; R8 R9 regression tests. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-05 (M204): Lexin POS only from Norwegian category nodes. Проверка: test fails on old code and passes on new. [запись добавлена 01.12 по матрице]

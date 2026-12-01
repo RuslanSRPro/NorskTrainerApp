@@ -1,0 +1,254 @@
+[
+  {
+    "suite": "translation-fallback-binding.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\translation-fallback-binding.test.mts",
+    "status": "script_completed",
+    "exit_code": 0,
+    "passed": 0,
+    "failed": 0,
+    "sha256": "14d52261285a75545d78a0deb8c3909a875cb4c8856fb07f6fb9f44d727b69b1"
+  },
+  {
+    "suite": "source-check-state.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\source-check-state.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "sha256": "2697091fe4b6a800c65a19178d54c8ad7db1c6967f2a4f89b88625163a3e2d48"
+  },
+  {
+    "suite": "second-translation.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\second-translation.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 8,
+    "failed": 0,
+    "sha256": "db90ba4bfa461dbc796c2464b13001ba19fe5bf408b837bb2fad40b428273025"
+  },
+  {
+    "suite": "r5-lexin-carried-check.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r5-lexin-carried-check.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 7,
+    "failed": 0,
+    "sha256": "11bfbfc3d8585b3f4be9976c9959188521198b318786e3bc9b07709dd377cd77"
+  },
+  {
+    "suite": "r4-expression-senses.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r4-expression-senses.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 7,
+    "failed": 0,
+    "sha256": "eabe25d5cac052313c3df0a0533798560a037b9527fc61779fea983e1cc8441f"
+  },
+  {
+    "suite": "r3-reference-senses.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r3-reference-senses.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 4,
+    "failed": 0,
+    "sha256": "77224011069664b89032e07bcf629249c942561bf8e8073e71ef74c971d49fee"
+  },
+  {
+    "suite": "r2-main-sense-plan.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\r2-main-sense-plan.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 16,
+    "failed": 0,
+    "sha256": "6a6f55154ea4cb90985d7e58597122b2111b77bf57a860c5d3108a7a65ac64ff"
+  },
+  {
+    "suite": "ordbokene-expression-snapshot.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\ordbokene-expression-snapshot.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "4935c72ef3832d4250a48395fcab5744f04a171c89cef9c43e003fabd1c76d74"
+  },
+  {
+    "suite": "naob-expression-proof.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\naob-expression-proof.test.mts",
+    "status": "not_executed",
+    "exit_code": 1,
+    "passed": 0,
+    "failed": 0,
+    "sha256": "b2eb66cd64f49d876794ed830efeb7197dfbf8e7e8c0cc490aef8914fbcb5c30"
+  },
+  {
+    "suite": "main-sense.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\main-sense.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 14,
+    "failed": 0,
+    "sha256": "871e1098ba48b758e13d6de7c2104f43743837a6c5798d6d2c7d3847e181d4f1"
+  },
+  {
+    "suite": "main-sense-ai.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\main-sense-ai.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "da9cc471bba414fb3f3fb289c83774d45f50d6c2b33c95d43900455c11c4210a"
+  },
+  {
+    "suite": "lexin-order.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-order.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "sha256": "1b59504e2e6ad2293481805bad3c8228c5375a9064ed3507b7721c689c3e1287"
+  },
+  {
+    "suite": "lexin-new-format-forms.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-new-format-forms.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "5032c6f3487ed73bbd310d0dd5f9f56b273de7ad7edcb61147a6115bb0caca5f"
+  },
+  {
+    "suite": "lexin-idiom-pairs.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-idiom-pairs.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "9e103517b42e99be40f456b5784831dfbc97127e335af32ccea969262db5ed40"
+  },
+  {
+    "suite": "lexin-check-english.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\lexin-check-english.test.mts",
+    "status": "failed",
+    "exit_code": 1,
+    "passed": 0,
+    "failed": 3,
+    "sha256": "98f44176a4b75e5a381f7f8dab79a6120303959c0fea1d876260f9b5d3aca748"
+  },
+  {
+    "suite": "independent-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\independent-highlights.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "1439431f4984c9e77843be15917f15bcfa766ce9ccb56d878ad48985041f521e"
+  },
+  {
+    "suite": "homograph-scope.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\homograph-scope.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 5,
+    "failed": 0,
+    "sha256": "e0854b6ed816529b44efcd683ba9fcae57863e0cab8fa98ca279a36646b3fcd3"
+  },
+  {
+    "suite": "example-pair-completeness.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\example-pair-completeness.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "sha256": "eff0ca085f5469b8ecaf995f5e2ea5605d78ae7440e554afa3881409952d29de"
+  },
+  {
+    "suite": "example-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\example-highlights.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 4,
+    "failed": 0,
+    "sha256": "b48a8fe7238df9f7c241e515b93d34832efe99c02ab69ebc66307d3fbaa6f440"
+  },
+  {
+    "suite": "accepted-example.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\accepted-example.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "sha256": "8b5d1c8ff5dbdb7c5a74679a3efc5feb2acef317e0da93e1191473adc17200db"
+  },
+  {
+    "suite": "c1127-card-example-rule.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1127-card-example-rule.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 8,
+    "failed": 0,
+    "sha256": "ab6c02dbbe1467bf6e34b7a239b193f4cbc0f461fe7cb9301880ee941b672f1b"
+  },
+  {
+    "suite": "c1123-49-lexin-highlights.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-49-lexin-highlights.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "sha256": "e0f8237f912927a0f98badf49b1fb99136932fcf4b95a83d6909794cba0abec0"
+  },
+  {
+    "suite": "c1123-47-lexin-ai-carry.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-47-lexin-ai-carry.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "953621e5b02da7d5dc942f0f6f054c5145af2343d1f0e036dab96688be722848"
+  },
+  {
+    "suite": "c1123-35-card-translation-anchor.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-35-card-translation-anchor.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "6211501af9f1706a47a620b15676bcffce306f704f9abca8c5dd0f891055b9b6"
+  },
+  {
+    "suite": "c1123-31-expression-variants.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\c1123-31-expression-variants.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 6,
+    "failed": 0,
+    "sha256": "d7a5afea71828807010fd6e39c307e6a2bd9675748d0a4e035726602fa72d9b7"
+  },
+  {
+    "suite": "expression-quality.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-quality.test.mts",
+    "status": "failed",
+    "exit_code": 1,
+    "passed": 11,
+    "failed": 1,
+    "sha256": "a973f23bb99ad48c808574517042d6ec066af3b78140d93e3eb106ebfc2f2c93"
+  },
+  {
+    "suite": "expression-g2.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-g2.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 7,
+    "failed": 0,
+    "sha256": "18c9a7ed8b3b2224645e4cec10f0aa9ece9fd2ab9e24b3713e5337e56a34778e"
+  },
+  {
+    "suite": "expression-source-check.test.mts",
+    "path": "C:\\Users\\subbo\\NorskTrainerApp\\supabase\\functions\\tests\\expression-source-check.test.mts",
+    "status": "passed",
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "sha256": "d92b0028491f5a65b8e548f6cc9ad6e04ce1db3874df7c47c229da07a05235f9"
+  }
+]

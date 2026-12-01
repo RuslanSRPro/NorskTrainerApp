@@ -1,0 +1,12 @@
+running 8 tests from ./supabase/functions/tests/second-translation.test.mts
+one article, two different senses: a second translation is allowed, main sense first ... ok (7ms)
+never two translations of one sense, never without two named senses ... ok (409µs)
+the second sense must be of the basis, not of a hint source ... ok (351µs)
+one translation stays the normal case ... ok (409µs)
+a word with one sense never gets a second translation ... ok (444µs)
+NAOB basis: a second sense with a restrictive label is not allowed ... ok (1ms)
+several NAOB articles are not one basis: no second translation ... ok (1ms)
+binding: each row binds to its value; only the first value counts as the card translation ... ok (3ms)
+
+ok | 8 passed | 0 failed (28ms)
+

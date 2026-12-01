@@ -41,3 +41,4 @@ hete: привязки NAOB перемешаны (см. 06). Проверка: �
 - 2026-11-23 C-1123-02 (M112): secure expression lookup and cached ID resolution. Проверка: 11 client tests; role checks.
 - 2026-11-23 C-1123-14 (M127): get_lexeme360_examples_v1 display rule. Проверка: live 672 (kjenne + 5 duplicate cards).
 - 2026-11-24 C-1123-21 (M134): search by a Russian word. Проверка: d10-read-preview 16/16 + 5/5; device confirmed 24.11 after eas update.
+- 2026-12-01 C-1201-05 (M203): Opened card is not a member of its own 360 family. Проверка: local PostgreSQL 16 test: anchors + semantics + rerun no-op. [запись добавлена 01.12 по матрице]

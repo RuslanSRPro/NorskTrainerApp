@@ -1,0 +1,2379 @@
+{
+  "fixtures": [
+    {
+      "id": "sources:noun:0",
+      "pos": "noun",
+      "evidence": {},
+      "expected": 1
+    },
+    {
+      "id": "sources:noun:1",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:2",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:3",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:4",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:5",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:6",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:7",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:8",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:9",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:10",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:11",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:12",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:13",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:14",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:15",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:16",
+      "pos": "noun",
+      "evidence": {
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 2
+    },
+    {
+      "id": "sources:noun:17",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:18",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:19",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:20",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:21",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:22",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:23",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:24",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:25",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:26",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:27",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:28",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:noun:29",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:30",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:noun:31",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:0",
+      "pos": "expression",
+      "evidence": {},
+      "expected": 1
+    },
+    {
+      "id": "sources:expression:1",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:2",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:3",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:4",
+      "pos": "expression",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:5",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:6",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:7",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:8",
+      "pos": "expression",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:9",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:10",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:11",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:12",
+      "pos": "expression",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:13",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:14",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:15",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:16",
+      "pos": "expression",
+      "evidence": {
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 2
+    },
+    {
+      "id": "sources:expression:17",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:18",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:19",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:20",
+      "pos": "expression",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:21",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:22",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:23",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:24",
+      "pos": "expression",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:25",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:26",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:27",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:28",
+      "pos": "expression",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "sources:expression:29",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "sources:expression:30",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 4
+    },
+    {
+      "id": "sources:expression:31",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        },
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "registered_entry": false,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "search_page_match",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "pos:Ordbokene:match",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "pos:Ordbokene:mismatch",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "mismatch"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:Ordbokene:unknown",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "unknown"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:NAOB:match",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 5
+    },
+    {
+      "id": "pos:NAOB:mismatch",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "mismatch"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:NAOB:unknown",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "unknown"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:Lexin:match",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "pos:Lexin:mismatch",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "mismatch"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:Lexin:unknown",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "unknown"
+          }
+        }
+      },
+      "expected": 2
+    },
+    {
+      "id": "pos:Wiktionary:match",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "match"
+          }
+        }
+      },
+      "expected": 3
+    },
+    {
+      "id": "pos:Wiktionary:mismatch",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "mismatch"
+          }
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "pos:Wiktionary:unknown",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "registered_entry": true,
+          "whole_unit_match": true,
+          "evidence": {
+            "original_quality": "registered_entry",
+            "pos_match": "unknown"
+          }
+        }
+      },
+      "expected": 2
+    },
+    {
+      "id": "component:Ordbokene",
+      "pos": "expression",
+      "evidence": {
+        "Ordbokene": {
+          "status": "done",
+          "found": true,
+          "component_match": true
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "negative:Ordbokene",
+      "pos": "noun",
+      "evidence": {
+        "Ordbokene": {
+          "status": "partial",
+          "found": false,
+          "quality": "not_found"
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "component:NAOB",
+      "pos": "expression",
+      "evidence": {
+        "NAOB": {
+          "status": "done",
+          "found": true,
+          "component_match": true
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "negative:NAOB",
+      "pos": "noun",
+      "evidence": {
+        "NAOB": {
+          "status": "partial",
+          "found": false,
+          "quality": "not_found"
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "component:Lexin",
+      "pos": "expression",
+      "evidence": {
+        "Lexin": {
+          "status": "done",
+          "found": true,
+          "component_match": true
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "negative:Lexin",
+      "pos": "noun",
+      "evidence": {
+        "Lexin": {
+          "status": "partial",
+          "found": false,
+          "quality": "not_found"
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "component:Wiktionary",
+      "pos": "expression",
+      "evidence": {
+        "Wiktionary": {
+          "status": "done",
+          "found": true,
+          "component_match": true
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "negative:Wiktionary",
+      "pos": "noun",
+      "evidence": {
+        "Wiktionary": {
+          "status": "partial",
+          "found": false,
+          "quality": "not_found"
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "component:Språkrådet",
+      "pos": "expression",
+      "evidence": {
+        "Språkrådet": {
+          "status": "done",
+          "found": true,
+          "component_match": true
+        }
+      },
+      "expected": 1
+    },
+    {
+      "id": "negative:Språkrådet",
+      "pos": "noun",
+      "evidence": {
+        "Språkrådet": {
+          "status": "partial",
+          "found": false,
+          "quality": "not_found"
+        }
+      },
+      "expected": 1
+    }
+  ],
+  "result": {
+    "cases": 86,
+    "passed": 86,
+    "failures": null
+  }
+}

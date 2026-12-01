@@ -1,0 +1,16 @@
+(node:17296) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:17296) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/subbo/NorskTrainerApp/supabase/functions/verification/adapters/lexin.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\subbo\NorskTrainerApp\package.json.
+✔ ta: the answer with English is read like the answer without it, and the full one goes to the cache (58.0259ms)
+✔ vare: the answer with English is read like the answer without it, and the full one goes to the cache (6.3714ms)
+✔ ta vare på: the answer with English is read like the answer without it, and the full one goes to the cache (8.4669ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 373.5929

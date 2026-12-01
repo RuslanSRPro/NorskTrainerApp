@@ -1,0 +1,10 @@
+running 6 tests from ./supabase/functions/tests/c1123-31-expression-variants.test.mts
+brackets: every alternative is a spelling ... ok (3ms)
+optional part: long and short (both), only short at an edge for the frequency counter ... ok (736µs)
+slash only when asked, and in the title only inside several words ... ok (1ms)
+title: brackets become " / ", text without alternatives is unchanged ... ok (367µs)
+example: only the differing words of the spelling used are marked ... ok (932µs)
+the frequency counter reads the notation as before ... ok (346µs)
+
+ok | 6 passed | 0 failed (17ms)
+

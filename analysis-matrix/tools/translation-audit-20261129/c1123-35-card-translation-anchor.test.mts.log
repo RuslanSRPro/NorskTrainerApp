@@ -1,0 +1,7 @@
+running 3 tests from ./supabase/functions/tests/c1123-35-card-translation-anchor.test.mts
+the card translation: Lexin before AI, AI marked unconfirmed is skipped, sense kept ... ok (2ms)
+the review answer of an example-only item carries the card translation ... ok (494µs)
+a requested translation is never replaced; no anchor -> answer unchanged ... ok (286µs)
+
+ok | 3 passed | 0 failed (12ms)
+

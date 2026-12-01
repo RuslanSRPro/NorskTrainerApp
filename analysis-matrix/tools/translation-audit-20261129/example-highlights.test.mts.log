@@ -1,0 +1,8 @@
+running 4 tests from ./supabase/functions/tests/example-highlights.test.mts
+discontinuous expression leaves intervening object uncoloured ... ok (3ms)
+reject invented accent, ellipsis, partial word, overlap, ambiguous occurrence ... ok (1ms)
+Ukrainian zero copula can explicitly have no highlight ... ok (1ms)
+only exact reviewed sentence pair can be stored; stale text not coloured ... ok (618µs)
+
+ok | 4 passed | 0 failed (15ms)
+
