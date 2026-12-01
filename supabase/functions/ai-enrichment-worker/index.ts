@@ -110,6 +110,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
+import { retireReasonOf } from './retire-policy.ts';   // C-1201-07
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
 // D10 27.10.2026 (agreed): two-gender nouns in AI examples
@@ -1487,7 +1488,7 @@ type EntityCandidate = {
   // D10 10.11.2026: reason of the first review rejection of a word, kept for its retry
   retryReason?: string;
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
-  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any }>; reason: string };
+  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any }>; reason: string; code?: string };
   // C-1116-09: true while the kept translation is written again (its example is made right after, not removed)
   g7KeepingNow?: boolean;
   // C-1123-35: the card's own translation an example must illustrate (kept AI translation or a dictionary one);
@@ -2571,18 +2572,17 @@ async function processCandidatesBatch(
           retry.push(p);
           continue;
         }
-        // C-1201-06 (decided 01.12.2026): the AI says explicitly that this part of speech has no meaning of its own
-        // (NO_OWN_MEANING_FOR_POS / ONLY_OTHER_POS_KNOWN) - an earlier AI translation and AI example of the card
-        // contradict that answer and are retired with a backup instead of being kept as "≈" by G7 (frisk noun)
-        const ownMeaningRefusal = ownMeaningRefusalOf(p.candidate);
-        if (ownMeaningRefusal) await retireRefusedAiContent(supabase, p.candidate, ownMeaningRefusal, errors);
-        // C-1116-09 (G7): the new translation is refused and the old one was refused before -> the old one stays
-        // but is marked unconfirmed (shown with "≈", confidence low)
-        else if (p.candidate.g7Old && !p.candidate.diagnoseOnly) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
+        // C-1201-06/07 (decided 01.12.2026): an earlier AI translation / example is kept only when it passes today's
+        // review (G7 above). It is retired with a backup (never kept as "≈") when
+        //  - the AI refuses with a confirmation that the card has nothing to enrich (words: NO_OWN_MEANING_FOR_POS /
+        //    ONLY_OTHER_POS_KNOWN; expressions: NOT_A_FIXED_EXPRESSION), or
+        //  - the old content failed today's review (G7) AND the new generation failed too (was C-1116-09: kept as "≈").
+        // The card then has no AI content and is a final case; every later analysis processes it again in full.
+        const retireReason = retireReasonOf(p.candidate, reviews.get(idx));
+        if (retireReason) await retireRefusedAiContent(supabase, p.candidate, retireReason, errors);
         processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
           needs_review: true, needs_review_fields: p.missing,
-          ...(p.candidate.g7Old && !ownMeaningRefusal ? { old_translation_unconfirmed: true } : {}),
-          ...(ownMeaningRefusal ? { ai_content_retired: ownMeaningRefusal } : {}),
+          ...(retireReason ? { ai_content_retired: retireReason } : {}),
           quality_version: QUALITY_VERSION, quality_reason: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
           ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts:attempt+1} : {}),
           translations_written: 0, example_written: false });
@@ -2934,7 +2934,9 @@ async function reviewExistingTranslations(
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {} })),
-        reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500) };
+        reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
+        // C-1201-07: the verdict code - only a real review verdict (not a missing review) may later retire the old content
+        code: String(decisions.get(ref) ?? '') };
     }
     c.qualityReview = undefined;
     c.qualityDiagnostic = undefined;
@@ -3158,29 +3160,27 @@ function withMainSenseRecord<T extends { enrichment_evidence: Record<string, unk
   return rows.map((r) => ({ ...r, enrichment_evidence: { ...r.enrichment_evidence, main_sense: record } }));
 }
 
-// C-1201-06: the refusal codes that say the word has no meaning of its own in this part of speech
-const OWN_MEANING_REFUSALS = new Set(['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN']);
+// C-1201-06/07: when a card's AI content is retired - retire-policy.ts (retireReasonOf)
 
-function ownMeaningRefusalOf(candidate: { kind: string; diagnoseOnly?: boolean; qualityDiagnostic?: unknown }): string | null {
-  if (candidate.kind !== 'lexeme' || candidate.diagnoseOnly) return null;
-  const code = String((candidate.qualityDiagnostic as any)?.sense_diagnostic?.refusal?.code ?? '');
-  return OWN_MEANING_REFUSALS.has(code) ? code : null;
-}
-
-// C-1201-06: AI translations and AI examples of the card go to a backup (SQL d10_retire_refused_ai_content_v1);
-// Lexin / dictionary rows are never touched. A failure is recorded, the job goes on.
+// C-1201-06/07: AI translations and AI examples of the card / expression go to a backup
+// (SQL d10_retire_refused_ai_content_v2); Lexin / dictionary rows are never touched. A failure is recorded, the job goes on.
 async function retireRefusedAiContent(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
   reason: string,
   errors: Record<string, unknown>[],
 ): Promise<void> {
-  const { error } = await supabase.rpc('d10_retire_refused_ai_content_v1', {
-    p_lexeme_id: candidate.id, p_job_id: candidate.jobId ?? null, p_reason: reason,
+  const isExpression = candidate.kind === 'expression';
+  const { error } = await supabase.rpc('d10_retire_refused_ai_content_v2', {
+    p_lexeme_id: isExpression ? (candidate.lexemeId ?? null) : candidate.id,
+    p_expression_id: isExpression ? candidate.id : null,
+    p_job_id: candidate.jobId ?? null, p_reason: reason,
   });
   if (error) errors.push({ id: candidate.id, lemma: candidate.lemma, error: `AI_CONTENT_RETIRE_FAILED: ${error.message}` });
 }
 
+// C-1201-07: no longer called - an old translation that fails today's review and whose replacement fails too is
+// retired (retireReasonOf), not kept as "≈". Kept for reference only.
 async function markOldTranslationUnconfirmed(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,

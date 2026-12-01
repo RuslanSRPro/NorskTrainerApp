@@ -15,9 +15,9 @@ const review = { version: QUALITY_VERSION, status: 'accepted', approved_proposal
 test('own NAOB definition only, not parent or cross-reference', () => {
   assert.equal(JSON.parse(context).definitions.length, 1);
   const bad = structuredClone(row); bad.raw_sources.glosses[0].naob_form = 'gripe';
-  assert.throws(() => expressionContext(bad), /OWN_DEFINITION_REQUIRED/);
+  (c => { assert.equal(c.unconfirmed_unit, true); assert.deepEqual(c.definitions, []); assert.deepEqual(c.sources, []); })(JSON.parse(expressionContext(bad))); // C-1201-07: no throw - approximate path without any foreign explanation
   bad.raw_sources.glosses[0].naob_form = row.lemma; bad.raw_sources.glosses[0].type = 'reference';
-  assert.throws(() => expressionContext(bad), /OWN_DEFINITION_REQUIRED/);
+  (c => { assert.equal(c.unconfirmed_unit, true); assert.deepEqual(c.definitions, []); assert.deepEqual(c.sources, []); })(JSON.parse(expressionContext(bad)));
 });
 test('Ordbokene requires exact verified subarticle ID', () => {
   const ob = { ...row, raw_sources: { source: 'Ordbokene', source_type: 'sub_article', article_id: 123,

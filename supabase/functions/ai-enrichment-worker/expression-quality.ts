@@ -1,6 +1,8 @@
 import { expressionUsageEvidence } from '../_shared/expression-source-usage.ts';
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
+// C-1201-07: approximate path of an expression without whole-unit confirmation
+import { UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
@@ -293,7 +295,16 @@ export function expressionContext(row: any): string {
           (typeof r.gloss === 'string' && r.gloss.trim() ? ` [NAOB: ${r.gloss.trim().slice(0, 200)}]` : '')).join(', ') +
         ': translate it in that meaning only.');
     }
-    if (!confirmed.length) throw new Error('AI_EXPRESSION_OWN_DEFINITION_REQUIRED');
+    // C-1201-07 (decided 01.12.2026): was `throw AI_EXPRESSION_OWN_DEFINITION_REQUIRED` (rule of 09.11: no AI at all).
+    // Now the approximate path: no sources, unconfirmed_unit - the AI gives the standard meaning of a fixed expression
+    // ("≈", low reliability) or refuses (NOT_A_FIXED_EXPRESSION / MEANING_UNKNOWN); the reviewer checks it the same way.
+    if (!confirmed.length) {
+      return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
+        pos: row.pos ?? 'expression', definitions: [], examples: [], sources: [], no_definition: true, unconfirmed_unit: true,
+        translation_constraints: [UNCONFIRMED_EXPRESSION_RULE,
+          'Translate the whole expression, not its individual words.',
+          'The example and its Ukrainian translation must illustrate the same sense as the equivalent.'] });
+    }
     return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
       pos: row.pos ?? 'expression', definitions: [], examples: [], sources: confirmed, no_definition: true,
       ...(rootsAsHint ? { synonym_hints: rootRecords } : {}),

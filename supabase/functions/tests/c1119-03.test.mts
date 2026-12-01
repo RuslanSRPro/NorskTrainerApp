@@ -38,7 +38,7 @@ test('reference-only record without an explanation elsewhere -> "≈" path as be
 
 test('unit not confirmed -> explanations elsewhere are not used', () => {
   const row = refRow({ naob_reference_glosses: glossRows, verification_evidence: { NAOB: { status: 'done', whole_unit_match: false } } });
-  assert.throws(() => expressionContext(row), /OWN_DEFINITION_REQUIRED/);
+  (c => { assert.equal(c.unconfirmed_unit, true); assert.deepEqual(c.definitions, []); assert.deepEqual(c.sources, []); })(JSON.parse(expressionContext(row))); // C-1201-07: no throw - approximate path without any foreign explanation
 });
 
 test('only exactly this expression, never a reference, duplicates once, at most 4, unlabelled first', () => {

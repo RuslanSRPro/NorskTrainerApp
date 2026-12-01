@@ -34,7 +34,18 @@ export const HIGHLIGHT_RULE = `EXAMPLE SOURCE RULE: context.example_pattern list
 
 // C-1130 T-1 (agreed D1, 30.11.2026): the approximate path is worked out honestly - a meaning, an example and its
 // translation that agree, or an honest refusal from a closed list. Nothing is forced and nothing is invented.
-export const REFUSAL_CODES = ['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN', 'MEANING_UNKNOWN'] as const;
+// C-1201-07: NOT_A_FIXED_EXPRESSION - an expression no dictionary confirms is a free combination, not a fixed unit
+export const REFUSAL_CODES = ['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN', 'MEANING_UNKNOWN', 'NOT_A_FIXED_EXPRESSION'] as const;
+// C-1201-07 (decided 01.12.2026): an expression no dictionary confirms as a whole unit and without an explanation gets
+// the approximate path ("≈") too instead of no AI at all; the AI either gives the standard meaning of the fixed
+// expression with an example (all in one sense) or refuses honestly.
+export const UNCONFIRMED_EXPRESSION_RULE = 'UNCONFIRMED EXPRESSION (C-1201-07): context.unconfirmed_unit is true - no dictionary ' +
+  'confirms this as a fixed expression and no explanation exists. If you reliably know it as a fixed Norwegian ' +
+  'expression, give its well-known standard meaning (one Ukrainian, one English equivalent), an example in that meaning ' +
+  'and the example\'s Ukrainian translation, all in the same meaning (shown with "≈"). Never give a literal word-by-word ' +
+  'reading of a free combination of words as an expression. If it is a free combination, return empty translations and ' +
+  'example with refusal_code NOT_A_FIXED_EXPRESSION; if you do not know a reliable meaning, MEANING_UNKNOWN; refusal_reason ' +
+  'in one sentence. Otherwise refusal_code and refusal_reason stay empty.';
 export const APPROXIMATE_PATH_RULE = 'APPROXIMATE PATH (C-1130): an item whose context has no definitions and empty sources (basis "no_article", also with ' +
   'basis_note "ordbokene_article_without_explanation") is a dictionary-confirmed word of this part of speech without ' +
   'its own explanation (shown with "≈"). Work it out honestly: if you reliably know an ordinary meaning of this lemma used ' +

@@ -5,7 +5,7 @@ import { reviewExpressions } from '../ai-enrichment-worker/expression-ai.ts';
 const row={id:'expr',lemma:'gripe dypt i [pungen|lommene]',pos:'expression',raw_sources:{source:'NAOB',source_type:'uttrykk',glosses:[{type:'direct',naob_form:'gripe dypt i pungen/lommene',slug:'gripe',context:'overført',gloss:'betale, gi en betydelig sum penger'}]},verification_evidence:{NAOB:{status:'done',whole_unit_match:true}}};
 test('same NAOB alternatives and figurative usage retained, wrong expression refused',()=>{
  assert.match(JSON.parse(expressionContext(row)).definitions[0],/^\[overført\]/);
- assert.throws(()=>expressionContext({...row,lemma:'gripe feil'}),/OWN_DEFINITION_REQUIRED/);
+ (c => { assert.equal(c.unconfirmed_unit, true); assert.deepEqual(c.definitions, []); assert.deepEqual(c.sources, []); })(JSON.parse(expressionContext({...row,lemma:'gripe feil'}))); // C-1201-07: no throw - approximate path without any foreign explanation
 });
 test('each quality dimension must be true; identity and missing verdict fail closed',async()=>{
  const originalFetch=globalThis.fetch, originalDeno=(globalThis as any).Deno;

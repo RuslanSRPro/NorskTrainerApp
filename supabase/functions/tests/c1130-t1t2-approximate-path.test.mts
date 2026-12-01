@@ -43,7 +43,7 @@ test('T-2: names only (no content) -> the context is exactly as before', () => {
 });
 
 test('T-1: the refusal is read from a closed list; anything else is recorded as UNLISTED', () => {
-  assert.deepEqual([...REFUSAL_CODES], ['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN', 'MEANING_UNKNOWN']);
+  assert.deepEqual([...REFUSAL_CODES], ['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN', 'MEANING_UNKNOWN', 'NOT_A_FIXED_EXPRESSION']);   // C-1201-07
   assert.deepEqual(refusalOf({ refusal_code: 'NO_OWN_MEANING_FOR_POS', refusal_reason: 'used only in «på ny frisk»' }),
     { code: 'NO_OWN_MEANING_FOR_POS', reason: 'used only in «på ny frisk»' });
   assert.deepEqual(refusalOf({ refusal_code: 'I_DO_NOT_KNOW' }), { code: 'UNLISTED', reason: '' });

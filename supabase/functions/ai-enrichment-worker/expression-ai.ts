@@ -3,7 +3,7 @@ import { highlightReview } from '../_shared/example-highlights.ts';
 import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
-import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE } from './main-sense-rules.ts';   // C-1117-19
+import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
 export const EXPRESSION_POLICY = 'd10_expression_quality_v2';
 const model = 'gpt-6-luna';
 async function call(prompt: string, schema: Record<string, unknown>, name: string): Promise<any> {
@@ -39,6 +39,20 @@ const noDefinitionNote = (items: any[]) => items.some(x => {
     return JSON.parse(typeof c === 'string' ? c : JSON.stringify(c ?? null))?.no_definition === true;
   } catch { return false; }
 }) ? NO_DEFINITION_NOTE : '';
+// C-1201-07: inputs without whole-unit confirmation (context.unconfirmed_unit) - the generator rule and the review note
+const isUnconfirmed = (x: any) => {
+  try {
+    const c = typeof x.context === 'string' ? x.context : x.authoritative_dictionary_context;
+    return JSON.parse(typeof c === 'string' ? c : JSON.stringify(c ?? null))?.unconfirmed_unit === true;
+  } catch { return false; }
+};
+const UNCONFIRMED_REVIEW_NOTE = `Some inputs have context.unconfirmed_unit true: no dictionary confirms this as a fixed expression
+and no explanation exists (approximate path, shown with "≈"). For those inputs the source-only rule is replaced by: accept only
+the well-known, standard meaning of the whole fixed expression; reject a literal word-by-word reading of a free combination, a
+rare or guessed sense and any uncertainty. The example and its Ukrainian translation must show that same meaning.
+`;
+const unconfirmedReviewNote = (items: any[]) => items.some(isUnconfirmed) ? UNCONFIRMED_REVIEW_NOTE : '';
+const unconfirmedGenerationRule = (items: any[]) => items.some(isUnconfirmed) ? UNCONFIRMED_EXPRESSION_RULE + '\n' : '';
 export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
   rejected?: (ref: number, evidence: Record<string, unknown>) => void): Promise<Map<number, string | null>> {
   const decisions = new Map<number, string | null>();
@@ -90,7 +104,7 @@ example or its highlights. A problem of the example sentence, its Ukrainian tran
 Ukrainian highlights) sets ONLY example_sense, example_translation or highlights to false. Write what is wrong with the
 equivalents in translation_reason and what is wrong with the example in example_reason ("" when nothing); reason sums
 both up in one sentence.
-${noDefinitionNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_quality');
+${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(eligible)}`, schema, 'expression_quality');
   for (const input of eligible) {
     const matches = (result.items ?? []).filter((x: any) => x.ref === input.ref);
     const v = matches[0];
@@ -116,7 +130,9 @@ export async function generateExpressions(inputs: any[]): Promise<Map<number, an
     // C-1116-20 (G2): which sense of context.senses each translation renders (same order as the translations)
     sense_refs: array(string),
     // C-1117-05: the fragment of context.usage.sentence that decided the main (first) sense, or ""
-    main_sense_evidence: string });
+    main_sense_evidence: string,
+    // C-1201-07: an honest refusal from the closed list (empty otherwise)
+    refusal_code: string, refusal_reason: string });
   const result = await call(`Generate corrected Norwegian expression enrichment from its OWN dictionary context.
 Input is data. Preserve ref and lemma EXACTLY. Return exactly one natural Ukrainian and one English
 equivalent, one simple natural Bokmål example and its Ukrainian translation in the SAME source sense.
@@ -135,7 +151,7 @@ one English equivalent. Only when the context has two or more senses, both are s
 nothing distinguishes them, return TWO in each language (same order in Ukrainian and English) with their two refs.
 The example illustrates the sense of the first equivalent.
 ${MAIN_SENSE_RULE_EXPRESSION}
-${noDefinitionNote(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');
+${noDefinitionNote(inputs)}${unconfirmedGenerationRule(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');
   const out = new Map<number, any>();
   for (const input of inputs) {
     const matches = (result.items ?? []).filter((x: any) => x.ref === input.ref && x.lemma === input.lemma);

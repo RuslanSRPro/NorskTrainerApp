@@ -5,19 +5,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const index = read('../ai-enrichment-worker/index.ts');
+const policy = read('../ai-enrichment-worker/retire-policy.ts');
 const sql = read('../../migrations/20261201200000_d10_c1201_06_retire_refused_ai_content_v1.sql');
 
-test('only the two confirmed refusals retire content (not MEANING_UNKNOWN, not failures)', () => {
-  const m = index.match(/const OWN_MEANING_REFUSALS = new Set\(\[([^\]]*)\]\)/);
-  assert.ok(m);
-  assert.deepEqual(m![1].split(',').map((x) => x.trim().replace(/'/g, '')).sort(), ['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN']);
+test('only the two confirmed refusals retire a word card (not MEANING_UNKNOWN, not failures)', () => {
+  // C-1201-07: the rule moved to retire-policy.ts (behaviour tested in c1201-07); the v1 SQL keeps its two codes
+  assert.match(policy, /export const OWN_MEANING_REFUSALS = new Set\(\['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN'\]\)/);
   assert.match(sql, /p_reason NOT IN \('NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN'\)/);
 });
-test('retire replaces the G7 mark for these refusals; G7 stays for every other refusal', () => {
-  const i = index.indexOf('if (ownMeaningRefusal) await retireRefusedAiContent(');
-  const j = index.indexOf('else if (p.candidate.g7Old && !p.candidate.diagnoseOnly) await markOldTranslationUnconfirmed(');
-  assert.ok(i > 0 && j > i && j - i < 400);
-  assert.match(index, /candidate\.kind !== 'lexeme' \|\| candidate\.diagnoseOnly\) return null/);
+test('the retire step replaces the G7 "≈" mark (C-1201-07: G7 no longer keeps a doubly refused old row)', () => {
+  assert.match(index, /const retireReason = retireReasonOf\(p\.candidate, reviews\.get\(idx\)\);\s+if \(retireReason\) await retireRefusedAiContent\(/);
+  assert.doesNotMatch(index, /await markOldTranslationUnconfirmed\(/);
 });
 test('SQL retires only AI rows of the card and keeps them in the backup', () => {
   assert.match(sql, /DELETE FROM public\.entity_translations t\s+WHERE t\.lexeme_id = p_lexeme_id AND lower\(coalesce\(t\.source, ''\)\) = 'ai_fallback'/);

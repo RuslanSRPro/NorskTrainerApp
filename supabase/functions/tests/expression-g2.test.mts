@@ -60,8 +60,8 @@ test('one translation stays the normal case: it renders the first sense, the sen
 
 test('records of an unconfirmed check are not used', () => {
   // Lexin did not find the unit and Wiktionary answered from the English domain: no own sense, nothing confirms it
-  assert.throws(() => expressionContext(row({ ...lexinOk, found: false, status: 'done' },
-    { status: 'done', found: true, evidence: { evidence_label: 'Wiktionary (en. domain): x', senses: [] } })), /OWN_DEFINITION_REQUIRED/);
+  (c => { assert.equal(c.unconfirmed_unit, true); assert.deepEqual(c.definitions, []); assert.deepEqual(c.sources, []); })(JSON.parse(expressionContext(row({ ...lexinOk, found: false, status: 'done' },
+    { status: 'done', found: true, evidence: { evidence_label: 'Wiktionary (en. domain): x', senses: [] } })))); // C-1201-07: no throw - approximate path without any foreign explanation
   assert.equal(sourceConfirmed({ Wiktionary: { status: 'done', found: true, evidence: { evidence_label: 'Wiktionary (en. domain): x' } } }, 'Wiktionary'), false);
   assert.equal(sourceConfirmed({ Wiktionary: { status: 'done', found: true, evidence: { evidence_label: 'Wiktionary (no. domain): x' } } }, 'Wiktionary'), true);
 });
