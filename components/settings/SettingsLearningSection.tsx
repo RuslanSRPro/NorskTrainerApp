@@ -22,6 +22,8 @@ export function SettingsLearningSection({ lang }: Props) {
     updateSetting,
     my_level,
     setMyLevel,
+    train_reference_words,
+    setTrainReferenceWords,
   } = useSettingsStore();
 
   const [sheet, setSheet] = useState<SheetType>(null);
@@ -141,8 +143,15 @@ export function SettingsLearningSection({ lang }: Props) {
           icon="📶"
           title={levelTitle}
           value={label(levelOptions, my_level)}
-          isLast
           onPress={() => setSheet('myLevel')}
+        />
+        <GlassSettingsRow
+          icon="📖"
+          title={lang === 'ua' ? 'Службові слова у навчанні' : lang === 'no' ? 'Funksjonsord i læring' : 'Train function words'}
+          hint={lang === 'ua' ? 'Сполучники, прийменники, визначники, займенники та числівники' : lang === 'no' ? 'Konjunksjoner, subjunksjoner, preposisjoner, determinativer, pronomen og tallord' : 'Conjunctions, prepositions, determiners, pronouns and numerals'}
+          switchValue={train_reference_words}
+          onSwitchChange={setTrainReferenceWords}
+          isLast
         />
       </GlassSettingsSection>
 

@@ -118,6 +118,7 @@ export default function TrainScreen() {
     daily_limit, preferred_user, training_modes, mix_modes,
     training_flow, auto_pronounce, pronounce_forms,
     pronounce_after_answer, speech_rate, loadSettings,
+    train_reference_words,
   } = useSettingsStore();
 
   const currentTask = tasks[taskIndex];
@@ -145,6 +146,7 @@ export default function TrainScreen() {
     settingsReady,
     app_language, translation_mode, category_filter, study_set,
     daily_limit, preferred_user, training_modes, mix_modes, training_flow,
+    train_reference_words,
   ]);
 
   useEffect(() => {
@@ -158,7 +160,7 @@ export default function TrainScreen() {
     try {
       setLoading(true); setError(''); setTaskIndex(0);
       setAnswerVisible(false); setTypedAnswer(''); setFeedback(''); setReviewSaved(false);
-      const data = await getLearningWordsFromSupabase({ preferred_user, category_filter, study_set, daily_limit });
+      const data = await getLearningWordsFromSupabase({ preferred_user, category_filter, study_set, daily_limit, train_reference_words });
       if(generation !== loadGeneration.current)return;
       const queue = buildTaskQueue(data);
       setTasks(queue);

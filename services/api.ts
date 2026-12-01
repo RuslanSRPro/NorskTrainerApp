@@ -1,3 +1,5 @@
+import { useSettingsStore } from '@/store/settingsStore';
+import { canTrainCard, trainingAdmissionFilter } from './referenceTrainingPolicy';
 import { selectNorwegianExample } from '../supabase/functions/_shared/example-evidence';
 import { lexemeLookupKeys, canonicalExpressionLookup, resolveLookupCardIds } from './lexemeLookupKeys';
 import { supabase } from './supabase';
@@ -54,6 +56,7 @@ type LearningSettings = {
   category_filter?: string;
   study_set?:       string;
   daily_limit?:     number;
+  train_reference_words?: boolean;
 };
 
 type SrsPrevious = {
@@ -342,11 +345,11 @@ function candidateFrequencyLevel(candidate: any) {
 // Attach SRS meta
 // ============================================================
 
-function attachSrsMetaToLexemeRows(rows: any[]) {
+function attachSrsMetaToLexemeRows(rows: any[], includeReference = false) {
   return (rows || [])
     .map((item: any) => {
       if (!item?.lexemes) return null;
-      if (item.lexemes.is_learning_lexeme === false) return null;
+      if (!canTrainCard(item.lexemes, includeReference)) return null;
       return {
         ...item.lexemes,
         srs: {
@@ -725,6 +728,7 @@ async function fetchNewWords(params: {
   userId:         string;
   categoryFilter: string;
   limit:          number;
+  includeReference?: boolean;
   raw?: boolean;
 }) {
   const reviewedIds = await getLearningProgressIds(params.userId);
@@ -733,7 +737,7 @@ async function fetchNewWords(params: {
     .from('lexemes')
     .select(LEXEME_SELECT)
     .eq('status', 'New')
-    .eq('is_learning_lexeme', true);
+    .or(trainingAdmissionFilter(params.includeReference));
 
   query = applyCategoryFilterToQuery(query, params.categoryFilter);
 
@@ -752,6 +756,7 @@ async function fetchDueWords(params: {
   userId:         string;
   categoryFilter: string;
   limit:          number;
+  includeReference?: boolean;
   raw?: boolean;
 }) {
   const now = new Date().toISOString();
@@ -763,14 +768,14 @@ async function fetchDueWords(params: {
       lexemes (${LEXEME_SELECT})
     `)
     .eq('user_id', params.userId)
-    .eq('lexemes.is_learning_lexeme', true)
+    .or(trainingAdmissionFilter(params.includeReference), { referencedTable: 'lexemes' })
     .lte('next_due_at', now)
     .order('next_due_at', { ascending: true })
     .limit(params.limit * 3);
 
   if (error) throw new Error(error.message);
 
-  const mapped2 = (params.raw ? attachSrsMetaToLexemeRows(data || []) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [])));
+  const mapped2 = (params.raw ? attachSrsMetaToLexemeRows(data || [], params.includeReference) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [], params.includeReference)));
   return sortByLearningPriority(
     mapped2.filter((item) => matchesCategoryFilter(item, params.categoryFilter))
   ).slice(0, params.limit);
@@ -780,6 +785,7 @@ async function fetchWeakWords(params: {
   userId:         string;
   categoryFilter: string;
   limit:          number;
+  includeReference?: boolean;
   raw?: boolean;
 }) {
   const { data, error } = await supabase
@@ -790,14 +796,14 @@ async function fetchWeakWords(params: {
       lexemes (${LEXEME_SELECT})
     `)
     .eq('user_id', params.userId)
-    .eq('lexemes.is_learning_lexeme', true)
+    .or(trainingAdmissionFilter(params.includeReference), { referencedTable: 'lexemes' })
     .or('weak_score.gte.20,priority_score.gte.75,queue_score.gte.60,lapses.gte.1,difficulty_val.gte.7')
     .order('priority_score', { ascending: false, nullsFirst: false })
     .limit(params.limit * 3);
 
   if (error) throw new Error(error.message);
 
-  const mapped3 = (params.raw ? attachSrsMetaToLexemeRows(data || []) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [])));
+  const mapped3 = (params.raw ? attachSrsMetaToLexemeRows(data || [], params.includeReference) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [], params.includeReference)));
   return sortByLearningPriority(
     mapped3.filter((item) => matchesCategoryFilter(item, params.categoryFilter))
   ).slice(0, params.limit);
@@ -807,6 +813,7 @@ async function fetchPriorityWords(params: {
   userId:         string;
   categoryFilter: string;
   limit:          number;
+  includeReference?: boolean;
   raw?: boolean;
 }) {
   const { data, error } = await supabase
@@ -818,14 +825,14 @@ async function fetchPriorityWords(params: {
       lexemes (${LEXEME_SELECT})
     `)
     .eq('user_id', params.userId)
-    .eq('lexemes.is_learning_lexeme', true)
+    .or(trainingAdmissionFilter(params.includeReference), { referencedTable: 'lexemes' })
     .or('personal_hits.gte.1,priority_score.gte.30,weak_score.gte.20')
     .order('priority_score', { ascending: false, nullsFirst: false })
     .limit(params.limit * 4);
 
   if (error) throw new Error(error.message);
 
-  const mapped4 = (params.raw ? attachSrsMetaToLexemeRows(data || []) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [])));
+  const mapped4 = (params.raw ? attachSrsMetaToLexemeRows(data || [], params.includeReference) : await mapLexemeRows(attachSrsMetaToLexemeRows(data || [], params.includeReference)));
   return sortByLearningPriority(
     mapped4
       .filter((item) => matchesCategoryFilter(item, params.categoryFilter))
@@ -837,6 +844,7 @@ async function fetchAllLearningWords(params: {
   userId:         string;
   categoryFilter: string;
   limit:          number;
+  includeReference?: boolean;
 }) {
   const dueLimit      = Math.ceil(params.limit * 0.4);
   const weakLimit     = Math.ceil(params.limit * 0.3);
@@ -869,12 +877,13 @@ function hasTranslation(item: any): boolean {
 const pendingLearningLoads = new Map<string, Promise<any[]>>();
 export function getLearningWordsFromSupabase(settings?: LearningSettings): Promise<any[]> {
   const limit = settings?.daily_limit || 50;
-  const key = JSON.stringify([settings?.preferred_user || getCurrentUserId(),settings?.category_filter || 'all',settings?.study_set || 'all',limit]);
+  const includeReference = settings?.train_reference_words ?? useSettingsStore.getState().train_reference_words;
+  const key = JSON.stringify([settings?.preferred_user || getCurrentUserId(),settings?.category_filter || 'all',settings?.study_set || 'all',limit,includeReference]);
   const pending = pendingLearningLoads.get(key);
   if (pending) return pending;
   const started = Date.now();
   const request = (async()=>{
-    const words = await getLearningWordsUnfiltered({ ...(settings ?? {}), daily_limit: limit * 2 } as LearningSettings);
+    const words = await getLearningWordsUnfiltered({ ...(settings ?? {}), daily_limit: limit * 2, train_reference_words: includeReference } as LearningSettings);
     const result = (words as any[]).filter(hasTranslation).slice(0,limit);
     console.info('[training-load]',{elapsed_ms:Date.now()-started,cards:result.length});
     return result;
@@ -890,16 +899,18 @@ async function getLearningWordsUnfiltered(settings?: LearningSettings) {
   const categoryFilter = settings?.category_filter || 'all';
   const limit          = settings?.daily_limit      || 50;
 
+  const includeReference = settings?.train_reference_words === true;
+
   const studySet: StudySet =
     settings?.study_set === 'new'  ? 'new'  :
     settings?.study_set === 'weak' ? 'weak' :
     settings?.study_set === 'due'  ? 'due'  : 'all';
 
-  if (studySet === 'new')  return fetchNewWords ({ userId, categoryFilter, limit });
-  if (studySet === 'weak') return fetchWeakWords({ userId, categoryFilter, limit });
-  if (studySet === 'due')  return fetchDueWords ({ userId, categoryFilter, limit });
+  if (studySet === 'new')  return fetchNewWords ({ userId, categoryFilter, limit, includeReference });
+  if (studySet === 'weak') return fetchWeakWords({ userId, categoryFilter, limit, includeReference });
+  if (studySet === 'due')  return fetchDueWords ({ userId, categoryFilter, limit, includeReference });
 
-  return fetchAllLearningWords({ userId, categoryFilter, limit });
+  return fetchAllLearningWords({ userId, categoryFilter, limit, includeReference });
 }
 
 // ============================================================
@@ -1074,7 +1085,7 @@ export async function getReadingLexemesFromSupabase(preferredUser?: string) {
     const { data, error } = await supabase
       .from('lexemes')
       .select(LEXEME_SELECT)
-      .eq('is_learning_lexeme', true)
+      .or(trainingAdmissionFilter(useSettingsStore.getState().train_reference_words))
       .range(from, from + PAGE_SIZE - 1)
       .limit(PAGE_SIZE);
 
@@ -1133,13 +1144,13 @@ export async function addLexemeToLearningFromSupabase(params: {
 
   const { data: lexemeRow, error: lexemeError } = await supabase
     .from('lexemes')
-    .select('id, is_learning_lexeme, dictionary_status, dictionary_exclusion_reason')
+    .select('id, pos, is_learning_lexeme, dictionary_status, dictionary_exclusion_reason')
     .eq('id', lexemeId)
     .maybeSingle();
 
   if (lexemeError) throw new Error(lexemeError.message);
   if (!lexemeRow) throw new Error('Lexeme not found');
-  if (lexemeRow.is_learning_lexeme === false) {
+  if (!canTrainCard(lexemeRow, useSettingsStore.getState().train_reference_words)) {
     throw new Error(`This lexeme is excluded from learning: ${lexemeRow.dictionary_exclusion_reason || lexemeRow.dictionary_status || 'not_learning_lexeme'}`);
   }
 

@@ -19,8 +19,9 @@ BEGIN
   UPDATE public.entity_examples SET enrichment_evidence=coalesce(enrichment_evidence,'{}')||
     '{"ai_translation_rejected":{"reason":"test rejection"}}'::jsonb
     WHERE lexeme_id=bare AND example_text='jeg har bare ei krone igjen' AND language_code='nb';
-  IF NOT EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation') THEN
-    RAISE EXCEPTION 'ACTUAL_REJECTED_EXAMPLE_HIDDEN_AS_SPARE'; END IF;
+  IF EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation')
+    OR NOT EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_reserve') THEN
+    RAISE EXCEPTION 'REJECTED_SPARE_WITH_ACCEPTED_MAIN_MARKED_AS_ERROR'; END IF;
   UPDATE public.entity_examples SET enrichment_evidence=enrichment_evidence-'ai_translation_rejected'
     WHERE lexeme_id=bare AND example_text='jeg har bare ei krone igjen' AND language_code='nb';
   UPDATE public.lexeme_processing_items SET current_stage='source_checks' WHERE id=ANY(ids);
