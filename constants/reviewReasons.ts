@@ -112,3 +112,15 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
   }
   return null;
 }
+
+// C-1201-08 (decided 01.12.2026): final (hopeless) problems - a decision of the AI or the reviewing model, no confirmed
+// part of speech, spare examples - are hidden behind this checkbox in the job window, the job history and the problem
+// words; off by default; they come back when a later analysis or evidence changes them. The rule is on the server.
+export const FINAL_TOGGLE_UI: Text3 = { ua: 'Показати остаточні', en: 'Show final', no: 'Vis endelige' };
+export const FINAL_TOGGLE_HINT: Text3 = {
+  ua: 'Остаточні: ШІ не зміг або перевірка відхилила, частину мови не підтверджено, запасні приклади. Новий аналіз може це змінити.',
+  en: 'Final: the AI could not or the review rejected it, part of speech not confirmed, spare examples. A new analysis may change this.',
+  no: 'Endelige: KI klarte det ikke eller kontrollen avviste det, ordklasse ikke bekreftet, reserveeksempler. En ny analyse kan endre dette.' };
+export function finalToggleLabel(n: number, on: boolean, lang: ReasonLang): string {
+  return `${on ? '☑' : '☐'} ${FINAL_TOGGLE_UI[lang]} (${n})`;
+}

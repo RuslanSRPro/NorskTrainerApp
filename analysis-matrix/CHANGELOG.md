@@ -2932,3 +2932,12 @@
   `retireReasonOf` (retire-policy.ts) через `d10_retire_refused_ai_content_v2` (слова и выражения).
 - Миграция `20261201210000_d10_c1201_07_expression_approx_and_g7_retire_v1.sql`;
   decisions/C-1201-07-expression-approx-and-g7-retire.md. M216 / M217: 855 применён, 857 выложен.
+
+## 2026-12-01 вечер — C-1201-08: галка «Показати остаточні» (M221, M222)
+- Решение пользователя: безнадёжные случаи не показывать без галки — везде (окно задачи, история, «Проблемні слова»), по
+  умолчанию выключено, возврат всегда возможен.
+- Одно серверное правило `d10_problem_is_final_v1`; `get_job_problem_items_v2` (обёртка v1 с `is_final` и свёрткой
+  следствий той же карточки), `d10_problem_cards_v6` (`p_include_final`), `d10_problem_cards_count_v5` (`total`, `final`);
+  права скопированы с прежних версий. get-job-status помечает `final` у пунктов; приложение прячет их за галкой.
+- Миграция `20261201220000_d10_c1201_08_final_problems_v1.sql`; decisions/C-1201-08-final-problems.md.
+  C-1201-07: 859 применён, 862 выложен (0d33f13).

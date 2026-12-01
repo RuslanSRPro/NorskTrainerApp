@@ -1,3 +1,8 @@
+## 01.12.2026 вечер — C-1201-08: «окончательные» проблемы за галкой
+- M221/M222, decisions/C-1201-08-final-problems.md, правило D49. C-1201-07 применён и выложен (859, 862, 0d33f13).
+- Порядок: SQL миграции 08 → выложить get-job-status → eas update (приложение берёт v2 / v6 / count_v5, иначе старые).
+- Следующее: контрольный прогон (frisk, først og fremst, ta det med ro, spise middag, til, meg, bare) — 837; запрос 847 (360).
+
 ## 01.12.2026 вечер — C-1201-07: выражения с «≈», снятие при двойном отказе G7
 - M218/M219, decisions/C-1201-07-expression-approx-and-g7-retire.md, правило D48. C-1201-06 применён и выложен (855, 857).
 - Порядок: SQL миграции 07, затем выложить ai-enrichment-worker (зовёт `d10_retire_refused_ai_content_v2`).

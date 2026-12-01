@@ -13,7 +13,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getJobProblemItems, getJobStatus } from '@/services/api';
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job window
-import { problemDetailText, reviewReasonLabel } from '@/constants/reviewReasons';
+import { problemDetailText, reviewReasonLabel, finalToggleLabel, FINAL_TOGGLE_HINT } from '@/constants/reviewReasons';
 import { loadAnalysisHistory } from '@/services/analysisHistory';
 import type { HistoryEntry } from '@/services/analysisHistoryCore';
 
@@ -94,6 +94,9 @@ type JobView = { state: 'done' | 'done_review' | 'stopped' | 'running' | 'error'
   // D10 10.11.2026: problem words by reason (empty while the job runs or if the read fails)
   problems: Array<{ reason: string; words: string[] }>;
   reserves: string[];
+  // C-1201-08: final (hopeless) problems and review items, shown only with the "show final" checkbox
+  problemsFinal: Array<{ reason: string; words: string[] }>;
+  reviewFinal: Array<{ word: string | null; pos: string | null; code: string | null }>;
   // C-1114-10: stage of a running two-stage job and its percent
   stage: number | null; percent: number | null };
 
@@ -101,7 +104,10 @@ async function readJob(jobId: string): Promise<JobView> {
   try {
     const r: any = await getJobStatus(jobId);
     const status = String(r?.status || '');
-    const review = Array.isArray(r?.review_items) ? r.review_items : [];
+    const allReview = Array.isArray(r?.review_items) ? r.review_items : [];
+    // C-1201-08: final items do not make a job "for review"; they stay behind the checkbox
+    const review = allReview.filter((x: any) => x?.final !== true);
+    const reviewFinal = allReview.filter((x: any) => x?.final === true);
     const state: JobView['state'] = status === 'completed' ? (review.length ? 'done_review' : 'done')
       : status === 'needs_manual_review' ? (String(r?.execution_state || '') === 'completed' ? 'done_review' : 'stopped')
       : 'running';
@@ -124,31 +130,36 @@ async function readJob(jobId: string): Promise<JobView> {
     const stage = stageProgress?.two_stage ? Number(stageProgress.job_stage) || null : null;
     const percent = Number.isFinite(Number(r?.progress?.progress_percent)) ? Number(r.progress.progress_percent) : null;
     let problems: JobView['problems'] = [];
+    let problemsFinal: JobView['problems'] = [];
     const reserves: string[] = [];
     if (state !== 'running') {
       try {
         const rows = await getJobProblemItems(jobId);
         const byReason = new Map<string, Set<string>>();
+        const byReasonFinal = new Map<string, Set<string>>();
         for (const row of rows) {
           if (row.reason === 'example_reserve') { reserves.push(`${row.lemma}: ${problemDetailText(row.reason,row.detail,'ua') ?? ''}`); continue; }
-          const set = byReason.get(row.reason) ?? new Set<string>();
+          const groups = row.is_final === true ? byReasonFinal : byReason;
+          const set = groups.get(row.reason) ?? new Set<string>();
           set.add(row.reason === 'step_skipped' ? String(row.detail ?? row.lemma)
             : row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})`
             // C-1117-27: the card with what stood behind its main-sense refusal
             : row.detail && ['ai_main_sense_undetermined', 'example_no_translation'].includes(row.reason)
               ? `${row.lemma}${problemDetailText(row.reason, row.detail, 'ua') ? ` (${problemDetailText(row.reason, row.detail, 'ua')})` : ''}`
             : row.lemma);
-          byReason.set(row.reason, set);
+          groups.set(row.reason, set);
         }
         problems = [...byReason].map(([reason, words]) => ({ reason, words: [...words] }));
+        problemsFinal = [...byReasonFinal].map(([reason, words]) => ({ reason, words: [...words] }));
       } catch (e) {
         console.warn('[analysis history] problem words failed', e instanceof Error ? e.message : String(e));
       }
     }
     return { state, total: Number.isFinite(total) ? total : null, review,
-      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems, reserves, stage, percent };
+      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems, reserves, stage, percent,
+      problemsFinal, reviewFinal };
   } catch {
-    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [], reserves: [],
+    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [], reserves: [], problemsFinal: [], reviewFinal: [],
       stage: null, percent: null };
   }
 }
@@ -168,6 +179,8 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
   const [list, setList] = useState<HistoryEntry[]>([]);
   const [current, setCurrent] = useState<HistoryEntry | null>(null);
   const [jobs, setJobs] = useState<Record<string, JobView | 'loading'>>({});
+  // C-1201-08 (decided 01.12.2026): final (hopeless) problems are hidden, off by default; one checkbox for the history
+  const [showFinal, setShowFinal] = useState(false);
 
   async function show() {
     setList(await loadAnalysisHistory());
@@ -256,9 +269,35 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
                   ))}
                 </View>
               ) : null}
-              {view.reserves.length ? <View style={{ marginTop: 6 }}>
-                <Text style={[st.small, {color:T.textMuted}]}>{reviewReasonLabel('example_reserve',l)}: {view.reserves.join('; ')}</Text>
-              </View> : null}
+              {(() => {
+                const n = view.problemsFinal.reduce((k, g) => k + g.words.length, 0) + view.reserves.length + view.reviewFinal.length;
+                if (!n) return null;
+                return (
+                  <View style={{ marginTop: 6 }}>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: showFinal }} onPress={() => setShowFinal((v) => !v)}>
+                      <Text style={[st.label, { color: T.textMuted }]}>{finalToggleLabel(n, showFinal, l)}</Text>
+                    </Pressable>
+                    {showFinal ? (
+                      <>
+                        <Text style={[st.small, { color: T.textMuted }]}>{FINAL_TOGGLE_HINT[l]}</Text>
+                        {view.problemsFinal.map((group) => (
+                          <Text key={`${jobId}-pf-${group.reason}`} style={[st.small, { color: T.textSecondary }]}>
+                            {problemReasonText(group.reason, l)} ({group.words.length}): {group.words.join(', ')}
+                          </Text>
+                        ))}
+                        {view.reviewFinal.map((item, i) => (
+                          <Text key={`${jobId}-rf-${i}`} style={[st.small, { color: T.textSecondary }]}>
+                            {String(item?.word || '?')}{item?.pos ? ` (${posText(item.pos)})` : ''} — {reasonText(item?.code)}
+                          </Text>
+                        ))}
+                        {view.reserves.length ? (
+                          <Text style={[st.small, { color: T.textMuted }]}>{reviewReasonLabel('example_reserve', l)}: {view.reserves.join('; ')}</Text>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+                );
+              })()}
               {view.synonymPending > 0 ? (
                 <Text style={[st.small, { color: T.textMuted, marginTop: 4 }]}>{UI.syn_pending[l]}: {view.synonymPending}</Text>
               ) : null}

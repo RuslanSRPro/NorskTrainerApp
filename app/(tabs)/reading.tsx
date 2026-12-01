@@ -21,7 +21,7 @@ import {
   inspectWordViaAppsScript, searchLexemeInSupabase, searchLexemesByFormInSupabase, translateSentenceWithAI,
   getJobProgress, getJobChainProgress, getJobStatus,
   saveSelectedWordsToDatabase, type TextAnalysisMode, getProblemCardsFromSupabase,
-  isCyrillicWord, searchLexemesByTranslationInSupabase, getProblemCardsCountFromSupabase,
+  isCyrillicWord, searchLexemesByTranslationInSupabase, getProblemCardsCountFromSupabase, getProblemCardsCountsFromSupabase,
   cyrillicLanguage, norwegianLemmasFromRussian,
   previewWordFromSources, getSynonymProblemsFromSupabase, rerunSynonymCandidates, type SynonymProblem,
 } from "@/services/api";
@@ -46,7 +46,7 @@ import {
 import { cardPos } from "@/services/partOfSpeech";
 import { t } from "@/services/i18n";
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job history
-import { problemDetailText, reviewReasonLabel } from "@/constants/reviewReasons";
+import { problemDetailText, reviewReasonLabel, finalToggleLabel, FINAL_TOGGLE_HINT } from "@/constants/reviewReasons";
 import { resolveVerification } from "@/services/verification";
 import { invalidateAllServerRatings, useServerRating } from "@/services/serverStars";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -558,6 +558,13 @@ export default function ReadingScreen() {
   const [sentenceCount,setSentenceCount]=useState<number|null>(null);
   const [showSentenceCards,setShowSentenceCards]=useState(false);
   const problemOffset=useRef(0);
+  // C-1201-08 (decided 01.12.2026): final (hopeless) problems are hidden behind a checkbox, off by default
+  const [showFinalProblems,setShowFinalProblems]=useState(false);
+  const showFinalProblemsRef=useRef(false);   // read by reloads started from timers (no stale state)
+  const [problemFinalCount,setProblemFinalCount]=useState(0);
+  const [showFinalJob,setShowFinalJob]=useState(false);
+  const jobFinalCount=jobReviewItems.filter((item:any)=>item?.final===true).length+jobExampleReserves.length;
+  const visibleJobReviewItems=showFinalJob?jobReviewItems:jobReviewItems.filter((item:any)=>item?.final!==true);
   const [synProblems,setSynProblems]=useState<SynonymProblem[]>([]);
   const [synSelected,setSynSelected]=useState<Set<string>>(new Set());
   const [jobChainRows,setJobChainRows]=useState<JobChainRow[]>([]);
@@ -618,12 +625,15 @@ export default function ReadingScreen() {
   }
 
   // D10 25.10.2026 (agreed, point 4): problem cards (no translation / no example).
-  async function loadProblemCards(){
+  async function loadProblemCards(includeFinal:boolean=showFinalProblemsRef.current){
     setProblemPageBusy(true);
-    try{const rows=await getProblemCardsFromSupabase(300);problemOffset.current=rows.length;
+    try{const rows=await getProblemCardsFromSupabase(300,0,'main',includeFinal);problemOffset.current=rows.length;
       setProblemCards(Array.from(new Map(rows.map(c=>[c.lexeme_id,c])).values()));}
     catch(e:any){console.warn('[problem cards] load failed',e?.message||e);}
-    setProblemCount(await getProblemCardsCountFromSupabase().catch(()=>null));
+    // C-1201-08: the count follows the checkbox; without the new count function the old one (all cards)
+    const counts=await getProblemCardsCountsFromSupabase('main').catch(()=>null);
+    if(counts){setProblemFinalCount(counts.final);setProblemCount(includeFinal?counts.total:Math.max(counts.total-counts.final,0));}
+    else{setProblemFinalCount(0);setProblemCount(await getProblemCardsCountFromSupabase().catch(()=>null));}
     // D10 23.11.2026 (C-1123-15): read-only group "some examples without translation"
     try{setSentenceCards(await getProblemCardsFromSupabase(300,0,'sentences'));}
     catch(e:any){console.warn('[problem cards] sentences load failed',e?.message||e);}
@@ -636,7 +646,7 @@ export default function ReadingScreen() {
   async function loadMoreProblemCards(){
     if(problemPageBusy)return;
     setProblemPageBusy(true);
-    try{const rows=await getProblemCardsFromSupabase(300,problemOffset.current);
+    try{const rows=await getProblemCardsFromSupabase(300,problemOffset.current,'main',showFinalProblemsRef.current);
       problemOffset.current+=rows.length;
       setProblemCards(prev=>Array.from(new Map([...prev,...rows].map(c=>[c.lexeme_id,c])).values()));
       if(!rows.length)setProblemCount(problemOffset.current);
@@ -1674,6 +1684,13 @@ export default function ReadingScreen() {
           <>
             <Text style={[s.modalLabel,{color:T.textMuted,fontSize:F.meta}]}>⚠️ {PROBLEM_UI.title[lang]}</Text>
             <Text style={[s.modalCat,{color:T.textMuted,fontSize:F.meta}]}>{PROBLEM_UI.hidden_note[lang]}</Text>
+            {problemFinalCount>0||showFinalProblems?(
+              <Pressable accessibilityRole="checkbox" accessibilityState={{checked:showFinalProblems}} disabled={problemPageBusy}
+                onPress={()=>{const next=!showFinalProblemsRef.current;showFinalProblemsRef.current=next;setShowFinalProblems(next);setProblemSelected(new Set());loadProblemCards(next);}}
+                style={[s.clearBtn,{backgroundColor:T.cardAlt,borderColor:T.border,borderWidth:1,marginTop:6}]}>
+                <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{finalToggleLabel(problemFinalCount,showFinalProblems,lang as any)}</Text>
+                <Text style={[s.exText,{color:T.textSecondary}]}>{FINAL_TOGGLE_HINT[lang as 'ua'|'en'|'no']}</Text>
+              </Pressable>):null}
             {problemCards.length===0&&synProblems.length===0?<Text style={[s.exText,{color:T.textSecondary}]}>{PROBLEM_UI.none[lang]}</Text>:null}
             {problemCards.filter((c:any)=>!c.legacy).map((c:any)=>{const id=String(c.lexeme_id);const on=problemSelected.has(id);return(
               <Pressable key={id} style={[s.clearBtn,{backgroundColor:on?T.accentBg:T.card,borderColor:T.border,borderWidth:1,marginTop:6}]}
@@ -1764,9 +1781,9 @@ export default function ReadingScreen() {
               ):jobPhase==="completed_review"?(
                 <View style={[s.jobStatusBox,{backgroundColor:T.accentBg}]}>
                   <Text style={s.jobStatusIcon}>✅</Text>
-                  <Text style={[s.jobStatusText,{color:T.textPrimary}]}>{jobReviewItems.length>0
-                    ?`${tr("job_completed")} ${REVIEW_TITLE_UI[lang](jobReviewItems.length)}`
-                    :tr("job_completed_review")}</Text>
+                  <Text style={[s.jobStatusText,{color:T.textPrimary}]}>{visibleJobReviewItems.length>0
+                    ?`${tr("job_completed")} ${REVIEW_TITLE_UI[lang](visibleJobReviewItems.length)}`
+                    :jobFinalCount>0?tr("job_completed"):tr("job_completed_review")}</Text>
                 </View>
               ):jobPhase==="needs_review"?(
                 <View style={[s.jobStatusBox,{backgroundColor:T.dangerSoft}]}>
@@ -1829,7 +1846,13 @@ export default function ReadingScreen() {
                 </>
               )}
 
-              {(jobPhase==="completed"||jobPhase==="completed_review")&&jobExampleReserves.length>0?(
+              {(jobPhase==="completed"||jobPhase==="completed_review")&&jobFinalCount>0?(
+                <Pressable accessibilityRole="checkbox" accessibilityState={{checked:showFinalJob}} onPress={()=>setShowFinalJob(v=>!v)}
+                  style={[s.clearBtn,{backgroundColor:T.cardAlt,borderColor:T.border,borderWidth:1,marginTop:6}]}>
+                  <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{finalToggleLabel(jobFinalCount,showFinalJob,lang as any)}</Text>
+                  <Text style={[s.exText,{color:T.textSecondary}]}>{FINAL_TOGGLE_HINT[lang as 'ua'|'en'|'no']}</Text>
+                </Pressable>):null}
+              {(jobPhase==="completed"||jobPhase==="completed_review")&&showFinalJob&&jobExampleReserves.length>0?(
                 <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
                   <Text style={[s.exText,{color:T.textMuted}]}>{reviewReasonText('example_reserve',lang)}</Text>
                   {jobExampleReserves.map((item:any,index:number)=><Text key={`reserve-${index}`} style={[s.exText,{color:T.textSecondary}]}>
@@ -1837,10 +1860,10 @@ export default function ReadingScreen() {
                   </Text>)}
                 </View>
               ):null}
-              {(jobPhase==="completed"||jobPhase==="completed_review")&&jobReviewItems.length>0?(
+              {(jobPhase==="completed"||jobPhase==="completed_review")&&visibleJobReviewItems.length>0?(
                 <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
-                  <Text style={[s.formLabel,{color:T.textMuted,marginBottom:6}]}>⚠️ {REVIEW_TITLE_UI[lang](jobReviewItems.length)}</Text>
-                  {jobReviewItems.map((item:any,index:number)=>(
+                  <Text style={[s.formLabel,{color:T.textMuted,marginBottom:6}]}>⚠️ {REVIEW_TITLE_UI[lang](visibleJobReviewItems.length)}</Text>
+                  {visibleJobReviewItems.map((item:any,index:number)=>(
                     <Text key={`review-${index}`} style={[s.exText,{color:T.textSecondary}]}>
                       {String(item?.word||"?")}{item?.pos?` (${posUi(item.pos,lang)})`:""} — {reviewReasonText(item?.code,lang)}{problemDetailText(item?.reason,item?.detail,lang)?` (${problemDetailText(item?.reason,item?.detail,lang)})`:""}
                     </Text>

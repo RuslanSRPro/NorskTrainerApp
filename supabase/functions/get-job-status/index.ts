@@ -1,4 +1,4 @@
-import { removeSupersededTranslationReview } from '../_shared/problem-list-policy.ts';
+import { markFinalReviewItems, removeSupersededTranslationReview } from '../_shared/problem-list-policy.ts';
 import { buildAuditReport, evaluateAuditCompletion, type ReviewItem } from "../_shared/completion-contract/v1/audit-report.ts";
 import { withSupabase } from "@supabase/server";
 
@@ -563,8 +563,14 @@ Deno.serve(
         const executionCompleted = String(job.status ?? "").toLowerCase() === "completed" ||
           jobSummary.execution_completed === true;
         if (executionCompleted) {
-          const { data: problemRows, error: problemError } = await admin.rpc(
-            "get_job_problem_items_v1", { p_job_id: jobId });
+          // C-1201-08: v2 = v1 + is_final (the checkbox "show final" in the app); v1 while v2 is not there
+          let { data: problemRows, error: problemError } = await admin.rpc(
+            "get_job_problem_items_v2", { p_job_id: jobId });
+          if (problemError) {
+            console.warn("get-job-status problem items v2", { message: problemError.message });
+            ({ data: problemRows, error: problemError } = await admin.rpc(
+              "get_job_problem_items_v1", { p_job_id: jobId }));
+          }
           if (problemError) {
             console.warn("get-job-status problem items", { message: problemError.message });
           } else {
@@ -580,8 +586,9 @@ Deno.serve(
               seen.add(key);
               reviewItems.push({ kind: "problem", lexeme_id: row.lexeme_id ?? null,
                 word: row.lemma ?? null, pos: row.kind === "expression" ? "expression" : null,
-                code, reason: row.reason ?? null, detail: row.detail ?? null });
+                code, reason: row.reason ?? null, detail: row.detail ?? null, final: row.is_final === true });
             }
+            markFinalReviewItems(reviewItems, (problemRows ?? []) as Array<Record<string, unknown>>);
           }
         }
 

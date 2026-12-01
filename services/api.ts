@@ -1872,9 +1872,13 @@ export async function getJobStatus(
 
 // D10 10.11.2026 (D10_job_problems_v1): problem words of a job with the reason
 // (no translation, no example, AI rejected, not confirmed by a dictionary ...).
+// C-1201-08: v2 adds is_final (hopeless items, hidden behind the "show final" checkbox); v1 while v2 is not there.
 export async function getJobProblemItems(jobId: string): Promise<Array<{
-  lemma: string; kind: string; reason: string; detail: string | null; lexeme_id: string | null;
+  lemma: string; kind: string; reason: string; detail: string | null; lexeme_id: string | null; is_final?: boolean;
 }>> {
+  const v2 = await supabase.rpc('get_job_problem_items_v2', { p_job_id: jobId });
+  if (!v2.error) return (v2.data ?? []) as any[];
+  console.warn('[job problems] v2 failed, using v1', v2.error.message);
   const { data, error } = await supabase.rpc('get_job_problem_items_v1', { p_job_id: jobId });
   if (error) throw new Error(error.message);
   return (data ?? []) as any[];
@@ -1888,16 +1892,29 @@ export async function getJobProblemItems(jobId: string): Promise<Array<{
 // D10 23.11.2026 (C-1123-15): v5 with a group. 'main' = old problems + no_translated_example (a card with examples,
 // none translated - enrichment fixes it); 'sentences' = only untranslated_sentences (a translated example exists, some
 // other sentence has none - read only until source examples are translated).
-export async function getProblemCardsFromSupabase(limit = 300, offset = 0, group: 'main' | 'sentences' = 'main'): Promise<Array<{
+// C-1201-08: v6 hides final (hopeless) cards unless includeFinal; is_final marks them. v5 while v6 is not there.
+export async function getProblemCardsFromSupabase(limit = 300, offset = 0, group: 'main' | 'sentences' = 'main',
+  includeFinal = false): Promise<Array<{
   lexeme_id: string; lemma: string; pos: string | null; display_form: string | null; homograph_key: string;
   missing_translation: boolean; missing_example: boolean; review_reason: string | null; legacy: boolean;
   deferred_by_policy?: boolean; deferred_facets?: string[] | null;
   synonym_status?: string | null; synonym_checked_at?: string | null;
-  no_translated_example?: boolean; untranslated_sentences?: boolean;
+  no_translated_example?: boolean; untranslated_sentences?: boolean; is_final?: boolean;
 }>> {
+  const v6 = await supabase.rpc('d10_problem_cards_v6', { p_limit: limit, p_offset: offset, p_group: group,
+    p_include_final: includeFinal });
+  if (!v6.error) return (v6.data ?? []) as any[];
+  console.warn('[problem cards] v6 failed, using v5', v6.error.message);
   const { data, error } = await supabase.rpc('d10_problem_cards_v5', { p_limit: limit, p_offset: offset, p_group: group });
   if (error) throw new Error(error.message);
   return (data ?? []) as any[];
+}
+
+// C-1201-08: all cards of the group and how many of them are final (one call); null when v5 of the count is not there
+export async function getProblemCardsCountsFromSupabase(group: 'main' | 'sentences' = 'main'): Promise<{ total: number; final: number } | null> {
+  const { data, error } = await supabase.rpc('d10_problem_cards_count_v5', { p_group: group });
+  if (error) { console.warn('[problem cards] counts failed', error.message); return null; }
+  return { total: Number((data as any)?.total ?? 0), final: Number((data as any)?.final ?? 0) };
 }
 
 // D10 25.10.2026: the real number of problem cards for the button (max 1000).
