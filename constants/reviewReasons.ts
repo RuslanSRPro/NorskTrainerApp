@@ -24,6 +24,7 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   no_translation: { ua: 'немає перекладу (укр.)', en: 'no translation (uk)', no: 'ingen oversettelse (uk)' },
   no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
   no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
+  expression_card_unpublished: { ua: 'вираз підтверджено, але картку не опубліковано', en: 'expression confirmed but its card is not published', no: 'uttrykket er bekreftet, men kortet er ikke publisert' },
   example_no_translation: { ua: 'приклад без перекладу', en: 'example without translation', no: 'eksempel uten oversettelse' },
   ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
   ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
@@ -76,6 +77,17 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
       }
     }
     return d;
+  }
+  if (String(reason) === 'example_no_translation') {
+    try {
+      const payload = JSON.parse(d);
+      if (!Array.isArray(payload?.examples)) return null;
+      const examples = payload.examples.map((x: any) => typeof x?.example_nb === 'string' ? x.example_nb.trim() : '')
+        .filter(Boolean);
+      if (!examples.length) return null;
+      const shown = examples.slice(0, 3).map((text: string) => `«${text}»`).join('; ');
+      return shown + (examples.length > 3 ? ` (+${examples.length - 3})` : '');
+    } catch { return null; }
   }
   if (String(reason) === 'enrichment_error') return d;
   // C-1117-27: what the AI named, the previous choice, the allowed senses and the default (the part in braces)

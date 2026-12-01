@@ -132,7 +132,7 @@ async function readJob(jobId: string): Promise<JobView> {
           set.add(row.reason === 'step_skipped' ? String(row.detail ?? row.lemma)
             : row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})`
             // C-1117-27: the card with what stood behind its main-sense refusal
-            : row.detail && row.reason === 'ai_main_sense_undetermined'
+            : row.detail && ['ai_main_sense_undetermined', 'example_no_translation'].includes(row.reason)
               ? `${row.lemma}${problemDetailText(row.reason, row.detail, 'ua') ? ` (${problemDetailText(row.reason, row.detail, 'ua')})` : ''}`
             : row.lemma);
           byReason.set(row.reason, set);

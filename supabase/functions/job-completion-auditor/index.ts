@@ -518,6 +518,18 @@ serve(async (req) => {
       return isExpression || isLexeme;
     });
 
+    // C-1201-02: a promoted catalog entry is not complete until its card is linked.
+    // The same page-scoped publisher runs after promotion; this repairs older completed entries too.
+    const { data: publication, error: publicationError } = await supabase.rpc('d10_publish_job_expression_cards_v1', {
+      p_job_id: jobId, p_item_ids: eligibleItems.map((item: PageItem) => item.id),
+    });
+    if (publicationError || publication?.ok !== true || !Array.isArray(publication.cards) ||
+        !Array.isArray(publication.unpublished_expression_ids)) {
+      throw new Error(`EXPRESSION_PUBLICATION_FAILED:${safeStringify(publicationError ?? publication)}`);
+    }
+    const linkedExpressions = new Map<string, string>(publication.cards.map((row: any) =>
+      [String(row.expression_id), String(row.lexeme_id)]));
+
     // ─── Шаг 1: ОДИН batch-вызов на ПРОВЕРКУ (dry_run) для всей страницы ──
     // dry_run сам по себе бесплатен (checkCandidateMissing — чтение БД,
     // без Gemini) — батчируем в основном чтобы сократить количество
@@ -574,6 +586,11 @@ serve(async (req) => {
       const targetId = isExpression ? (item.expression_id as string) : (item.lexeme_id as string);
       const lemma = item.normalized_lemma ?? item.surface_form ?? '';
 
+      if (isExpression && !linkedExpressions.has(targetId)) {
+        workItems.push({ kind: 'expression', id: targetId, lemma, isComplete: false,
+          missingFields: ['expression_card_unpublished'], onlyMissingIsForms: false });
+        continue;
+      }
       const candidate = checkProcessedById.get(targetId);
 
       if (!candidate) {
