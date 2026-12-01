@@ -2571,12 +2571,18 @@ async function processCandidatesBatch(
           retry.push(p);
           continue;
         }
+        // C-1201-06 (decided 01.12.2026): the AI says explicitly that this part of speech has no meaning of its own
+        // (NO_OWN_MEANING_FOR_POS / ONLY_OTHER_POS_KNOWN) - an earlier AI translation and AI example of the card
+        // contradict that answer and are retired with a backup instead of being kept as "≈" by G7 (frisk noun)
+        const ownMeaningRefusal = ownMeaningRefusalOf(p.candidate);
+        if (ownMeaningRefusal) await retireRefusedAiContent(supabase, p.candidate, ownMeaningRefusal, errors);
         // C-1116-09 (G7): the new translation is refused and the old one was refused before -> the old one stays
         // but is marked unconfirmed (shown with "≈", confidence low)
-        if (p.candidate.g7Old && !p.candidate.diagnoseOnly) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
+        else if (p.candidate.g7Old && !p.candidate.diagnoseOnly) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
         processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
           needs_review: true, needs_review_fields: p.missing,
-          ...(p.candidate.g7Old ? { old_translation_unconfirmed: true } : {}),
+          ...(p.candidate.g7Old && !ownMeaningRefusal ? { old_translation_unconfirmed: true } : {}),
+          ...(ownMeaningRefusal ? { ai_content_retired: ownMeaningRefusal } : {}),
           quality_version: QUALITY_VERSION, quality_reason: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
           ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts:attempt+1} : {}),
           translations_written: 0, example_written: false });
@@ -3150,6 +3156,29 @@ function withMainSenseRecord<T extends { enrichment_evidence: Record<string, unk
   try { source = JSON.parse(candidate.selectedContext!); } catch { throwIfSourceDeferred(); }
   const record = mainSenseRecord(source, refs[0] ?? null, candidate.g7Outcome ?? null);
   return rows.map((r) => ({ ...r, enrichment_evidence: { ...r.enrichment_evidence, main_sense: record } }));
+}
+
+// C-1201-06: the refusal codes that say the word has no meaning of its own in this part of speech
+const OWN_MEANING_REFUSALS = new Set(['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN']);
+
+function ownMeaningRefusalOf(candidate: { kind: string; diagnoseOnly?: boolean; qualityDiagnostic?: unknown }): string | null {
+  if (candidate.kind !== 'lexeme' || candidate.diagnoseOnly) return null;
+  const code = String((candidate.qualityDiagnostic as any)?.sense_diagnostic?.refusal?.code ?? '');
+  return OWN_MEANING_REFUSALS.has(code) ? code : null;
+}
+
+// C-1201-06: AI translations and AI examples of the card go to a backup (SQL d10_retire_refused_ai_content_v1);
+// Lexin / dictionary rows are never touched. A failure is recorded, the job goes on.
+async function retireRefusedAiContent(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  candidate: EntityCandidate,
+  reason: string,
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  const { error } = await supabase.rpc('d10_retire_refused_ai_content_v1', {
+    p_lexeme_id: candidate.id, p_job_id: candidate.jobId ?? null, p_reason: reason,
+  });
+  if (error) errors.push({ id: candidate.id, lemma: candidate.lemma, error: `AI_CONTENT_RETIRE_FAILED: ${error.message}` });
 }
 
 async function markOldTranslationUnconfirmed(

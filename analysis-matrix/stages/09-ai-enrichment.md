@@ -96,3 +96,4 @@ C-1110-01, C-1110-10, C-1111-01, -02, -03, -08, -11.
 - 2026-12-01 C-1201-01 (M192): English examples and accepted bare example not defective. Проверка: read-only SQL+negative tests; no runtime change. [запись добавлена 01.12 по матрице]
 - 2026-12-01 C-1201-03 (M198): Recheck carried Lexin example after rule change. Проверка: old-version and current-version carry tests. [запись добавлена 01.12 по матрице]
 - 2026-12-01 C-1201-05 (M202): Code check: expression meaning never given as the word's meaning. Проверка: 7 new tests; frisk refused; bare verb kept; all suites unchanged. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-06 (M216): подтверждённый отказ «нет своего значения» снимает ИИ-перевод и ИИ-пример карточки (резерв), вместо G7. Проверка: локальный PostgreSQL 16 (frisk снят, fremst не затронут), 3 теста.

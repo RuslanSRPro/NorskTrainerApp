@@ -37,6 +37,7 @@ C-1110-07, C-1111-09.
 - 2026-12-01 C-1201-04 (M201): Rejected spare is information once own main pair accepted. Проверка: two SQL rollback suites; Node regressions. [запись добавлена 01.12 по матрице]
 - 2026-12-01 C-1201-05 (M205): Word AI call timeout 40 s; late-written translation clears a timeout problem. Проверка: suites unchanged; SQL anchors tested locally. [запись добавлена 01.12 по матрице]
 - 2026-12-01 C-1201-05 (M206): Reference cards: translation required and missing translation shown. Проверка: suites unchanged; SQL anchors tested locally. [запись добавлена 01.12 по матрице]
+- 2026-12-01 C-1201-06 (M217): G7-отметка старой строки не считается переводом задачи — отказ виден в отчёте. Проверка: локальный PostgreSQL 16, якорь один раз.
 
 ## Три списка проблем в приложении — откуда данные [проверено по коду 12.11]
 | Где | Источник | Что входит | Чего нет |
