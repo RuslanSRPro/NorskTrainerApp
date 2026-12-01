@@ -1,3 +1,4 @@
+import { aiReviewOutcome } from '../_shared/ai-review-outcome.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred, onSourceDeferred, isSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -397,7 +398,7 @@ async function runChunked<T>(
       p_job_id: tracking.jobId, p_chain: tracking.chain, p_item_id: id,
       p_status: status, p_outcome_code: code,
       p_error: detail == null ? null : safeStringify(detail).slice(0, 2000),
-      p_evidence: {}, p_retry_after_seconds: retryDelay,
+      p_evidence: aiReviewOutcome(detail), p_retry_after_seconds: retryDelay,
     });
     if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
   }
@@ -502,7 +503,7 @@ async function writeBatchOutcome(
     p_job_id: jobId, p_chain: chain, p_item_id: itemId, p_status: status,
     p_outcome_code: code,
     p_error: detail == null ? null : safeStringify(detail).slice(0, 2000),
-    p_evidence: {}, p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
+    p_evidence: aiReviewOutcome(detail), p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
   });
   if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
 }
@@ -1228,7 +1229,7 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
     identity:(item)=>item.lexeme_id as string,
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
       // D10 26.10.2026 (agreed): audit rewrites earlier AI translations/examples
-      lexeme_ids:selected.map((item)=>item.lexeme_id),dry_run:false,audit_rewrite_ai:true,
+      lexeme_ids:selected.map((item)=>item.lexeme_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
       usage_contexts:usageContextsOf(selected,'lexeme_id')})});
   stats.successful += skippedDone;
 

@@ -413,7 +413,7 @@ async function loadLexemeContextOrMark(
     const code = aiContextReviewCode(message);
     if (code && !candidate.diagnoseOnly) {
       const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-        p_lexeme_id: candidate.id, p_reason: code, p_detail: { message: message.slice(0, 500) },
+        p_job_id: candidate.jobId ?? null, p_lexeme_id: candidate.id, p_reason: code, p_detail: { message: message.slice(0, 500) },
       });
       if (markError) console.error('ai-enrichment-worker: review mark failed', candidate.id, safeStringify(markError));
     }
@@ -1452,6 +1452,7 @@ function maxVariantsForCandidate(candidate: { kind: EntityKind; selectedContext?
 type EntityCandidate = {
   kind: EntityKind;
   id: string;
+  jobId?: string | null;
   // C-1117-04: where this card's word stood in the analysed text (or why there is no sentence)
   usageContext?: unknown;
   lexemeId: string | null;
@@ -2219,6 +2220,7 @@ async function processCandidatesBatch(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidates: EntityCandidate[],
   dryRun: boolean,
+  jobId: string | null = null,
 ): Promise<{ processed: Record<string, unknown>[]; errors: Record<string, unknown>[] }> {
   const processed: Record<string, unknown>[] = [];
   const errors: Record<string, unknown>[] = [];
@@ -2237,6 +2239,7 @@ async function processCandidatesBatch(
   const pending: PendingItem[] = [];
 
   for (const candidate of candidates) {
+    candidate.jobId = jobId;
     try {
       const checked = await checkCandidateMissing(supabase, candidate);
       // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
@@ -2595,7 +2598,7 @@ async function processCandidatesBatch(
         // "for review" (it does not stop the job; see migration 20261015150000).
         if (p.candidate.kind === 'lexeme' && typeof rejection === 'string' && REVIEW_RETRY_REASONS.has(rejection)) {
           const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-            p_lexeme_id: p.candidate.id, p_reason: rejection,
+            p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: rejection,
             p_detail: { review: p.candidate.qualityDiagnostic ?? null, attempts: attempt + 1,
               // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
               proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
@@ -2625,7 +2628,7 @@ async function processCandidatesBatch(
           translations_written: 0, example_written: false });
         errors.push({ id: p.candidate.id, error: `${HOMOGRAPH_SAME_TRANSLATION} ${JSON.stringify(clash)}` });
         const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-          p_lexeme_id: p.candidate.id, p_reason: HOMOGRAPH_SAME_TRANSLATION,
+          p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: HOMOGRAPH_SAME_TRANSLATION,
           p_detail: { clash, attempts: attempt + 1 },
         });
         if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
@@ -2667,7 +2670,7 @@ async function processCandidatesBatch(
           // the job is not stopped, the word stays without a translation).
           if (p.candidate.kind === 'lexeme' && Number(entry.translations_written ?? 0) === 0) {
             const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-              p_lexeme_id: p.candidate.id, p_reason: 'AI_POS_MISMATCH_FILTERED',
+              p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: 'AI_POS_MISMATCH_FILTERED',
               p_detail: { fields: entry.pos_mismatch_filtered, attempts: attempt + 1 },
             });
             if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
@@ -3186,7 +3189,9 @@ async function processSingleCandidate(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
   dryRun: boolean,
+  jobId: string | null = null,
 ): Promise<Record<string, unknown>> {
+  candidate.jobId = jobId;
   const checkedAll = await checkCandidateMissing(supabase, candidate);
   let { missing, needsReview, existingEnglishTranslation } = checkedAll;
   // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
@@ -3346,7 +3351,7 @@ async function processSingleCandidate(
     const clash = homographClash(candidate, missing, ai);
     if (clash.length) {
       const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-        p_lexeme_id: candidate.id, p_reason: HOMOGRAPH_SAME_TRANSLATION, p_detail: { clash, attempts: 1 },
+        p_job_id: candidate.jobId ?? null, p_lexeme_id: candidate.id, p_reason: HOMOGRAPH_SAME_TRANSLATION, p_detail: { clash, attempts: 1 },
       });
       if (markError) console.error('ai-enrichment-worker: review mark failed', candidate.id, safeStringify(markError));
       throw new Error(`${HOMOGRAPH_SAME_TRANSLATION} ${JSON.stringify(clash)}`);
@@ -3368,6 +3373,7 @@ serve(sourceHandler(async (req) => {
     if (req.method !== 'POST') return jsonResponse({ ok: false, error: 'Use POST' }, 405);
 
     const body = await req.json().catch(() => ({}));
+    const jobId = typeof body.job_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.job_id) ? body.job_id : null;
 
     const limit = Math.min(Number(body.limit ?? 25), 100);
     const dryRun = body.dry_run !== false;
@@ -3467,7 +3473,7 @@ serve(sourceHandler(async (req) => {
       // C-1117-04: the usage context of each card, sent by the job (absent: an older caller, recorded as unknown)
       const usageContexts = body.usage_contexts && typeof body.usage_contexts === 'object' ? body.usage_contexts : {};
       for (const c of candidates) c.usageContext = (usageContexts as any)[c.id] ?? null;
-      const { processed, errors } = await processCandidatesBatch(supabase, candidates, dryRun);
+      const { processed, errors } = await processCandidatesBatch(supabase, candidates, dryRun, jobId);
 
       return jsonResponse({
         ok: true,
@@ -3557,7 +3563,7 @@ serve(sourceHandler(async (req) => {
         });
       }
 
-      const entry = await processSingleCandidate(supabase, candidate, dryRun);
+      const entry = await processSingleCandidate(supabase, candidate, dryRun, jobId);
 
       return jsonResponse({
         ok: true,
@@ -3641,7 +3647,7 @@ serve(sourceHandler(async (req) => {
 
     const limited = candidates.slice(0, limit);
 
-    const { processed, errors } = await processCandidatesBatch(supabase, limited, dryRun);
+    const { processed, errors } = await processCandidatesBatch(supabase, limited, dryRun, jobId);
 
     return jsonResponse({
       ok: true,

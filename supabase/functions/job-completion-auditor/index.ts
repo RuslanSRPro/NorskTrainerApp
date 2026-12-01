@@ -683,6 +683,7 @@ serve(async (req) => {
       const healExpressionIds = toHeal.filter((w) => w.kind === 'expression').map((w) => w.id);
 
       const healResult = await callAiEnrichmentWorker({
+        job_id: jobId,
         lexeme_ids: healLexemeIds,
         expression_ids: healExpressionIds,
         dry_run: false,

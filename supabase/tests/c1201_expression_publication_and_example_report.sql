@@ -12,8 +12,17 @@ BEGIN
   UPDATE public.lexeme_processing_items SET lexeme_id=NULL WHERE job_id=j AND expression_id=x;
   SELECT count(*) INTO n FROM public.get_job_problem_items_v1(j) p WHERE p.lemma='først og fremst' AND p.reason='expression_card_unpublished';
   IF n<>1 THEN RAISE EXCEPTION 'MISSING_CARD_NOT_REPORTED: %',n; END IF;
-  SELECT (p.detail::jsonb->>'missing_count')::integer INTO before_n FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation';
+  SELECT (p.detail::jsonb->>'missing_count')::integer INTO before_n FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason IN('example_no_translation','example_reserve');
   IF coalesce(before_n,0)<1 THEN RAISE EXCEPTION 'SECOND_EXAMPLE_NOT_REPORTED'; END IF;
+  IF EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation') THEN
+    RAISE EXCEPTION 'UNTRIED_SPARE_MARKED_AS_ERROR'; END IF;
+  UPDATE public.entity_examples SET enrichment_evidence=coalesce(enrichment_evidence,'{}')||
+    '{"ai_translation_rejected":{"reason":"test rejection"}}'::jsonb
+    WHERE lexeme_id=bare AND example_text='jeg har bare ei krone igjen' AND language_code='nb';
+  IF NOT EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation') THEN
+    RAISE EXCEPTION 'ACTUAL_REJECTED_EXAMPLE_HIDDEN_AS_SPARE'; END IF;
+  UPDATE public.entity_examples SET enrichment_evidence=enrichment_evidence-'ai_translation_rejected'
+    WHERE lexeme_id=bare AND example_text='jeg har bare ei krone igjen' AND language_code='nb';
   UPDATE public.lexeme_processing_items SET current_stage='source_checks' WHERE id=ANY(ids);
   PERFORM public.promote_verification_results_for_job(j,1);
   IF NOT EXISTS(SELECT 1 FROM public.expression_catalog e WHERE e.id=x AND e.lexeme_id IS NOT NULL) THEN
@@ -52,11 +61,11 @@ BEGIN
   SELECT (jsonb_populate_record(NULL::public.entity_examples,to_jsonb(e)||jsonb_build_object(
     'id',gen_random_uuid(),'source','ordbokene','translation_uk',NULL))).*
   FROM public.entity_examples e WHERE e.lexeme_id=bare AND e.language_code='nb' AND e.translation_uk IS NOT NULL LIMIT 1;
-  SELECT (p.detail::jsonb->>'missing_count')::integer INTO after_n FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation';
+  SELECT (p.detail::jsonb->>'missing_count')::integer INTO after_n FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason IN('example_no_translation','example_reserve');
   IF before_n IS DISTINCT FROM after_n THEN RAISE EXCEPTION 'FOREIGN_LANGUAGE_OR_SENSE_POLLUTED_REPORT: % %',before_n,after_n; END IF;
   UPDATE public.entity_examples SET translation_uk='У мене залишилася лише одна крона.'
     WHERE lexeme_id=bare AND example_text='jeg har bare ei krone igjen' AND language_code='nb';
-  IF EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason='example_no_translation') THEN
+  IF EXISTS(SELECT 1 FROM public.get_job_problem_items_v1(j) p WHERE p.lexeme_id=bare AND p.reason IN('example_no_translation','example_reserve')) THEN
     RAISE EXCEPTION 'TRANSLATED_SECOND_EXAMPLE_STILL_REPORTED'; END IF;
 END $test$;
 ROLLBACK;

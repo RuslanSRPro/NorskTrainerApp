@@ -1,3 +1,4 @@
+import { removeSupersededTranslationReview } from '../_shared/problem-list-policy.ts';
 import { buildAuditReport, evaluateAuditCompletion, type ReviewItem } from "../_shared/completion-contract/v1/audit-report.ts";
 import { withSupabase } from "@supabase/server";
 
@@ -504,7 +505,7 @@ Deno.serve(
         }
 
         const {completion, content} = evaluation;
-        const unresolvedIds = completion.unresolved_items.map((item) =>
+        const unresolvedIds = completion.unresolved_items.map((item: unknown) =>
           (item as { item_id: string }).item_id);
         let candidateReviews: ReviewItem[] = [];
         if (unresolvedIds.length > 0) {
@@ -541,7 +542,7 @@ Deno.serve(
             pos: item.pos ?? null, code: item.code ?? null });
         }
         const markedIds = (completion.review_marked_entities ?? [])
-          .filter((key) => key.startsWith("lexeme:")).map((key) => key.slice("lexeme:".length));
+          .filter((key: string) => key.startsWith("lexeme:")).map((key: string) => key.slice("lexeme:".length));
         if (markedIds.length > 0) {
           const { data: marked, error: markedError } = await admin.from("lexemes")
             .select("id,lemma,pos").in("id", markedIds);
@@ -557,6 +558,7 @@ Deno.serve(
         // those items are the review list. One list for the job window and the
         // job history: the problems of get_job_problem_items_v1 are added
         // (gate items keep their admission code, the window knows those texts).
+        const exampleReserves: Array<Record<string, unknown>> = [];
         const jobSummary = (job.summary ?? {}) as Record<string, unknown>;
         const executionCompleted = String(job.status ?? "").toLowerCase() === "completed" ||
           jobSummary.execution_completed === true;
@@ -569,6 +571,8 @@ Deno.serve(
             const seen = new Set(reviewItems.map((item) =>
               `${String(item.word ?? "").toLowerCase()}|${String(item.code ?? "")}`));
             for (const row of (problemRows ?? []) as Array<Record<string, unknown>>) {
+              if (row.reason === 'example_reserve') { exampleReserves.push(row); continue; }
+              removeSupersededTranslationReview(reviewItems, row);
               const gateReason = ["pos_unconfirmed", "not_found", "not_confirmed"].includes(String(row.reason));
               const code = gateReason && row.detail ? String(row.detail) : String(row.reason ?? "");
               const key = `${String(row.lemma ?? "").toLowerCase()}|${code}`;
@@ -601,6 +605,7 @@ Deno.serve(
           chain_progress: chainProgress,
           completion_report: auditReport,
           review_items: reviewItems,
+          example_reserves: exampleReserves,
           quality: {
             snapshot_token: completion.report.snapshot_token,
             source_counts: completion.source_counts,

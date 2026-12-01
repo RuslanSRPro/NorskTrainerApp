@@ -546,6 +546,7 @@ export default function ReadingScreen() {
   const [jobPhase,setJobPhase]=useState<JobPhase>("processing");
   const [jobPercent,setJobPercent]=useState(0);
   const [jobReviewItems,setJobReviewItems]=useState<any[]>([]);
+  const [jobExampleReserves,setJobExampleReserves]=useState<any[]>([]);
   const [problemCards,setProblemCards]=useState<any[]>([]);
   const [showProblems,setShowProblems]=useState(false);
   const [problemSelected,setProblemSelected]=useState<Set<string>>(new Set());
@@ -755,6 +756,7 @@ export default function ReadingScreen() {
         setJobPhase("completed");
         void loadProblemCards();
         setJobReviewItems(Array.isArray((statusRow as any)?.review_items)?(statusRow as any).review_items:[]);
+        setJobExampleReserves(Array.isArray((statusRow as any)?.example_reserves)?(statusRow as any).example_reserves:[]);
         setJobPercent(100);
         stopOverallPolling();
         stopChainPolling();
@@ -790,6 +792,7 @@ export default function ReadingScreen() {
         if(executionDone){
           setJobPhase("completed_review");
           setJobReviewItems(Array.isArray((statusRow as any)?.review_items)?(statusRow as any).review_items:[]);
+        setJobExampleReserves(Array.isArray((statusRow as any)?.example_reserves)?(statusRow as any).example_reserves:[]);
           void loadProblemCards();
         }else{
           setJobPhase("needs_review");
@@ -850,6 +853,7 @@ export default function ReadingScreen() {
     setJobPhase("processing");
     setJobPercent(0);
     setJobReviewItems([]);
+    setJobExampleReserves([]);
     setJobChainRows([]);
     setJobStage(null);
     stopOverallPolling();
@@ -1825,6 +1829,14 @@ export default function ReadingScreen() {
                 </>
               )}
 
+              {(jobPhase==="completed"||jobPhase==="completed_review")&&jobExampleReserves.length>0?(
+                <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
+                  <Text style={[s.exText,{color:T.textMuted}]}>{reviewReasonText('example_reserve',lang)}</Text>
+                  {jobExampleReserves.map((item:any,index:number)=><Text key={`reserve-${index}`} style={[s.exText,{color:T.textSecondary}]}>
+                    {item.lemma}: {problemDetailText('example_reserve',item.detail,lang)}
+                  </Text>)}
+                </View>
+              ):null}
               {(jobPhase==="completed"||jobPhase==="completed_review")&&jobReviewItems.length>0?(
                 <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
                   <Text style={[s.formLabel,{color:T.textMuted,marginBottom:6}]}>⚠️ {REVIEW_TITLE_UI[lang](jobReviewItems.length)}</Text>

@@ -93,6 +93,7 @@ type JobView = { state: 'done' | 'done_review' | 'stopped' | 'running' | 'error'
   synonymPending: number;
   // D10 10.11.2026: problem words by reason (empty while the job runs or if the read fails)
   problems: Array<{ reason: string; words: string[] }>;
+  reserves: string[];
   // C-1114-10: stage of a running two-stage job and its percent
   stage: number | null; percent: number | null };
 
@@ -123,11 +124,13 @@ async function readJob(jobId: string): Promise<JobView> {
     const stage = stageProgress?.two_stage ? Number(stageProgress.job_stage) || null : null;
     const percent = Number.isFinite(Number(r?.progress?.progress_percent)) ? Number(r.progress.progress_percent) : null;
     let problems: JobView['problems'] = [];
+    const reserves: string[] = [];
     if (state !== 'running') {
       try {
         const rows = await getJobProblemItems(jobId);
         const byReason = new Map<string, Set<string>>();
         for (const row of rows) {
+          if (row.reason === 'example_reserve') { reserves.push(`${row.lemma}: ${problemDetailText(row.reason,row.detail,'ua') ?? ''}`); continue; }
           const set = byReason.get(row.reason) ?? new Set<string>();
           set.add(row.reason === 'step_skipped' ? String(row.detail ?? row.lemma)
             : row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})`
@@ -143,9 +146,9 @@ async function readJob(jobId: string): Promise<JobView> {
       }
     }
     return { state, total: Number.isFinite(total) ? total : null, review,
-      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems, stage, percent };
+      incomplete: state === 'done' ? [] : incomplete, stopReason, childJobs, synonymPending, problems, reserves, stage, percent };
   } catch {
-    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [],
+    return { state: 'error', total: null, review: [], incomplete: [], stopReason: null, childJobs: [], synonymPending: 0, problems: [], reserves: [],
       stage: null, percent: null };
   }
 }
@@ -253,6 +256,9 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
                   ))}
                 </View>
               ) : null}
+              {view.reserves.length ? <View style={{ marginTop: 6 }}>
+                <Text style={[st.small, {color:T.textMuted}]}>{reviewReasonLabel('example_reserve',l)}: {view.reserves.join('; ')}</Text>
+              </View> : null}
               {view.synonymPending > 0 ? (
                 <Text style={[st.small, { color: T.textMuted, marginTop: 4 }]}>{UI.syn_pending[l]}: {view.synonymPending}</Text>
               ) : null}

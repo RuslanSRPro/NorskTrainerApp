@@ -15,7 +15,7 @@ import {
 } from './shared.ts';
 import { basePos, NORWEGIAN_POS_PATTERN, posScope, type PosScope, type PosScopedLookup } from './pos-scope.ts';
 // C-1115-06: the NAOB page parsers the family and forms workers already use (headword, part of speech, links).
-import { normalizeWord as naobWord, parseNaobArticle, parseNaobSearch, parseNaobSenses, type NaobSense } from '../../_shared/d10-naob-forms.ts';
+import { normalizeWord as naobWord, parseNaobArticle, parseNaobSearch, parseNaobSenses, naobDeclaredPos, withNaobSenseMeaning, type NaobSense } from '../../_shared/d10-naob-forms.ts';
 
 // D10 15.10.2026 (agreed, step B): parts of speech NAOB shows for the word.
 //   article page:  "<lemma> &#160; substantiv" (article heading);
@@ -335,7 +335,7 @@ const NAOB_MAX_ARTICLES = 3;
 // C-1116-02: definitions = the article's own explanations (parseNaobArticle), kept for the AI translation context
 // C-1116-12: senses = the same article's senses as separate records (id, number, usage, definition, examples)
 type NaobOpened = { slug: string; url: string; label: string | null; base: string | null; listed: string | null; definitions?: string[];
-  senses?: NaobSense[] };
+  senses?: NaobSense[]; bases?: string[] };
 
 async function openNaobArticle(lemma: string, slug: string, url: string, listed: string | null):
   Promise<{ ok: NaobOpened & { text: string; headwordOk: boolean } } | { error: string }> {
@@ -343,7 +343,7 @@ async function openNaobArticle(lemma: string, slug: string, url: string, listed:
     const html = await fetchText(url);
     const article = parseNaobArticle(html);
     const headwordOk = article.status !== 'no_article' && article.headword === lemma;
-    return { ok: { slug, url, label: article.pos, base: basePos(article.pos), listed, text: headwordOk ? normalizeHtmlText(html) : '', headwordOk,
+    return { ok: { slug, url, label: article.pos, base: basePos(article.pos), bases: article.pos_bases ?? naobDeclaredPos(article.pos), listed, text: headwordOk ? normalizeHtmlText(html) : '', headwordOk,
       definitions: headwordOk ? article.definitions.slice(0, 6).map((d) => d.slice(0, 300)) : [],
       senses: headwordOk ? parseNaobSenses(html).slice(0, 8) : [] } };
   } catch (error) {
@@ -363,7 +363,8 @@ function naobArticleDecision(
   failed: Array<Record<string, unknown>>,
 ): PosScopedLookup {
   const requested = posScope(pos, [], null).requested_pos;
-  const strip = (o: NaobOpened) => ({ slug: o.slug, url: o.url, pos: o.label });
+  const strip = (o: NaobOpened) => ({ slug: o.slug, url: o.url, pos: o.label,
+    ...(o.bases?.length ? { article_pos_bases: o.bases } : {}) });
   // C-1116-02: confirmed articles keep their own explanations (AI context for a card without an Ordbøkene article)
   const stripConfirmed = (o: NaobOpened) => ({ ...strip(o), ...(o.definitions?.length ? { definitions: o.definitions } : {}),
     ...(o.senses?.length ? { senses: o.senses } : {}) });
@@ -377,7 +378,7 @@ function naobArticleDecision(
   };
   if (confirmed.length) {
     const text = confirmed[0].text;
-    return withPos(posScope(pos, confirmed.map((o) => o.label ?? ''), 'naob_article_heading'), makeLookup(
+    return withPos(posScope(pos, confirmed.flatMap((o) => o.bases?.length ? o.bases : [o.label ?? '']), 'naob_article_heading'), makeLookup(
       'NAOB', true, 'registered_entry', true, true, false,
       includesAny(text, ['eksempel', 'sitat', 'sitater']),
       confirmed.map((o) => o.url),
@@ -411,7 +412,7 @@ function naobArticleDecision(
       [],
     ));
   }
-  return withPos(posScope(pos, other.map((o) => o.label ?? ''), 'naob_article_heading'), makeLookup(
+  return withPos(posScope(pos, other.flatMap((o) => o.bases?.length ? o.bases : naobDeclaredPos(o.label)), 'naob_article_heading'), makeLookup(
     'NAOB', true, 'search_page_match', false, false, false, false, other.map((o) => o.url),
     `NAOB HTML: own article only as ${other.map((o) => o.label).join(', ')}`,
     details,
@@ -436,14 +437,19 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
   const sort = (o: NaobOpened & { text: string; headwordOk: boolean },
     confirmed: Array<NaobOpened & { text: string }>, undetermined: NaobOpened[], other: NaobOpened[],
     anomalies: Array<Record<string, unknown>>) => {
-    const listedBase = basePos(o.listed);
+    const listedBases = naobDeclaredPos(o.listed);
+    const bases = o.bases ?? naobDeclaredPos(o.label);
     if (!o.headwordOk) {
       anomalies.push({ slug: o.slug, url: o.url, reason: 'headword_differs' });
-    } else if (!requested || o.base === requested) {
-      confirmed.push(o);
-    } else if (!o.base) {
+    } else if (!requested || bases.includes(requested)) {
+      if (requested && bases.length > 1) {
+        const scoped = (o.senses ?? []).filter((s) => s.pos === requested).map(withNaobSenseMeaning);
+        confirmed.push({ ...o, label: requested, base: requested,
+          senses: scoped, definitions: scoped.map((s) => s.definition).filter(Boolean) });
+      } else confirmed.push(o);
+    } else if (!bases.length) {
       undetermined.push(o);
-    } else if (listedBase === requested) {
+    } else if (requested && listedBases.includes(requested)) {
       // the index line said the card's part of speech, the article says another: page contradicts the index
       anomalies.push({ slug: o.slug, url: o.url, reason: 'article_pos_differs_from_index', label: o.label });
     } else {
@@ -461,7 +467,7 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
     if (!listing.entries.length && searchAsArticle.status !== 'no_article' && searchAsArticle.headword) {
       const headwordOk = searchAsArticle.headword === lemma;
       res = { ok: { slug: encodeURIComponent(lemma), url: directUrl, label: searchAsArticle.pos, base: basePos(searchAsArticle.pos),
-        listed: null, text: headwordOk ? normalizeHtmlText(searchHtml) : '', headwordOk,
+        listed: null, bases: searchAsArticle.pos_bases ?? naobDeclaredPos(searchAsArticle.pos), text: headwordOk ? normalizeHtmlText(searchHtml) : '', headwordOk,
         definitions: headwordOk ? searchAsArticle.definitions.slice(0, 6).map((d) => d.slice(0, 300)) : [],
         senses: headwordOk ? parseNaobSenses(searchHtml).slice(0, 8) : [] } };
     } else {
@@ -502,7 +508,7 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
   const index = own.map((e) => ({ slug: e.slug, pos: e.pos, url: `https://naob.no/ordbok/${e.slug}` }));
   // lines of the card's part of speech first, then lines with a label we do not know (may be the card's)
   const toOpen = requested
-    ? [...index.filter((e) => basePos(e.pos) === requested), ...index.filter((e) => !basePos(e.pos))]
+    ? [...index.filter((e) => naobDeclaredPos(e.pos).includes(requested)), ...index.filter((e) => !naobDeclaredPos(e.pos).length)]
     : index;
 
   if (!toOpen.length) {
@@ -517,8 +523,8 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
   const confirmed: Array<NaobOpened & { text: string }> = [];
   const undetermined: NaobOpened[] = [];
   const other: NaobOpened[] = index
-    .filter((e) => requested && basePos(e.pos) && basePos(e.pos) !== requested)
-    .map((e) => ({ slug: e.slug, url: e.url, label: e.pos, base: basePos(e.pos), listed: e.pos }));
+    .filter((e) => requested && naobDeclaredPos(e.pos).length && !naobDeclaredPos(e.pos).includes(requested))
+    .map((e) => ({ slug: e.slug, url: e.url, label: e.pos, base: basePos(e.pos), bases: naobDeclaredPos(e.pos), listed: e.pos }));
   const anomalies: Array<Record<string, unknown>> = [];
   const failed: Array<Record<string, unknown>> = [];
   for (const e of toOpen.slice(0, NAOB_MAX_ARTICLES)) {

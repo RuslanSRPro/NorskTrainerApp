@@ -15,6 +15,7 @@
 // Only what NAOB shows is taken. A form NAOB does not list (brenne: no
 // "bestemt form flertall") is not built.
 
+import { basePos } from './part-of-speech.ts';
 import { decideHomographs, type HomographDecision, type ParsedArticle } from './d10-homograph-cards.ts';
 
 export const NAOB_NOUN_FORM_KEYS = [
@@ -64,6 +65,8 @@ export type NaobArticle = {
   status: 'ok' | 'no_article' | 'multiple_paradigms' | 'invalid_value';
   headword: string | null;
   pos: string | null;
+  pos_bases?: string[];
+  senses_by_pos?: Record<string, NaobSense[]>;
   genus: string | null;
   articles: string[];
   forms: NaobForm[];
@@ -215,6 +218,16 @@ function splitValues(cell: string): { primary: string[]; alternative: string[]; 
   return { primary: p, alternative: a, invalid };
 }
 
+// Explicit modern labels only; the historical explanation in parentheses is not another POS.
+export function naobDeclaredPos(label: string | null): string[] {
+  const modern = String(label ?? '').replace(/\([^)]*\)/g, '');
+  return [...new Set(modern.split(/[,;/]|\s+og\s+/).map(basePos).filter((p): p is string => Boolean(p)))];
+}
+function naobHeadingPos(block: string): string[] {
+  return [...new Set([...block.matchAll(/class="ordklasseledd[^"]*">([\s\S]*?)<\/div>/g)]
+    .flatMap((m) => naobDeclaredPos(plain(m[1]))))];
+}
+
 export function parseNaobArticle(html: string): NaobArticle {
   const empty: NaobArticle = {
     status: 'no_article', headword: null, pos: null, genus: null, articles: [],
@@ -234,6 +247,12 @@ export function parseNaobArticle(html: string): NaobArticle {
   const pos = block.match(/class="ordklasseledd[^"]*">\s*<span[^>]*>([^<]*)<\/span>/);
   const headword = head ? normalizeWord(plain(head[1].replace(/<sup[\s\S]*?<\/sup>/g, ''))) : null;
   const result: NaobArticle = { ...empty, status: 'ok', headword, pos: pos ? plain(pos[1]).toLowerCase() : null };
+  const declared = naobHeadingPos(block);
+  if (declared.length > 1) {
+    result.pos_bases = declared;
+    const senses = parseNaobSenses(html);
+    result.senses_by_pos = Object.fromEntries(declared.map((p) => [p, senses.filter((s) => s.pos === p).map(withNaobSenseMeaning)]));
+  }
 
   const tables = block.match(/class="contents boeyningsskjema"/g) ?? [];
   if (tables.length > 1) return { ...result, status: 'multiple_paradigms' };
@@ -338,6 +357,8 @@ export function parseNaobDefinitions(page: string, start = 0): string[] {
 // Expressions (uttrykk) belong to the expression, not to the sense. Nothing is invented: a sense
 // without an id keeps sense_id null. parseNaobDefinitions is unchanged (gloss pruning uses it).
 export type NaobSense = {
+  pos?: string;
+  definition_origin?: 'usage_explanation';
   sense_id: string | null;
   sense_no: string | null;
   usage: string | null;
@@ -345,6 +366,13 @@ export type NaobSense = {
   examples: string[];
   quotes: string[];
 };
+
+// NAOB sometimes explains a sense in its grammatical description instead of an inline definition.
+// Preserve that provenance and order; plain POS/register labels are never promoted to meanings.
+export function withNaobSenseMeaning(sense: NaobSense): NaobSense {
+  if (sense.definition || !/^brukt for å /i.test(sense.usage ?? '')) return sense;
+  return { ...sense, definition: sense.usage!, definition_origin: 'usage_explanation' };
+}
 
 export function parseNaobSenses(html: string): NaobSense[] {
   const page = renderedHtml(html);
@@ -363,6 +391,8 @@ export function parseNaobSenses(html: string): NaobSense[] {
   const texts = (chunk: string, re: RegExp, max: number) => [...chunk.matchAll(re)]
     .map((m) => tidy(plain(m[1]))).filter(Boolean).slice(0, max).map((t) => t.slice(0, 200));
   const out: NaobSense[] = [];
+  const declared = naobHeadingPos(page.slice(start, from));
+  let sectionPos: string | null = null;
   marks.forEach((m, k) => {
     let chunk = body.slice(m.index! + m[0].length, k + 1 < marks.length ? marks[k + 1].index : body.length);
     const expr = chunk.search(/class="[^"]*(?:uttrykk|underartikkel)[^"]*"/);
@@ -379,8 +409,16 @@ export function parseNaobSenses(html: string): NaobSense[] {
     const examples = texts(chunk, /<div class="redeks inline-eske">([\s\S]*?)<\/div>/g, 3);
     const quotes = examples.length ? [] : texts(chunk, /<div class="sitat inline-eske">([\s\S]*?)<\/div>/g, 2);
     const usageText = usage ? tidy(plain(usage[1])) : '';
+    const senseNo = no ? plain(no[1]) || null : null;
+    // Only a section's explicit grammar label can scope its following numbered senses.
+    const sectionLabel = basePos(usageText);
+    if (declared.length > 1) {
+      if (senseNo && /^\d+$/.test(senseNo)) sectionPos = null;
+      if (sectionLabel && declared.includes(sectionLabel)) sectionPos = sectionLabel;
+    }
     if (!definitionText && !usageText) return;
-    out.push({ sense_id: m[1] ?? null, sense_no: no ? plain(no[1]) || null : null, usage: usageText || null,
+    out.push({ ...(declared.length > 1 && sectionPos ? { pos: sectionPos } : {}),
+      sense_id: m[1] ?? null, sense_no: senseNo, usage: usageText || null,
       definition: definitionText, examples, quotes });
   });
   return out;

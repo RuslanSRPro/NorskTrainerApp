@@ -25,6 +25,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
   no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
   expression_card_unpublished: { ua: 'вираз підтверджено, але картку не опубліковано', en: 'expression confirmed but its card is not published', no: 'uttrykket er bekreftet, men kortet er ikke publisert' },
+  example_reserve: {ua:'Запасні приклади — основний уже перекладено',en:'Spare examples — the main example is already translated',no:'Reserveeksempler — hovedeksemplet er allerede oversatt'},
+  NO_OWN_MEANING_FOR_POS: {ua:'для цієї частини мови немає власного підтвердженого значення',en:'no supported meaning of its own for this part of speech',no:'ingen bekreftet egen betydning for denne ordklassen'},
   example_no_translation: { ua: 'приклад без перекладу', en: 'example without translation', no: 'eksempel uten oversettelse' },
   ai_rejected: { ua: 'переклад ШІ відхилено перевіркою', en: 'AI translation rejected by the review', no: 'KI-oversettelse avvist av kontrollen' },
   ai_example_highlight: { ua: 'приклад ШІ: виділення не збігається з реченням', en: 'AI example: highlight does not match the sentence', no: 'KI-eksempel: markeringen stemmer ikke' },
@@ -78,7 +80,7 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
     }
     return d;
   }
-  if (String(reason) === 'example_no_translation') {
+  if (['example_no_translation','example_reserve'].includes(String(reason))) {
     try {
       const payload = JSON.parse(d);
       if (!Array.isArray(payload?.examples)) return null;
@@ -97,6 +99,14 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
   }
   // C-1116-05: the reviewer's own words (after " - "), so the job shows WHY the AI result was refused
   if (String(reason) === 'ai_rejected' || String(reason) === 'ai_example_rejected') {
+    try {
+      const snapshot = JSON.parse(d);
+      if (snapshot?.refusal?.code) {
+        const label = REVIEW_REASONS[snapshot.refusal.code]?.[lang] ?? snapshot.refusal.reason ?? snapshot.refusal.code;
+        const fields = Array.isArray(snapshot.missing_fields) ? snapshot.missing_fields.map((code:string)=>REVIEW_REASONS[code]?.[lang] ?? code).join(', ') : '';
+        return fields ? `${label}; ${fields}` : label;
+      }
+    } catch { /* earlier report format remains supported */ }
     const at = d.indexOf(' - ');
     return at >= 0 ? d.slice(at + 3).trim() || null : null;
   }

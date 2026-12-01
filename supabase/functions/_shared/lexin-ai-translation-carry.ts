@@ -12,7 +12,8 @@
 // LEXIN_AI_TRANSLATION_VERSION -> every older translation is re-checked automatically on its card's next analysis.
 import { linguisticText } from './example-evidence.ts';
 
-export const LEXIN_AI_TRANSLATION_VERSION = 'd10_lexin_example_ai_translation_v1';
+// C-1201-03: unchanged content is reusable only under the current review rules.
+export const LEXIN_AI_TRANSLATION_VERSION = 'd10_lexin_example_ai_translation_v2';
 
 export type LexinExampleRow = {
   language_code?: string | null;

@@ -83,7 +83,16 @@ export function selectNaobSenses(
   const label = pos ? NORWEGIAN_POS[pos] : undefined;
   if (!label) return { status: 'none' };
   const want = normalizeWord(lemma);
-  const same = parsed.filter((p) => p.article.status === 'ok' && p.article.headword === want &&
+  const scoped = parsed.map((p) => {
+    if (!p.article.pos_bases || p.article.pos_bases.length < 2) return p;
+    const wanted = basePos(pos);
+    const senses = wanted ? p.article.senses_by_pos?.[wanted] ?? [] : [];
+    // Verification of a POS is not permission to borrow a neighbouring POS's definitions.
+    return { ...p, article: { ...p.article, pos: wanted,
+      ...(wanted !== basePos(p.article.pos) ? { forms: [], articles: [], genus: null } : {}),
+      definitions: senses.map((s) => s.definition).filter(Boolean) } };
+  });
+  const same = scoped.filter((p) => p.article.status === 'ok' && p.article.headword === want &&
     basePos(p.article.pos) === basePos(pos) && p.article.definitions.length > 0);
   if (!same.length) return { status: 'none' };
   const text = (list: typeof same) => list
