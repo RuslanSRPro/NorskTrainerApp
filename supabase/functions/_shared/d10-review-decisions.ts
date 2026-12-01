@@ -48,6 +48,9 @@ export const ENRICHMENT_REVIEW_CODES: readonly string[] = [
   'AI_SENSE_AMBIGUOUS',
   'AI_SENSE_REF_UNKNOWN',
   'AI_MAIN_SENSE_UNDETERMINED',
+  // C-1201-05: the meaning of an expression of the article given as the word's meaning (code check) - a decision
+  // about one card, never a failure of the job
+  'AI_EXPRESSION_MEANING_AS_WORD',
 ];
 
 export const ENRICHMENT_REVIEW_PATTERN = new RegExp(ENRICHMENT_REVIEW_CODES.join('|'));

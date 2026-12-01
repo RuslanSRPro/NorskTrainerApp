@@ -6,6 +6,8 @@ import { basePos } from '../_shared/part-of-speech.ts';
 import { conceptLabel, isLabelItem, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
 import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE, REFUSAL_CODES } from './main-sense-rules.ts';
+// C-1201-05: code check that an expression's meaning is not given as the word's meaning
+import { EXPRESSION_MEANING_AS_WORD, EXPRESSION_MEANING_AS_WORD_REASON, reusedExpression } from './expression-meaning-guard.ts';
 export const QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 // C-1123-27: since C-1122-12 an all-positive verdict with an EMPTY reason is accepted (the prompt asks the reason to
 // name what failed - on success the models often leave it empty). Every write / read gate of a word translation or
@@ -723,6 +725,9 @@ export function sourceSenseError(input: ReviewInput): string | null {
       return 'AI_REQUESTED_EXAMPLE_MISSING';
     }
   }
+  // C-1201-05: a word without its own explanation whose example reuses an expression of the article got the
+  // expression's meaning (frisk noun <- på ny frisk); the prompts forbid it, this is the code check behind them
+  if (reusedExpression(source, input.answer, input.lemma)) return EXPRESSION_MEANING_AS_WORD;
   // C-1116-18: a named sense must be one the context offers; several records of the part of speech -> one must be named
   if (input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en')) {
     // C-1116-20: words name one sense (sense_ref), expressions one per translation (sense_refs)
@@ -881,6 +886,9 @@ export async function reviewGenerated(inputs: ReviewInput[],
     const reason = sourceSenseError(input);
     // C-1116-13: the proposed example is kept with the mark (it was lost: 581 showed only the code)
     if (reason) onRejected?.(input.ref, { status: 'rejected', stage: 'source_constraint', reason,
+      // C-1201-05: the retry prompt gets the rule in words, and the record names the reused expression
+      ...(reason === EXPRESSION_MEANING_AS_WORD ? { detail: EXPRESSION_MEANING_AS_WORD_REASON,
+        reused_expression: (() => { try { return reusedExpression(JSON.parse(input.context), input.answer, input.lemma); } catch { return null; } })() } : {}),
       // C-1117-25: what the AI named, the previous choice and the allowed senses (with the card's refusal)
       ...(SENSE_DIAGNOSTIC_REASONS.has(reason) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}),
       ...(input.missing.includes('example') ? { proposed_example: {

@@ -51,6 +51,17 @@ const FUNCTION_POS = new Set([
   "subjunction",
 ]);
 
+// C-1201-04/05 (agreed 01.12.2026): reference cards of these parts of speech can be switched into training by the
+// user, so their translation is required like any card's. Other function words (article, particle...) stay n/a.
+const REFERENCE_TRAINABLE_POS = new Set([
+  "subjunction",
+  "conjunction",
+  "preposition",
+  "determiner",
+  "pronoun",
+  "numeral",
+]);
+
 const REQUIRED_FORMS: Readonly<Record<string, readonly string[]>> = {
   noun: [
     "singular_indefinite",
@@ -455,6 +466,8 @@ export function evaluateCompletion(
   const pos = normalized(snapshot.pos);
   const isFunctionWord = FUNCTION_POS.has(pos) &&
     snapshot.identity.is_learning_lexeme === false;
+  // C-1201-05: translation not required only for function words that can never be trained
+  const translationNotApplicable = isFunctionWord && !REFERENCE_TRAINABLE_POS.has(pos);
 
   let analysisStatus: CapabilityStatus = "ready";
   const analysisIssues: AssessmentIssue[] = [];
@@ -555,7 +568,7 @@ export function evaluateCompletion(
   for (const locale of ["uk", "en"] as const) {
     const dictionaryName: CapabilityName = `dictionary_ready_${locale}`;
     const trainingName: CapabilityName = `training_ready_${locale}`;
-    if (isFunctionWord) {
+    if (translationNotApplicable) {
       capabilities[dictionaryName] = makeCapability("not_applicable");
       capabilities[trainingName] = makeCapability("not_applicable");
       continue;

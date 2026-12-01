@@ -187,6 +187,8 @@ const NAOB_BATCH_TIMEOUT_MS = 40000;
 // already done) went to retry, 10 minutes of retries with a pause each. 3 per call stays inside 40 s; the parts still
 // run in parallel, so the page (10) costs about the same time.
 const AI_EXPRESSION_CALL_SIZE = 3;
+// C-1201-05: caller timeout of one ai-enrichment-worker call for words (expressions use 40 s as well)
+const AI_WORD_CALL_TIMEOUT_MS = 40000;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body, null, 2), {
@@ -1230,7 +1232,9 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
       // D10 26.10.2026 (agreed): audit rewrites earlier AI translations/examples
       lexeme_ids:selected.map((item)=>item.lexeme_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
-      usage_contexts:usageContextsOf(selected,'lexeme_id')})});
+      // C-1201-05: the same 40 s budget as expressions; word calls had p95 17-19 s against the old 20 s default, and a
+      // call cut at 20 s was recorded as failed although the worker could still write the card (fremst, 087f2713)
+      usage_contexts:usageContextsOf(selected,'lexeme_id')}, AI_WORD_CALL_TIMEOUT_MS)});
   stats.successful += skippedDone;
 
   return buildResult(items.length, stats, count, offset, limit);

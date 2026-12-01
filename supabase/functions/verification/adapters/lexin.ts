@@ -10,6 +10,8 @@ import {
 import { posScope, type PosScopedLookup } from './pos-scope.ts';
 import { isLexinLemmaType, lexinLemmaKey } from '../../_shared/lexin-lemma.ts';
 import { parseLexinSenses, type SourceSense } from '../../_shared/source-senses.ts';
+// C-1201-05: Lexin category node types that carry the Norwegian part of speech
+const LEXIN_NORWEGIAN_CATEGORY_TYPES = new Set(['E-kat', 'N-kat']);
 
 // C-1117-17 (agreed 17.11.2026): the bokmål-ukrainsk answer is asked WITH English (the request of the Lexin
 // translation worker) and handed to onUkrainianResponse (the caller keeps it in the Lexin response cache, so the
@@ -107,7 +109,10 @@ export async function checkLexinLive(
           }
           for (const entry of entries) {
             const e = entry as Record<string, unknown> | null;
-            if (!e || typeof e !== 'object' || !/-kat$/.test(String(e.type ?? ''))) continue;
+            // C-1201-05: only the Norwegian category nodes (E-kat, N-kat). "-kat$" also took Ukr-kat ("сполучник" =
+            // conjunction AND subjunction) and B-kat (English "conjunction" for a subjunksjon entry), so a subjunction entry
+            // also counted as "conjunction" (bare: a false conjunction card, job 087f2713).
+            if (!e || typeof e !== 'object' || !LEXIN_NORWEGIAN_CATEGORY_TYPES.has(String(e.type ?? ''))) continue;
             if (!exactIds.has(String(e.id ?? ''))) continue;
             const category = String(e.text ?? '').trim();
             if (category) lemmaCategories.add(category);

@@ -1274,7 +1274,8 @@ type BatchOutputItem = {
 // D10 10.11.2026: the review's reason as a short text for the retry prompt
 function rejectionReason(diagnostic: unknown): string {
   const d: any = diagnostic;
-  const reason = d?.reason ?? d?.review?.reason ?? null;
+  // C-1201-05: a code-check rejection carries its rule in words (detail); the reviewer's reason otherwise
+  const reason = d?.detail ?? d?.reason ?? d?.review?.reason ?? null;
   return String(reason ?? safeStringify(diagnostic)).slice(0, 500);
 }
 
@@ -3178,6 +3179,8 @@ const REVIEW_RETRY_REASONS = new Set([
   'AI_SENSE_AMBIGUOUS', 'AI_SENSE_REF_UNKNOWN',
   // C-1117-05: no justified main sense - one more try with the reason, then the problem list
   'AI_MAIN_SENSE_UNDETERMINED',
+  // C-1201-05: the example reused an expression of the article - one more try with the rule, then a refusal
+  'AI_EXPRESSION_MEANING_AS_WORD',
 ]);
 
 // D10 11.11.2026: rejections caused only by the example (translation-only pass after the retry)
