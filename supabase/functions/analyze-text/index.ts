@@ -18,7 +18,7 @@ import {
   type SurfaceResolution,
   type VerbMaps,
 } from './grammar-parser.ts';
-import { generateExpressionCandidates } from './candidate-generator.ts';
+import { generateExpressionCandidates, wholeEntryCandidate } from './candidate-generator.ts';
 import { usageContextOf } from '../_shared/usage-context.ts';
 import { resolveExpressions } from './expression-resolver.ts';
 import { resolveCandidatesAgainstCatalog } from './candidate-catalog-bridge.ts';
@@ -1292,13 +1292,15 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
     const surfaceResolver = createSurfaceResolver();
     const plannedItems: PlannedItem[] = [];
 
-    if (isolatedMode && /\n/.test(text)) {
+    if (isolatedMode) {
       // Word list with one entry per line (the app's "save selected" sends
       // this): every line is planned on its own, so neighbouring entries can
       // never be joined into an expression or a generated candidate. Token
       // positions stay unique across lines.
+      // C-1201-10: entries are also separated by commas and semicolons (a list typed in Check: "frisk, ta det med
+      // ro, holde seg inne" was planned as one text - the parser drops commas); one entry alone is planned the same way.
       let tokenOffset = 0;
-      for (const line of text.split(/\r?\n/)) {
+      for (const line of text.split(/\r?\n|[,;]/)) {
         if (!line.trim()) continue;
         const lineItems = await planItems(
           line,
@@ -1309,6 +1311,9 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
         );
         // C-1123-49: no candidate across a sentence end
         lineItems.push(...generateExpressionCandidates(lineItems, sentenceEndTokens(line)));
+        // C-1201-10: the whole entry as one candidate when no found expression covers it
+        const wholeEntry = wholeEntryCandidate(line, lineItems);
+        if (wholeEntry) lineItems.push(wholeEntry);
         for (const item of lineItems) {
           item.token_start += tokenOffset;
           item.token_end += tokenOffset;

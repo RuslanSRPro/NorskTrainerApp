@@ -9,7 +9,7 @@
 //
 // It only creates possible_expression_candidate items for later Resolver/Verification.
 
-import { normalizeExpression } from '../_shared/nlp/normalize.ts';
+import { normalizeExpression, tokenize } from '../_shared/nlp/normalize.ts';
 // C-1123-49: exact part of speech (the shared table), never a substring ('adverb' contains 'verb')
 import { basePosAnyToken } from '../_shared/part-of-speech.ts';
 import type { PlannedItem } from './grammar-parser.ts';
@@ -252,4 +252,28 @@ export function generateExpressionCandidates(
   });
 
   return candidates;
+}
+
+// C-1201-10 (decided 02.12.2026): in a word list (Check / saved words) every entry is what the user meant as ONE
+// unit. An entry of two or more words that no found expression covers completely ("holde seg inne": the catalog had
+// only "holde seg") becomes a whole-entry candidate; it takes the ordinary candidate path (catalog lookup, NAOB /
+// Ordbøkene / Lexin / own Wiktionary entry, admission). A free combination is not confirmed by a dictionary and is
+// shown as "not confirmed"; it never becomes an expression by itself. Whole-text analysis does not use this.
+export function wholeEntryCandidate(entry: string, items: PlannedItem[]): PlannedItem | null {
+  const tokens = tokenize(entry);
+  if (tokens.length < 2) return null;
+  const last = tokens.length - 1;
+  if (items.some((item) => item.match_type === 'expression' && item.token_start <= 0 && item.token_end >= last)) {
+    return null;
+  }
+  const lemma = normalizeExpression(tokens.join(' '));
+  if (!lemma) return null;
+  return makeCandidate({
+    surface: tokens.join(' '),
+    lemma,
+    start: 0,
+    end: last,
+    subtype: 'word_list_entry_candidate',
+    strategy: 'word_list_entry',
+  });
 }
