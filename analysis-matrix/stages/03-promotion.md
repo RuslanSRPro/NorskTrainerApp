@@ -114,3 +114,4 @@ D1, D4, D6 (выбор карточки-омонима), D12 (коды GATE).
 - 2026-12-01 C-1201-02 (M193): Promoted expression must have active card. Проверка: live transaction tests passed. [запись добавлена 01.12 по матрице]
 - 2026-12-01 C-1201-04 (M199): Six function-word POS become reference cards independently of lemma. Проверка: SQL transaction fixtures 6 reference + 7 ordinary POS. [запись добавлена 01.12 по матрице]
 - 2026-12-02 C-1201-11 (M226): подтверждённое словарём выражение без записи в каталоге получает запись и идёт веткой выражения (было: карточка слова с частью речи «expression», без обогащения — «holde seg inne»). Проверка: локальный PostgreSQL 16 на живом тексте, 4 теста.
+- 2026-12-02 C-1201-12 (M227): привязка C-1201-11 сломала продвижение (нет прав у service_role → HTTP 500 оркестратора, задача 5bd9b367); откат 888; включение через public-точку входа после пробы под service_role. Проверка: локальный PostgreSQL 16, 3 теста.
