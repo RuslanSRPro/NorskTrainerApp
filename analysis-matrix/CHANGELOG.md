@@ -3021,3 +3021,6 @@
   обучения. Миграция `20261202220000_...` (904).
 - Проверка дублей (903): точных дублей и дублей выражений нет; 5 записей каталога указывают на скрытые дубли
   (d10_duplicate_of) — безвредно, публикация переводит запись на основную карточку при следующем анализе.
+
+## 02.12.2026 C-1202-01
+M236: proven duplicate publication reuses the canonical ID on first and repeated calls; both SQL migrations applied; rollback regression and 26 tests passed. See decisions/C-1202-01-duplicate-publication.md.
