@@ -180,10 +180,14 @@ Deno.serve(sourceHandler(async (request: Request) => {
     // handled as a verb, as before 18.11)
     const { data: rootCard, error: rootCardError } = await supabase.from('lexemes').select('pos').eq('id', lexemeId).single();
     if (rootCardError) throw new Error(`ROOT_CARD_READ_FAILED:${rootCardError.message}`);
-    const rootPos: 'verb' | 'noun' = rootCard?.pos === 'noun' ? 'noun' : 'verb';
+    // C-1201-18 (decided 02.12.2026): an adjective root takes its NAOB articles "adjektiv" and every «uttrykk» of
+    // them, as a noun (d10_naob_family_bind_v3 decides the members the same way)
+    const rootPos: 'verb' | 'noun' | 'adjective' = rootCard?.pos === 'noun' ? 'noun'
+      : rootCard?.pos === 'adjective' ? 'adjective' : 'verb';
+    const naobLabel = rootPos === 'noun' ? 'substantiv' : rootPos === 'adjective' ? 'adjektiv' : 'verb';
     const naobPosOk = (pos: string | null | undefined): boolean => {
       const p = String(pos ?? '').toLowerCase();
-      return rootPos === 'verb' ? p.startsWith('verb') : p === 'substantiv' || p.startsWith('substantiv ');
+      return rootPos === 'verb' ? p.startsWith('verb') : p === naobLabel || p.startsWith(naobLabel + ' ');
     };
     // 1. articles of this headword and part of speech
     const searchHtml = await fetchText(`${NAOB}/s%C3%B8k?q=${encodeURIComponent(lemma)}`);
@@ -205,7 +209,7 @@ Deno.serve(sourceHandler(async (request: Request) => {
       }
     }
     if (!slugs.length) {
-      return json({ ok: true, status: rootPos === 'verb' ? 'no_naob_verb_article' : 'no_naob_noun_article', slugs: [],
+      return json({ ok: true, status: `no_naob_${rootPos}_article`, slugs: [],
         search_entries: listing.entries.slice(0, 10) });
     }
 

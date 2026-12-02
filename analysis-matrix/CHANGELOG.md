@@ -3024,3 +3024,11 @@
 
 ## 02.12.2026 C-1202-01
 M236: proven duplicate publication reuses the canonical ID on first and repeated calls; both SQL migrations applied; rollback regression and 26 tests passed. See decisions/C-1202-01-duplicate-publication.md.
+
+## 2026-12-02 ночь — C-1201-18: семейство 360 прилагательных (M236)
+- C-1201-17b применён (904, 906; 4fa6822).
+- Прилагательное получает семейство 360 как существительное: корни задачи, проверка члена семейства, привязка NAOB
+  (статьи «adjektiv», все «uttrykk», фильтр форм для статей по ссылке), иконка 360 в приложении. Глаголы и
+  существительные не меняются. Миграция `20261202230000_...` (911: заплатки живых текстов по якорям, все четыре или
+  ни одной), naob-family-expressions-worker, `components/Lexeme360.tsx`. Правило D59.
+- Старые прилагательные получат семейство при следующем анализе.

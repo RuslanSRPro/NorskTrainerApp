@@ -1227,7 +1227,8 @@ function Lexeme360Content({
 export function isLexeme360RootPos(pos?: string | null): boolean {
   const value = String(pos ?? '').trim().toLowerCase();
   if (!value) return true;
-  return value === 'verb' || value === 'noun' || value === 'expression' || /^verb([_\s-]|$)/.test(value);
+  // C-1201-18: adjectives have a family 360 too (server: d10_family_member_ok_v1)
+  return value === 'verb' || value === 'noun' || value === 'adjective' || value === 'expression' || /^verb([_\s-]|$)/.test(value);
 }
 
 type Props = {
