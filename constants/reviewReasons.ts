@@ -48,7 +48,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   not_processed: { ua: 'не оброблено: перевірку джерел не завершено', en: 'not processed: source checks not finished', no: 'ikke behandlet: kildesjekk ikke fullført' },
   step_skipped: { ua: 'крок обробки пропущено', en: 'processing step skipped', no: 'behandlingssteg hoppet over' },
   // C-1114-09: synonyms of stage 2 (no child jobs any more)
-  synonym_unfinished: { ua: 'синонім не оброблено в цьому аналізі — буде оброблено в наступному', en: 'synonym not processed in this analysis - it will be in the next one', no: 'synonym ikke behandlet i denne analysen - behandles i neste' },
+  // C-1201-09: parked for a manual run (no child jobs): «Проблемні слова» → «Відправити синоніми ще раз» runs them as an analysis
+  synonym_unfinished: { ua: 'синонім не оброблено — запуск вручну: «Проблемні слова» → «Відправити синоніми ще раз»', en: 'synonym not processed - run it manually: “Problem words” → “Send synonyms again”', no: 'synonym ikke behandlet - kjør manuelt: «Problemord» → «Send synonymer på nytt»' },
   synonym_not_found: { ua: 'синонім не знайдено в словнику', en: 'synonym not found in the dictionary', no: 'synonym ikke funnet i ordboka' },
 };
 

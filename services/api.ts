@@ -1954,6 +1954,16 @@ export async function rerunSynonymCandidates(candidateIds: string[]): Promise<{
   return (data ?? { ok: false }) as any;
 }
 
+// C-1201-09 (decided 02.12.2026): no child jobs. The manual run of parked synonyms is an ordinary analysis of their
+// target words (started by the app); this marks the candidates with that job so they are recorded when it ends.
+export async function markSynonymsRerunByAnalysis(candidateIds: string[], jobId: string): Promise<{
+  ok: boolean; marked?: number; error?: string;
+}> {
+  const { data, error } = await supabase.rpc('d10_synonym_rerun_by_analysis_v1', { p_candidate_ids: candidateIds, p_job_id: jobId });
+  if (error) throw new Error(error.message);
+  return (data ?? { ok: false }) as any;
+}
+
 export async function getLearningWords() {
   return getLearningWordsFromSupabase();
 }

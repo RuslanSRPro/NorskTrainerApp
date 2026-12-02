@@ -23,7 +23,7 @@ import {
   saveSelectedWordsToDatabase, type TextAnalysisMode, getProblemCardsFromSupabase,
   isCyrillicWord, searchLexemesByTranslationInSupabase, getProblemCardsCountFromSupabase, getProblemCardsCountsFromSupabase,
   cyrillicLanguage, norwegianLemmasFromRussian,
-  previewWordFromSources, getSynonymProblemsFromSupabase, rerunSynonymCandidates, type SynonymProblem,
+  previewWordFromSources, getSynonymProblemsFromSupabase, markSynonymsRerunByAnalysis, type SynonymProblem,
 } from "@/services/api";
 import { speakNorwegian, stopSpeech } from "@/services/speech";
 import { useSettingsStore } from "@/store/settingsStore";
@@ -265,7 +265,8 @@ const PROBLEM_UI:Record<string,Record<AppLanguage,string>>={
   syn_no_card:{ua:"оброблено, картки немає",en:"processed, no card",no:"behandlet, uten kort"},
   syn_from:{ua:"до",en:"for",no:"til"},
   syn_rerun:{ua:"Відправити синоніми ще раз",en:"Send synonyms again",no:"Send synonymer på nytt"},
-  syn_started:{ua:"Синоніми відправлено в дочірню задачу — див. «Останні аналізи».",en:"Synonyms sent to a child job — see “Recent analyses”.",no:"Synonymer sendt til en underjobb — se «Siste analyser»."},
+  // C-1201-09: an ordinary analysis of the chosen synonyms (no child job)
+  syn_started:{ua:"Запущено аналіз вибраних синонімів — див. «Останні аналізи».",en:"Analysis of the chosen synonyms started — see “Recent analyses”.",no:"Analyse av valgte synonymer startet — se «Siste analyser»."},
   syn_waiting:{ua:"Синоніми поставлено в чергу: денний ліміт задач вичерпано, підуть після наступної задачі.",en:"Synonyms queued: the daily job limit is reached, they go after the next job.",no:"Synonymer i kø: dagens jobbgrense er nådd, de går etter neste jobb."},
 };
 // D10 25.10.2026 (agreed): reverse search, a note when the word was found as
@@ -656,21 +657,22 @@ export default function ReadingScreen() {
   async function rerunSynonymProblems(){
     const chosen=synProblems.filter((p)=>synSelected.has(`${p.target_kind}:${p.target_text}`));
     const ids=Array.from(new Set(chosen.flatMap((p)=>p.candidate_ids||[]).map(String)));
-    if(!ids.length)return;
+    const words=Array.from(new Set(chosen.map((p)=>String(p.target_text||"").trim()).filter(Boolean)));
+    if(!ids.length||!words.length)return;
     setProblemBusy(true);setProblemMessage("");
     try{
-      const result=await rerunSynonymCandidates(ids);
-      if(!result?.ok)throw new Error(String(result?.error||"RERUN_FAILED"));
-      const jobs=(result.dispatch?.child_job_ids||[]).map(String);
-      // C-1123-37 (26.11.2026): as C-1119-12 for problem cards - every job of the synonym re-run is an analysis of its own
-      // (own entry in the list of analyses, progress window and report); it was a child under the latest analysis and
-      // not visible as a task
-      for(const jobId of jobs){
-        historyIdRef.current=recordAnalysis({jobId,kind:"word",mode:analysisMode,preview:chosen.map((p)=>p.target_text).join(", ")});
-      }
-      if(jobs.length)startJobTracking(jobs[jobs.length-1]);
+      // C-1201-09 (decided 02.12.2026): no child jobs - the chosen synonyms are run as an ordinary analysis in Audit mode
+      // (as the re-run of problem cards, C-1119-12): own entry in the list of analyses, progress window and report; the
+      // candidates are marked with this job and recorded when it ends
+      const result=await saveSelectedWordsToDatabase(words);
+      if(!result?.job?.id)throw new Error(String(result?.message||"analyze-text: no job created"));
+      const jobId=String(result.job.id);
+      const marked=await markSynonymsRerunByAnalysis(ids,jobId);
+      if(!marked?.ok)console.warn('[synonym rerun] mark failed',marked?.error);
+      startJobTracking(jobId);
+      historyIdRef.current=recordAnalysis({jobId,kind:"word",mode:"audit",preview:words.join(", ")});
       setSynSelected(new Set());
-      setProblemMessage(jobs.length?PROBLEM_UI.syn_started[lang]:PROBLEM_UI.syn_waiting[lang]);
+      setProblemMessage(PROBLEM_UI.syn_started[lang]);
       void loadProblemCards();
     }catch(err:any){setProblemMessage(errorText(err,lang));}
     finally{setProblemBusy(false);}
