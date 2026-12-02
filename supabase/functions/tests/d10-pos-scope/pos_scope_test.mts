@@ -13,7 +13,15 @@ export async function resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }`));
-(globalThis as any).Deno ??= { env: { get: () => undefined }, serve: () => undefined };
+// C-1201-16: since C-1122/C-1123 (23.11) every NAOB request first takes a slot of the shared NAOB quota through the
+// Supabase RPC d10_naob_request_slot_v1, with the fetch captured when the module loads. A dispatcher is installed
+// BEFORE the adapters are imported: the quota answers "allowed", every other request goes to the route table of the
+// test (useFetch). Without it the NAOB checks ended "not checked" (SOURCE_QUOTA_ENV_MISSING).
+(globalThis as any).Deno ??= { env: { get: (k: string) => k === 'SUPABASE_URL' ? 'https://quota.test.invalid'
+  : k === 'SUPABASE_SERVICE_ROLE_KEY' ? 'test' : undefined }, serve: () => undefined };
+let currentFetch: (input: any) => Promise<Response> = async () => new Response('not found', { status: 404 });
+(globalThis as any).fetch = async (input: any) => String(input?.url ?? input).includes('/rest/v1/rpc/d10_naob_request_slot_v1')
+  ? new Response(JSON.stringify({ allowed: true }), { status: 200 }) : currentFetch(input);
 
 const { basePos, posScope } = await import('../../verification/adapters/pos-scope.ts');
 const { checkLexinLive } = await import('../../verification/adapters/lexin.ts');
@@ -24,7 +32,7 @@ const { lookupSource } = await import('../../lexical-worker/adapters.ts');
 type Routes = Array<[RegExp, number, string]>;
 function useFetch(routes: Routes) {
   const calls: string[] = [];
-  (globalThis as any).fetch = async (input: any) => {
+  currentFetch = async (input: any) => {
     const url = String(input?.url ?? input);
     calls.push(url);
     for (const [re, status, body] of routes) if (re.test(url)) return new Response(body, { status });
@@ -91,8 +99,9 @@ test('Lexin: nob-ukr mismatch, nob-nob noun -> nob-nob answer with match', async
 });
 
 // ---------------------------------------------------------------- Wiktionary
-const noBrenne = '<div class="mw-heading mw-heading2"><h2 id="Norsk">Norsk</h2></div><div class="mw-heading mw-heading3"><h3 id="Verb">Verb</h3></div><p><b>brenne</b> (bokmål/riksmål/nynorsk)</p><ol><li>være i brann</li></ol>';
-const enBrenne = '<h2><span class="mw-headline" id="Norwegian_Bokmål">Norwegian Bokmål</span><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a>edit</a><span class="mw-editsection-bracket">]</span></span></h2><h3>Etymology</h3><h3>Verb</h3><p>brenne (to burn)</p><h2>Norwegian Nynorsk</h2><h3>Noun</h3><p>brenne</p>';
+// C-1201-16: real pages carry the page title <h1>; since C-1122/C-1123 an own entry needs it to equal the word
+const noBrenne = '<h1 id="firstHeading">brenne</h1><div class="mw-heading mw-heading2"><h2 id="Norsk">Norsk</h2></div><div class="mw-heading mw-heading3"><h3 id="Verb">Verb</h3></div><p><b>brenne</b> (bokmål/riksmål/nynorsk)</p><ol><li>være i brann</li></ol>';
+const enBrenne = '<h1 id="firstHeading">brenne</h1><h2><span class="mw-headline" id="Norwegian_Bokmål">Norwegian Bokmål</span><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a>edit</a><span class="mw-editsection-bracket">]</span></span></h2><h3>Etymology</h3><h3>Verb</h3><p>brenne (to burn)</p><h2>Norwegian Nynorsk</h2><h3>Noun</h3><p>brenne</p>';
 const noNynorskOnly = '<h2 id="Nynorsk">Nynorsk</h2><h3>Substantiv</h3><p>kvelv substantiv nynorsk</p>';
 
 test('Wiktionary brenne: Bokmål verb section; the Nynorsk noun does not count', async () => {
@@ -115,8 +124,10 @@ test('Wiktionary: Nynorsk-only page is not a Bokmål find', async () => {
 });
 
 // ---------------------------------------------------------------- NAOB
+// C-1201-16: since C-1115-08 a single word is registered only by the parsed article heading (span.oppslagsord +
+// span.ordklasseledd, as on naob.no); the page shape of the test follows the real article
 const naobArticle = (lemma: string, pos: string) =>
-  `<html><title>${lemma} - Det Norske Akademis ordbok</title><a>Fritekst-søk</a><h1>${lemma}</h1><span>${lemma}</span>&#160;<span>${pos}</span><p>Uttale</p><p>Etymologi</p><h2>Betydning og bruk</h2><p>${lemma} er ...</p></html>`;
+  `<html><title>${lemma} - Det Norske Akademis ordbok</title><a>Fritekst-søk</a><h1><span class="oppslagsord">${lemma}</span></h1><span class="ordklasseledd"><span>${pos}</span></span><p>Uttale</p><p>Etymologi</p><h2>BETYDNING OG BRUK</h2><p>${lemma} er ...</p></html>`;
 const naobSearch = (lemma: string, lines: Array<[string, string]>) =>
   `<html><title>${lemma} - Det Norske Akademis ordbok</title><h1>Søkeresultater</h1><a>Fritekst-søk</a><span>${lemma}</span><p>${lines.length} treff</p>` +
   lines.map(([pos, gloss]) => `<a><b>${lemma}</b> <i>${pos}</i></a><p>${gloss} ...</p>`).join('') +
@@ -140,7 +151,9 @@ test('NAOB brenne: article verb + search lists only verbs -> noun card mismatch;
   ]);
   const noun = await checkNAOBLive('brenne', 'brenne', 'noun');
   assert.equal(noun.found, true);
-  assert.equal(noun.quality, 'registered_entry');
+  // C-1201-16: since C-1115-08 / C-1116 an article of another part of speech is not opened for the card: the index
+  // line is a search-page signal with the other part of speech (was: the verb article as a registered entry)
+  assert.equal(noun.quality, 'search_page_match');
   assert.equal(noun.pos_scope?.pos_match, 'mismatch');
   assert.deepEqual(noun.pos_scope?.found_pos, ['verb']);
   useFetch([

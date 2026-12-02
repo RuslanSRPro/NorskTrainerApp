@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 let ukr = '[]';
-globalThis.fetch = (async (input: any) => new Response(String(input?.url ?? input).includes('ukrainsk') ? ukr : '[]',
+let nob = '[]';
+globalThis.fetch = (async (input: any) => new Response(String(input?.url ?? input).includes('ukrainsk') ? ukr : nob,
   { status: 200 })) as typeof fetch;
 const { checkLexinLive } = await import('../verification/adapters/lexin.ts');
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/lexin_eng/${name}`, import.meta.url), 'utf8');
@@ -60,10 +61,27 @@ test('single word: unchanged (registered lemma, quality learner_dictionary)', as
   assert.equal(r.quality, 'learner_dictionary');
 });
 
-test('a one-letter word keeps its old reading (getTokens drops it: not a multiword unit)', async () => {
+test('C-1201-16: the one-letter word "i" - its own entry is a registered entry, like any single word', async () => {
   ukr = answer([{ id: '905', type: 'E-lem', text: 'i' }, { id: '905', type: 'E-kat', text: 'preposisjon' }]);
   const r: any = await checkLexinLive('i', 'i', null);
   assert.equal(r.quality, 'learner_dictionary');
-  assert.equal(r.registered_entry, false);
-  assert.equal(r.usage_match, true);
+  assert.equal(r.registered_entry, true);
+  assert.equal(r.usage_match, false);
+});
+
+test('C-1201-16: an idiom only in the bokmål-bokmål answer (Ukrainian answer empty) confirms the unit', async () => {
+  ukr = '[]';
+  nob = answer([{ id: '906', type: 'N-lem', text: 'vare' }, { id: '906', type: 'N-idi', text: 'ta vare på (passe)' }]);
+  const r: any = await checkLexinLive('ta vare på', 'ta vare på', null);
+  nob = '[]';
+  assert.ok(rank5(r));
+  assert.match(r.evidence_label, /registered idiom inside entry 906 \(nob-nob\)/);
+});
+
+test('C-1201-16: a multiword text hit in the Ukrainian answer gives way to the idiom of the bokmål-bokmål answer', async () => {
+  ukr = answer([{ id: '907', type: 'E-lem', text: 'barn' }, { id: '907', type: 'E-eks', text: 'ta vare på' }]);
+  nob = answer([{ id: '908', type: 'N-lem', text: 'vare' }, { id: '908', type: 'N-idi', text: 'ta vare på (passe)' }]);
+  const r: any = await checkLexinLive('ta vare på', 'ta vare på', null);
+  nob = '[]';
+  assert.ok(rank5(r));
 });

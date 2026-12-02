@@ -1297,8 +1297,28 @@ export async function searchLexemeInSupabase(query: string): Promise<any> {
     }
   }
 
+  // C-1201-17 (decided 02.12.2026): an expression card a fresh analysis did not confirm is out of training only; search
+  // still shows it (grey, not trainable), so the user sees why it is not in the lists
+  for (const key of keys) {
+    const { data, error } = await supabase
+      .from('lexemes')
+      .select(LEXEME_SELECT)
+      .eq('dictionary_exclusion_reason', UNCONFIRMED_EXPRESSION_REASON)
+      .or(`lemma.ilike.${key},display_form.ilike.${key}`)
+      .order('id', { ascending: true });
+
+    if (error) throw new Error(error.message);
+    if (data?.length) {
+      const items = await mapLexemeRows(data);
+      return { found: true, item: items[0] ?? null, items };
+    }
+  }
+
   return { found: false, item: null, items: [] };
 }
+
+// C-1201-17: exclusion reason of an expression card out of training (SQL 20261202210000)
+export const UNCONFIRMED_EXPRESSION_REASON = 'c1201_17_expression_not_confirmed';
 
 // ============================================================
 // Public: searchLexemesByFormInSupabase

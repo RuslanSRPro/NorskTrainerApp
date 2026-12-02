@@ -1,7 +1,6 @@
 import {
   containsExactPhrase,
   fetchWithTimeout,
-  getTokens,
   makeLookup,
   normalizeForMatch,
   preview,
@@ -41,11 +40,11 @@ export async function checkLexinLive(
 ): Promise<PosScopedLookup> {
   const query = lemma || displayForm;
   const encoded = encodeURIComponent(query);
-  const tokens = getTokens(query);
-  const isSingleToken = tokens.length === 1;
-  // C-1201-13: a unit of two or more words by spaces ("i dag" too: getTokens drops one-letter words, so "i dag" counts
-  // as one token above); only such a unit gets the expression rules below
+  // C-1201-13 / C-1201-16: words counted by spaces. getTokens drops one-letter words, so "i dag" counted as one token
+  // and the word "i" as none (its own entry was a usage signal); now "i" is a single word like any other and
+  // "i dag" a multiword unit
   const isMultiword = normalizeForMatch(query).split(/\s+/).filter(Boolean).length > 1;
+  const isSingleToken = !isMultiword;
 
   // C-1117-17: with English (includeEngLang=1), as the translation worker asks; read below without the B-* nodes
   const uaUrl = `https://editorportal.oslomet.no/api/v1/findwords?searchWord=${encoded}&lang=bokm%C3%A5l-ukrainsk&page=1&selectLang=bokm%C3%A5l-ukrainsk&includeEngLang=1`;
@@ -59,18 +58,20 @@ export async function checkLexinLive(
   let posFallback: PosScopedLookup | null = null;
   // C-1116-19: the senses of the bokmål-ukrainsk answer (the one with Ukrainian definitions and translations)
   let lexinSenses: SourceSense[] = [];
+  let nobIdioms: SourceSense[] = [];
   // C-1116-19 / C-1201-13: a multiword unit that Lexin gives as an idiom inside another entry ("ta vare på" in the
   // entry "vare": E-idi "ta vare på (ta hånd om, passe)"). The idiom text equals the query once its gloss in brackets
   // is split off, and it carries its own gloss: a registered sub-entry of the expression (as a NAOB uttrykk), rank 5
   // (was a usage signal, rank 3). Its records keep the parent entry, the idiom text and the gloss.
   const registeredIdiom = (): PosScopedLookup | null => {
-    const idioms = lexinSenses.filter((s) => s.kind === 'idiom');
+    const ukrIdioms = lexinSenses.filter((s) => s.kind === 'idiom');
+    const idioms = ukrIdioms.length ? ukrIdioms : nobIdioms;
     if (!isMultiword || !idioms.length) return null;
-    const parents = [...new Set(idioms.map((s) => s.entry_id))].join(', ');
+    const parents = [...new Set(idioms.map((s) => s.entry_id))].join(', ') + (ukrIdioms.length ? '' : ' (nob-nob)');
     return {
       source: 'Lexin', checked: true, found: true, quality: 'registered_entry',
       registered_entry: true, whole_unit_match: true, component_match: false, usage_match: false,
-      urls, evidence_label: `Lexin OsloMet (nob-ukr): registered idiom inside entry ${parents}`,
+      urls, evidence_label: `Lexin OsloMet: registered idiom inside entry ${parents}`,
       pos_scope: posScope(pos, [], null),
     } as PosScopedLookup;
   };
@@ -103,6 +104,9 @@ export async function checkLexinLive(
       try {
         const data = JSON.parse(text);
         if (label === 'nob-ukr') { try { lexinSenses = parseLexinSenses(data, query).slice(0, 12); } catch { lexinSenses = []; } }
+        // C-1201-16: the idioms of the bokmål-bokmål answer (N-idi) also confirm the unit - an empty Ukrainian answer
+        // lost them. Read for the registered idiom only; the sense records stay those of the Ukrainian answer.
+        else { try { nobIdioms = parseLexinSenses(data, query).filter((s) => s.kind === 'idiom'); } catch { nobIdioms = []; } }
         const result =
           data?.result ??
           data?.results ??
@@ -181,16 +185,14 @@ export async function checkLexinLive(
           // the expression (as an Ordbøkene article / NAOB uttrykk), not a usage signal: rank 5, so an expression
           // confirmed only by Lexin gets its catalog row and enrichment. Anything else is unchanged.
           quality: isMultiword ? 'registered_entry' : 'learner_dictionary',
-          registered_entry: isMultiword || isSingleToken,
-          whole_unit_match: isMultiword || isSingleToken,
+          registered_entry: true,
+          whole_unit_match: true,
           component_match: false,
-          usage_match: !isMultiword && !isSingleToken,
+          usage_match: false,
           urls: [url],
           evidence_label: isMultiword
             ? `Lexin OsloMet (${label}): own entry of the whole multiword unit${uaNote}`
-            : isSingleToken
-              ? `Lexin OsloMet (${label}): exact lemma entry found${uaNote}`
-              : `Lexin OsloMet (${label}): exact multiword learner signal found${uaNote}`,
+            : `Lexin OsloMet (${label}): exact lemma entry found${uaNote}`,
           raw_preview: preview(text.slice(0, 500)),
           pos_scope: posScope(pos, lemmaCategories, `lexin_${label}_category`),
         };
@@ -217,7 +219,8 @@ export async function checkLexinLive(
           raw_preview: preview(text.slice(0, 500)),
           pos_scope: posScope(pos, [], null),
         };
-        if (!pos) return attach(textHit);
+        // C-1201-16: a multiword text hit waits for the other Lexin dictionary (its entry or idiom may confirm the unit)
+        if (!pos && !isMultiword) return attach(textHit);
         if (!posFallback) posFallback = textHit;
         continue;
       }

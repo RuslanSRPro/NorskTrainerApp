@@ -33,3 +33,14 @@ test('the expression AI call sends job_id like the word call', () => {
   const batch = read('../job-enrichment-batch-worker/index.ts');
   assert.match(batch, /expression_ids:selected\.map\(\(item\)=>item\.expression_id\),job_id:jobId,dry_run:false/);
 });
+
+test('C-1201-16: back from the audit to the orchestrator the chains, pages, admission and audit start again', () => {
+  const i = sup.indexOf('could not resume job with unpromoted items');
+  const block = sup.slice(i, i + 1200);
+  assert.match(block, /resetChainsForStage2\(state\);\s+await saveState\(state\);/);
+  // resetChainsForStage2 clears the chain pages and sets the chain pointer to the first chain
+  const reset = sup.slice(sup.indexOf('function resetChainsForStage2'), sup.indexOf('function resetChainsForStage2') + 1200);
+  assert.match(reset, /for \(const chain of ENRICHMENT_CHAINS\) delete state\.enrichment_offsets\[chain\];/);
+  assert.match(reset, /state\.enrichment_chain_index = 0;/);
+  assert.match(reset, /state\.stage = 'orchestrator';/);
+});

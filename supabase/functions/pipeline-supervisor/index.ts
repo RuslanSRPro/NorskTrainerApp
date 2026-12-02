@@ -1797,10 +1797,11 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
             reason: 'could not resume job with unpromoted items',
           };
         }
-        delete state.enrichment_offsets[ADMISSION_COMPLETE_KEY];
-        state.stage = 'orchestrator';
-        state.audit_offset = 0;
-        state.last_error = null;
+        // C-1201-16: the chains, their pages, the admission and the audit start again, as for stage 2 - the items
+        // promoted in this round go through the whole enrichment (was: only the audit offset was reset, the chain
+        // pointer stayed at the end and the stage jumped from the orchestrator straight back to the audit). Items
+        // already done are skipped by the per-item ledger.
+        resetChainsForStage2(state);
         await saveState(state);
 
         return {
