@@ -277,3 +277,13 @@ export function wholeEntryCandidate(entry: string, items: PlannedItem[]): Planne
     strategy: 'word_list_entry',
   });
 }
+
+// C-1201-14 (decided 02.12.2026): the word-list entry is ONE unit. When it becomes a whole-entry candidate, its parts
+// (a found shorter expression, the leftover words, generated candidates) are not planned beside it: "holde seg inn"
+// gave three items - the entry, "holde seg" and "inn" - and "inn" brought its own family in stage 2. An entry the
+// catalog covers completely, or a single word, keeps its items as before. An unconfirmed entry ("spise middag") stays
+// one "not confirmed" item; its words are entered separately when they are wanted.
+export function wordListEntryItems(entry: string, items: PlannedItem[]): PlannedItem[] {
+  const whole = wholeEntryCandidate(entry, items);
+  return whole ? [whole] : items;
+}

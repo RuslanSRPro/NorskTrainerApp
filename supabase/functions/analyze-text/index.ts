@@ -18,7 +18,7 @@ import {
   type SurfaceResolution,
   type VerbMaps,
 } from './grammar-parser.ts';
-import { generateExpressionCandidates, wholeEntryCandidate } from './candidate-generator.ts';
+import { generateExpressionCandidates, wordListEntryItems } from './candidate-generator.ts';
 import { usageContextOf } from '../_shared/usage-context.ts';
 import { resolveExpressions } from './expression-resolver.ts';
 import { resolveCandidatesAgainstCatalog } from './candidate-catalog-bridge.ts';
@@ -1312,9 +1312,9 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
         // C-1123-49: no candidate across a sentence end
         lineItems.push(...generateExpressionCandidates(lineItems, sentenceEndTokens(line)));
         // C-1201-10: the whole entry as one candidate when no found expression covers it
-        const wholeEntry = wholeEntryCandidate(line, lineItems);
-        if (wholeEntry) lineItems.push(wholeEntry);
-        for (const item of lineItems) {
+        // C-1201-14: and then only the entry - its parts are not planned beside it
+        const entryItems = wordListEntryItems(line, lineItems);
+        for (const item of entryItems) {
           item.token_start += tokenOffset;
           item.token_end += tokenOffset;
           plannedItems.push(item);

@@ -53,7 +53,8 @@ test('analyze-text: every word-list entry is planned alone, split by line, comma
   const src = readFileSync(new URL('../analyze-text/index.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(src, /if \(isolatedMode\) \{/);
   assert.match(src, /for \(const line of text\.split\(\/\\r\?\\n\|\[,;\]\/\)\) \{/);
-  assert.match(src, /const wholeEntry = wholeEntryCandidate\(line, lineItems\);\s+if \(wholeEntry\) lineItems\.push\(wholeEntry\);/);
+  // C-1201-14: the planner keeps only the entry when it becomes a whole-entry candidate (c1201-14 test)
+  assert.match(src, /const entryItems = wordListEntryItems\(line, lineItems\);\s+for \(const item of entryItems\) \{/);
   assert.deepEqual('frisk, ta det med ro; holde seg inne\nspise middag'.split(/\r?\n|[,;]/).map((x) => x.trim()),
     ['frisk', 'ta det med ro', 'holde seg inne', 'spise middag']);
 });

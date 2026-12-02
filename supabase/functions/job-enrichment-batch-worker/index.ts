@@ -1103,8 +1103,9 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   for (let i = 0; i < primaryItems.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(primaryItems.slice(i, i + AI_EXPRESSION_CALL_SIZE));
   const partStats = await Promise.all(parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
+    // C-1201-15: job_id as for the words - the AI content retire history (C-1201-07) and review marks name the job
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
-      expression_ids:selected.map((item)=>item.expression_id),dry_run:false,audit_rewrite_ai:true,
+      expression_ids:selected.map((item)=>item.expression_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
       usage_contexts:usageContextsOf(selected,'expression_id')}, 40000)})));
   const stats = partStats.reduce((sum, s) => ({
     successful: sum.successful + s.successful, failed: sum.failed + s.failed,

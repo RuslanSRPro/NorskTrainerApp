@@ -182,6 +182,8 @@ const SKIPPED_PAGE_PREFIX = '__d10_skipped_page__';
 // skipped step.
 const ORCHESTRATOR_LIGHT_KEY = '__d10_orchestrator_light_v2__';
 const ORCHESTRATOR_SKIPPED_KEY = '__d10_orchestrator_skipped_v2__';
+// C-1201-15: the orchestrator stage was skipped but items wait for promotion -> one more orchestrator round
+const ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY = '__d10_orchestrator_reroute_after_skip_v1__';
 // D10 14.11.2026 (C-1114-03, decided 13.11 / 14.11): a job runs in TWO stages. Stage 1 — the words and expressions
 // of the request and their homonyms (the family step is deferred); stage 2 — family 360 of the stage-1 words
 // (Ordbøkene + NAOB, from this analysis' cache) and the synonym targets of the stage-1 items (C-1114-05,
@@ -673,8 +675,17 @@ async function loadState(jobId: string): Promise<SupervisorState> {
   };
 }
 
+// C-1201-15: the last real error stays in last_error_kept (+ its time) after last_error is cleared by a later
+// successful step or the finish; a state without an error leaves the kept one as it is. Without the column (SQL of
+// C-1201-15 not applied yet) the state is saved as before.
+let keptErrorColumns = true;
+function keptError(lastError: string | null): Record<string, unknown> {
+  if (!keptErrorColumns || !lastError || lastError === '__second_pass_incomplete__') return {};
+  return { last_error_kept: lastError.slice(0, 2000), last_error_kept_at: new Date().toISOString() };
+}
+
 async function saveState(state: SupervisorState): Promise<boolean> {
-  const { error } = await supabase.from('pipeline_supervisor_state').upsert({
+  const row = () => ({
     job_id: state.job_id,
     stage: state.stage,
     enrichment_chain_index: state.enrichment_chain_index,
@@ -682,7 +693,13 @@ async function saveState(state: SupervisorState): Promise<boolean> {
     audit_offset: state.audit_offset,
     last_error: state.last_error,
     updated_at: new Date().toISOString(),
+    ...keptError(state.last_error),
   });
+  let { error } = await supabase.from('pipeline_supervisor_state').upsert(row());
+  if (error && keptErrorColumns && /last_error_kept/.test(safeStringify(error))) {
+    keptErrorColumns = false;
+    ({ error } = await supabase.from('pipeline_supervisor_state').upsert(row()));
+  }
 
   if (error) {
     console.error('pipeline-supervisor: failed to save state', state.job_id, safeStringify(error));
@@ -1758,6 +1775,15 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       // 'orchestrator', не 'audit' и не 'done'.
       const unpromotedRemaining = Number(result.data?.unpromoted_items_remaining ?? 0);
 
+      // C-1201-15: after a skipped orchestrator stage (HTTP 500 of the promotion, job 5bd9b367) items left in
+      // source checks get ONE more orchestrator round; if it is skipped again, the job finishes with them listed
+      // as not processed (get_job_problem_items_v2) and their count in the summary.
+      const rerouteAfterSkip = unpromotedRemaining > 0 && state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] === 1 &&
+        state.enrichment_offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY] !== 1;
+      if (rerouteAfterSkip) {
+        state.enrichment_offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY] = 1;
+        delete state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY];
+      }
       if (unpromotedRemaining > 0 && state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] !== 1) {
         // recalculate_job_progress can mark the job done while source-check
         // items are still waiting for promotion. Keep it discoverable by cron.
@@ -1830,7 +1856,9 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         const report = await jobFailureReport(jobId, state.enrichment_offsets);
         if (report.hasFailures) {
           // D10_job_continuity_v2: failed items / skipped parts are listed, the job is completed
-          return await finishJobWithProblems(jobId, state);
+          // C-1201-15: with the count of items that never got promoted
+          return await finishJobWithProblems(jobId, state,
+            unpromotedRemaining > 0 ? { unpromoted_items_remaining: unpromotedRemaining } : {});
         }
         const enforcementRollout = resolveCompletionEnforcementRollout(
           jobId,
@@ -1961,9 +1989,11 @@ async function writeStepLog(rows: StepLogRow[]): Promise<void> {
 function compactResult(result: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(result ?? {})) {
-    if (['enrichment_failed_items', 'promotion_failed_items', 'detail', 'assessments', 'report',
+    if (['enrichment_failed_items', 'promotion_failed_items', 'assessments', 'report',
       'review_items', 'results'].includes(key)) continue;
     const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+    // C-1201-15: the step's detail (the error text of a failed / skipped step) stays in the step log, cut to 1500
+    if (key === 'detail') { out[key] = text && text.length > 1500 ? `${text.slice(0, 1500)}…` : value; continue; }
     out[key] = text && text.length > 300 ? `${text.slice(0, 300)}…` : value;
   }
   return out;
