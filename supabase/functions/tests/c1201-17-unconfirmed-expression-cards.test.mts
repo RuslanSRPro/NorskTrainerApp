@@ -28,3 +28,11 @@ test('search finds such a card when nothing trainable matches', () => {
   assert.match(api, /export const UNCONFIRMED_EXPRESSION_REASON = 'c1201_17_expression_not_confirmed';/);
   assert.match(api, /\.eq\('dictionary_exclusion_reason', UNCONFIRMED_EXPRESSION_REASON\)/);
 });
+
+test('C-1201-17b: the return to training never revives a duplicate (the expression already has a card)', () => {
+  const guard = read('../../migrations/20261202220000_d10_c1201_17b_restore_guard_v1.sql');
+  const restore = guard.indexOf('UPDATE public.lexemes l SET dictionary_exclusion_reason = NULL,');
+  const before = guard.slice(0, restore);
+  assert.match(before, /NOT EXISTS \(SELECT 1 FROM public\.expression_catalog e\s+WHERE e\.lexeme_id IS NOT NULL AND e\.lexeme_id <> l\.id/);
+  assert.match(before, /NOT EXISTS \(SELECT 1 FROM public\.lexemes o\s+WHERE o\.id <> l\.id AND o\.pos = 'expression'/);
+});

@@ -72,10 +72,18 @@ export async function checkLexinLive(
       source: 'Lexin', checked: true, found: true, quality: 'registered_entry',
       registered_entry: true, whole_unit_match: true, component_match: false, usage_match: false,
       urls, evidence_label: `Lexin OsloMet: registered idiom inside entry ${parents}`,
+      // C-1201-17b: an idiom of the bokmål-bokmål answer brings its own record (text + gloss) - the AI gets the
+      // dictionary explanation of the expression, not only the confirmation
+      ...(ukrIdioms.length ? {} : { senses: nobIdioms.slice(0, 6) }),
       pos_scope: posScope(pos, [], null),
     } as PosScopedLookup;
   };
-  const attach = <T extends PosScopedLookup>(r: T): T => (lexinSenses.length ? { ...r, senses: lexinSenses } : r);
+  // C-1201-17b: the records a hit brings itself (the idioms of the bokmål-bokmål answer) are kept beside the Ukrainian ones
+  const attach = <T extends PosScopedLookup>(r: T): T => {
+    const own = (((r as any).senses ?? []) as SourceSense[]).filter((s) => !lexinSenses.includes(s));
+    const all = [...lexinSenses, ...own];
+    return all.length ? { ...r, senses: all } : r;
+  };
 
   for (const [url, label] of [
     [uaUrl, 'nob-ukr'],

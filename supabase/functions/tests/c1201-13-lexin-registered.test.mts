@@ -76,6 +76,8 @@ test('C-1201-16: an idiom only in the bokmål-bokmål answer (Ukrainian answer e
   nob = '[]';
   assert.ok(rank5(r));
   assert.match(r.evidence_label, /registered idiom inside entry 906 \(nob-nob\)/);
+  // C-1201-17b: its gloss reaches the sense records (the AI's dictionary explanation)
+  assert.ok((r.senses ?? []).some((x: any) => x.kind === 'idiom' && x.lemma === 'ta vare på' && x.definition === 'passe'));
 });
 
 test('C-1201-16: a multiword text hit in the Ukrainian answer gives way to the idiom of the bokmål-bokmål answer', async () => {
