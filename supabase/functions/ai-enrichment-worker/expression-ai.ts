@@ -89,6 +89,10 @@ alternatives, not every definition. Do not reject acting wrongly just because ch
 is another attested alternative. Preserve arguments within the chosen sense. Use that same sense
 consistently in both equivalents and the example pair. Check who acts, who or what is affected, and the result.
 If the Norwegian example changes a participant required by the definition, set example_sense false. If the Ukrainian sentence changes the event or its participants, set example_translation false. Natural changes of voice, grammar and idiomatic wording are allowed. Put these failures in example_reason independently of highlights.
+C-1203-02: the Norwegian example must be a complete, grammatical Norwegian sentence or a natural complete utterance: a missing
+finite verb, subject or other obligatory part, or a wrong word form, sets example_sense false and example_reason names what is
+missing («Det mang en god dag siden sist…» lacks the verb: «Det er mang en god dag siden sist…»). Short complete replies are
+fine. The Ukrainian example translation must be grammatical too (agreement, endings); otherwise example_translation false.
 ${keptNote}Examples must be natural, without markup brackets inserted for highlighting.
 ${HIGHLIGHT_RULE}
 ${EXAMPLE_TARGET_RULE}

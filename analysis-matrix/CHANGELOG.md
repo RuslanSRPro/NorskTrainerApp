@@ -3023,7 +3023,7 @@
   (d10_duplicate_of) — безвредно, публикация переводит запись на основную карточку при следующем анализе.
 
 ## 02.12.2026 C-1202-01
-M236: proven duplicate publication reuses the canonical ID on first and repeated calls; both SQL migrations applied; rollback regression and 26 tests passed. See decisions/C-1202-01-duplicate-publication.md.
+M237: proven duplicate publication reuses the canonical ID on first and repeated calls; both SQL migrations applied; rollback regression and 26 tests passed. See decisions/C-1202-01-duplicate-publication.md.
 
 ## 2026-12-02 ночь — C-1201-18: семейство 360 прилагательных (M236)
 - C-1201-17b применён (904, 906; 4fa6822).
@@ -3032,3 +3032,17 @@ M236: proven duplicate publication reuses the canonical ID on first and repeated
   существительные не меняются. Миграция `20261202230000_...` (911: заплатки живых текстов по якорям, все четыре или
   ни одной), naob-family-expressions-worker, `components/Lexeme360.tsx`. Правило D59.
 - Старые прилагательные получат семейство при следующем анализе.
+
+## 2026-12-03 — C-1203-01: разрыв «артикль в выражении» (только запись, код не менялся)
+- «en glad laks» / «glad laks» — две карточки с разными переводами. Решение пользователя: артикль не делает выражение
+  другим, род выводится на карточку и без артикля; пока разбор выражения на части речи не готов — оставить как есть и
+  вернуться после графа грамматики. Правило D60 (решено, не реализовано).
+
+## 2026-12-03 — C-1203-02: NAOB like(så), пробелы в выражениях, проверка переводов (M238–M240)
+- `sameNaobExpression` раскрывает «like(så)» = like / likeså (D61). Причина: пословица «det er [like|likeså] godt å hoppe i det
+  (som å krype i det)» в прогоне 2115234f не опознавалась как выражение NAOB (форма источника с буквами в скобках).
+- Пробелы: `cleanExpressionText` в извлечении Ordbøkene и продвижении кандидатов, триггер `a0_d10_expression_text_clean_v1`
+  (918), разовая чистка 13 строк каталога и кандидатов (919, после 917) (D62).
+- Проверяющие модели: форма и согласование украинского у прилагательных, законченность норвежского примера (D63).
+- Старые принятые записи («romslig», «mang en god dag») автоматически не перепроверяются.
+

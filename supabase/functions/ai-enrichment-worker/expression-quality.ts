@@ -15,7 +15,13 @@ export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
     if (!value) return [];
     let variants = [''];
     for (const token of value.split(' ')) {
-      const choices = token.split('/');
+      // C-1203-02: NAOB writes optional letters inside a word as like(så) = like / likeså. Only a parenthesis attached to
+      // the word and closing it is expanded; a separate optional word «gode (med)» stays as written, and the rule that
+      // every card variant must be covered is unchanged (the expansion is applied to both sides).
+      const choices = token.split('/').flatMap(c => {
+        const m = /^([^()]+)\(([^()]+)\)$/.exec(c);
+        return m ? [m[1], m[1] + m[2]] : [c];
+      });
       if (choices.some(x => !x) || variants.length * choices.length > 32) return [];
       variants = variants.flatMap(prefix => choices.map(choice => (prefix + ' ' + choice).trim()));
     }

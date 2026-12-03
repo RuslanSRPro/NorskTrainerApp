@@ -1,4 +1,5 @@
 import { unitIdentityKey } from '../_shared/unit-identity.ts';
+import { cleanExpressionText } from '../_shared/clean-expression-text.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -207,6 +208,8 @@ serve(async (req) => {
     }
 
     for (const candidate of (candidates ?? []) as any[]) {
+      // C-1203-02: candidates saved before the extractor cleaned its lemma may still carry a stray space
+      candidate.lemma = cleanExpressionText(candidate.lemma) ?? candidate.lemma;
       const normalizedKey = unitIdentityKey(candidate.normalized_key ?? candidate.lemma);
 
       const tokens = tokenCount(candidate.lemma);

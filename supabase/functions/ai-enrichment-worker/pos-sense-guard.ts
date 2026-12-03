@@ -1004,6 +1004,11 @@ ny or rask does not support a noun entry. Reject unsupported, ambiguous or uncer
 Do not require identical grammatical categories across languages when a natural translation
 uses a different construction, but reject a meaning borrowed from another Norwegian POS.
 Empty requested translations or example are unsupported; missing is preferable to guessing.
+C-1203-02 FORM OF THE UKRAINIAN TEXT: the Ukrainian translation of an ADJECTIVE card is its dictionary form, masculine nominative
+singular («просторий», «добрий»), not a feminine, neuter, plural or oblique form («просторій», «просторого»); another form is
+wrong (translation_supported false, the reason names the dictionary form), unless the Norwegian adjective itself exists only
+in that form. In the Ukrainian example translation every adjective must agree with its noun in gender, number and case;
+a wrong ending («просторій одяг») makes the translation wrong (example_supported false, the reason names the error).
 Return a JSON array with exactly one {ref, lemma, pos, translation_supported: boolean,
 example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, language_pair_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
 translation_supported: every requested translation is correct for the attested sense (judge it without the example).

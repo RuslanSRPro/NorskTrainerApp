@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { conceptLabel, isLabelItem } from '../_shared/ordbokene-concepts.ts';
+import { cleanExpressionText } from '../_shared/clean-expression-text.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -274,7 +275,8 @@ serve(async (req) => {
         sub.article_id ?? sub.article?.article_id,
       );
 
-      const lemma = getSubArticleLemma(sub);
+      // C-1203-02: Ordbøkene gives a lemma like «gripe til » with a trailing space: clean before the candidate is saved
+      const lemma = cleanExpressionText(getSubArticleLemma(sub));
       const candidateDictionaryCode = sub.article?.dict_id ?? dictionaryCode;
 
       if (
