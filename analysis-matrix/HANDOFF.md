@@ -1,3 +1,24 @@
+## 03.12.2026 — C-1203-04 ВЫПОЛНЕН: 7 пар слиты (остались карточки с артиклем; 935 + 939 правки, 936 слияние).
+- Открыто: у 5 оставленных карточек нет перевода (en gang i uken / imellom / om dagen / til, en god slump), у en gang i blant только ai_fallback;
+  отсылки NAOB «se …» не разворачиваются при создании карточки; пословица hoppe i det ждёт нового анализа god (933 до/после).
+
+## 03.12.2026 — состояние до C-1203-04 (история)
+- Выложено и закоммичено: C-1203-02 (f9c88e3; SQL 918, чистка 919 = 0 пробелов), C-1203-03 (f9577c1; SQL 924, поиск ключа с/без en|ei|et).
+- Пословица «det er [like|likeså] godt å hoppe i det (som å krype i det)»: ряд каталога 31531e97 есть, задача 2115234f остановила её на
+  admission_gate (NO_CONFIRMED_WHOLE_UNIT_REGISTRATION, NAOB registered_entry=false) ДО исправления like(så). Нужен новый анализ «god»
+  и запрос 933 до/после. Не проверено.
+- 930/932: скрытые дубли по ключу — 3 группы; скобочные (i tillegg (til), ta vare (på)) уже слиты штатно; не слита только пара с артиклем.
+- 928: «en glad laks» — Lexin, высокая уверенность («веселун (весела та задоволена особа)»); «glad laks» — ai_fallback, низкая («щасливчик»).
+  Причина: толкование NAOB «se laks» не разворачивается при создании карточки (отдельный разрыв, не исправлен).
+- C-1203-04 (пользователь согласен): правило тождества «то же выражение с ведущим en/ei/et и без» в ДВУХ живых функциях:
+  private.d10_card_identity_proof_v1 (R1) и public.d10_hide_confirmed_duplicate_v1 (свой ключ key_a/key_c и проверка привязки каталога
+  e.normalized_key=key_c — её тоже расширить). Затем скрыть 3ed0b9b7 (glad laks) в пользу 6c1c0b3c (en glad laks).
+- 934: таких пар карточек 7: en gang imellom / gang imellom, en gang om dagen, en gang i blant, en gang i uken, en god slump, en gang til,
+  en glad laks. Прогресса обучения у glad laks нет ни на одной карточке. Вызывающие: d10_expression_alias_candidates_trg_v1,
+  d10_card_identity_sweep_v1, d10_duplicate_content_candidates_v2, d10_hide_identity_card_v1, d10_publish_job_expression_cards_v1,
+  d10_restore_identity_card_v1. Открытый вопрос: какая карточка остаётся в каждой паре (для glad laks — с артиклем, по переводу Lexin);
+  формы без артикля («gang til», «gang imellom») возможно обрывки — не проверено.
+
 ## 03.12.2026 — C-1203-03: «glad laks» / «en glad laks» (M241, D64)
 - Запрос 920/923: два ряда каталога с разными ключами («glad laks» создан NAOB-привязкой 02.12 с ключом как есть; «en glad laks» с 14.11),
   по одной карточке на ряд; пар article/no article в каталоге — одна. Запись в C-1203-01 про «ключ один» была неверна для хранимых ключей.

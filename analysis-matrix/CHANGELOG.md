@@ -3050,3 +3050,6 @@ M237: proven duplicate publication reuses the canonical ID on first and repeated
 - Перед созданием ряда каталога ищется ряд того же выражения с/без en|ei|et (SQL 924 + `catalog-key.ts` в трёх Edge-функциях +
   живая правка `d10_naob_family_bind_v3`). Существующая пара glad laks / en glad laks не затронута.
 
+## 2026-12-03 — C-1203-04: тождество карточек с артиклем и без (M242, D65)
+- R1a `leading_article` в `d10_card_identity_proof_v1`, то же в `d10_hide_confirmed_duplicate_v1` (935); слияние 7 пар — 936.
+- Открыто: толкование NAOB «se …» не разворачивается при создании карточки (glad laks получил перевод ai_fallback).
