@@ -7,6 +7,7 @@ import {
 } from '../_shared/authoritative-morphology-v2/parser.ts';
 import { isAuthoritativeLookupForm } from '../_shared/authoritative-morphology-v2/lookup-identity.ts';
 import { collectOrdbokeneArticleExamples } from '../_shared/d10-ordbokene-examples.ts';
+import { resolveCatalogKey } from '../_shared/catalog-key.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -361,10 +362,12 @@ async function promoteStandaloneExpression(args: {
   const sourceUrl =
     `https://ord.uib.no/${args.dictionaryCode}/article/${args.articleId}.json`;
 
+  // C-1203-03: the same expression with / without en|ei|et is one catalog row
+  const lookupKey = await resolveCatalogKey(supabase as any, normalized);
   const { data: existing, error: existingError } = await supabase
     .from('expression_catalog')
     .select('id, normalized_key, verification_tier')
-    .eq('normalized_key', normalized)
+    .eq('normalized_key', lookupKey)
     .maybeSingle();
 
   // ФИКС: throw error -> throw toReadableError(...)

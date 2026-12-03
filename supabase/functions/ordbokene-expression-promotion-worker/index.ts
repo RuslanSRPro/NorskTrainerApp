@@ -1,5 +1,6 @@
 import { unitIdentityKey } from '../_shared/unit-identity.ts';
 import { cleanExpressionText } from '../_shared/clean-expression-text.ts';
+import { resolveCatalogKey } from '../_shared/catalog-key.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -229,10 +230,12 @@ serve(async (req) => {
         ? normalizeKey(String(candidate.parent_lemma))
         : null;
 
+      // C-1203-03: the same expression with / without en|ei|et is one catalog row
+      const lookupKey = await resolveCatalogKey(supabase as any, normalizedKey);
       const { data: existingExpression, error: existingError } = await supabase
         .from('expression_catalog')
         .select('id, normalized_key, ordbokene_status, root_lemma')
-        .eq('normalized_key', normalizedKey)
+        .eq('normalized_key', lookupKey)
         .maybeSingle();
 
       if (existingError) {

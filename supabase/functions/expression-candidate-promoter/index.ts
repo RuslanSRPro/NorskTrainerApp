@@ -36,6 +36,7 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { resolveCatalogKey } from '../_shared/catalog-key.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -203,10 +204,12 @@ serve(async (req) => {
         // дієслів). Попередня перевірка шукала пару (normalized_key +
         // root_lemma) — не знаходила існуючий запис під ІНШИМ root_lemma,
         // намагалась вставити дублікат і падала на реальному constraint.
+        // C-1203-03: the same expression with / without en|ei|et is one catalog row
+        const lookupKey = await resolveCatalogKey(supabase as any, normalizedTarget);
         const { data: existingByKey } = await supabase
           .from('expression_catalog')
           .select('id')
-          .eq('normalized_key', normalizedTarget)
+          .eq('normalized_key', lookupKey)
           .maybeSingle();
 
         let expressionId = existingByKey?.id ?? null;
