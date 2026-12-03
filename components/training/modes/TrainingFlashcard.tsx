@@ -2,7 +2,7 @@ import { HighlightedExample } from '@/components/HighlightedExample';
 import { Text, View } from 'react-native';
 
 import { isIrregularMorphology } from '@/services/formPresentation';
-import { CompoundWordText } from '@/components/CompoundWordText';
+import { TrainingWordTitle } from '../TrainingWordTitle';
 
 import type { TrainingDensity } from '../TrainingCard';
 import { TrainingFormsList } from '../TrainingFormsList';
@@ -27,25 +27,20 @@ export function TrainingFlashcard({
 
   return (
     <>
-      <Text
+      <TrainingWordTitle
+        value={getMainWord(current)}
+        word={current}
         style={[
           s.word,
           compact && { fontSize: Math.max(32, fonts.word * 0.9), lineHeight: Math.max(37, fonts.word * 1.02), marginBottom: 9 },
           dense && { fontSize: Math.max(30, fonts.word * 0.84), lineHeight: Math.max(35, fonts.word * 0.96), marginBottom: 6 },
-          isIrregularMorphology(current) && { color: isDark ? '#FF7373' : '#C62828' },
         ]}
         onPress={speakCurrentTask}
-      >
-        <CompoundWordText
-          value={getMainWord(current)}
-          word={current}
-          style={s.word}
-          mainColor={current?.isCompound||current?.is_compound||isIrregularMorphology(current) ? (isDark ? '#FF6B6B' : '#D92D20') : textColor}
-          componentColor={textColor}
-          separatorColor={isDark ? '#FF6B6B' : '#D92D20'}
-          plainColor={textColor}
-        />
-      </Text>
+        mainColor={current?.isCompound||current?.is_compound||isIrregularMorphology(current) ? (isDark ? '#FF6B6B' : '#D92D20') : textColor}
+        componentColor={textColor}
+        separatorColor={isDark ? '#FF6B6B' : '#D92D20'}
+        plainColor={textColor}
+      />
 
       {current.example ? (
         <HighlightedExample textStyle={[

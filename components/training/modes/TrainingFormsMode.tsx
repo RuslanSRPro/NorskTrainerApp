@@ -2,6 +2,7 @@ import { Text, TextInput } from 'react-native';
 
 import { isIrregularMorphology } from '@/services/formPresentation';
 
+import { TrainingWordTitle } from '../TrainingWordTitle';
 import { TrainingFormsList } from '../TrainingFormsList';
 import { TrainingGlassButton } from '../TrainingGlassButton';
 
@@ -48,17 +49,12 @@ export function TrainingFormsMode({
     <>
       <Text style={s.formLabel2}>{formLabel}</Text>
 
-      <Text
-        style={[
-          s.word,
-          isIrregularMorphology(current) && {
-            color: isDark ? '#FF7373' : '#C62828',
-          },
-        ]}
+      <TrainingWordTitle
+        value={prompt ?? ''}
+        style={s.word}
+        mainColor={isIrregularMorphology(current) ? (isDark ? '#FF7373' : '#C62828') : textColor}
         onPress={speakCurrentTask}
-      >
-        {prompt}
-      </Text>
+      />
 
       <TextInput
         style={s.input}

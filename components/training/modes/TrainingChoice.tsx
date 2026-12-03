@@ -2,7 +2,7 @@ import { Text, View } from 'react-native';
 
 import { GlassControl } from '@/components/ui/glass/GlassControl';
 import { isIrregularMorphology } from '@/services/formPresentation';
-import { CompoundWordText } from '@/components/CompoundWordText';
+import { TrainingWordTitle } from '../TrainingWordTitle';
 import type { TrainingDensity } from '../TrainingCard';
 import { TrainingFormsList } from '../TrainingFormsList';
 
@@ -47,7 +47,7 @@ export function TrainingChoice({
   const dense = density === 'dense';
   return (
     <>
-      <CompoundWordText
+      <TrainingWordTitle
         value={getMainWord(current)}
         word={current}
         style={[
