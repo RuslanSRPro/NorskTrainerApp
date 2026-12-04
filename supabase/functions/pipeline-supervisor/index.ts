@@ -17,6 +17,7 @@ import { continueAfterStep, waitInsideTickMs } from '../_shared/d10-supervisor-t
 // C-1204-02: infrastructure failures wait instead of burning attempts and skipping work
 import { clearInfraWait, INFRA_WAIT_LIMIT_MS, INFRA_WAIT_SINCE_KEY, INFRA_WAIT_STEP_KEY, INFRA_WAIT_UNTIL_KEY,
   isInfraFailure, isInfraText, planInfraWait } from '../_shared/d10-supervisor-infra-wait.ts';
+import { familyReportFlags } from '../_shared/d10-supervisor-report-flags.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -240,6 +241,7 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
   const stage1Skipped = offsets.stage1_orchestrator_skipped === 1;
   const stage1Exhausted = offsets[ORCHESTRATOR_EXHAUSTED_STAGE1_KEY] === 1;
   const stage2Exhausted = offsets[ORCHESTRATOR_EXHAUSTED_STAGE2_KEY] === 1;
+  const familyFlags = familyReportFlags({ stage2: offsets[STAGE2_KEY] === 1, familySkipped, stage2Exhausted });
   const auditSkipped = keysWithPrefix(offsets, AUDIT_SKIPPED_PREFIX);
   const formsMissing = missingOfficialForms(offsets);
   const summary: Record<string, unknown> = {
@@ -247,10 +249,10 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
     promotion_failed_items: promotionItems,
     enrichment_skipped_pages: skippedPages,
     pre_admission_skipped_pages: skippedAdmissionPages,
-    family_injection_skipped: familySkipped,
+    family_injection_skipped: familyFlags.family_injection_skipped,
     stage1_orchestrator_light_mode: stage1Light,
     stage1_orchestrator_skipped: stage1Skipped,
-    stage2_family_injection_skipped: offsets[STAGE2_KEY] === 1 && (familySkipped || stage2Exhausted),
+    stage2_family_injection_skipped: familyFlags.stage2_family_injection_skipped,
     stage1_orchestrator_exhausted: stage1Exhausted,
     stage2_orchestrator_exhausted: stage2Exhausted,
     orchestrator_light_mode: orchestratorLight,
