@@ -1,7 +1,7 @@
 // C-1204-04: node --experimental-transform-types --test supabase/functions/tests/c1204-04-naob-proof-slugs.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { orderNaobProofSlugs, MAX_NAOB_PROOF_SLUGS } from '../lexical-worker/naob-expression-proof.ts';
+import { orderNaobProofSlugs, MAX_NAOB_PROOF_SLUGS } from '../lexical-worker/naob-proof-slugs.ts';
 
 test('more than 4 candidates no longer fail: bound slugs first, then the head word article', () => {
   const r = orderNaobProofSlugs(['igjennom', 'gjennom', 'gå_2', 'gå_1', 'passere', 'lese'], ['gå_1'], 'gå igjennom');

@@ -21,16 +21,8 @@ export async function naobSearchOrEmpty(search: (url: string) => Promise<string>
 // ordered - the slugs already bound to this expression first, then the article of its head word (gå_1 for
 // "gå igjennom"), then the rest - and the first MAX_NAOB_PROOF_SLUGS are proved by their own anchored unit as before.
 // Candidates past the limit are not read; when none of the read ones proves the expression the normal NAOB check runs.
-export const MAX_NAOB_PROOF_SLUGS = 4;
-export function orderNaobProofSlugs(slugs: Iterable<string>, knownSlugs: readonly string[], expression: string,
-  max = MAX_NAOB_PROOF_SLUGS): { slugs: string[]; skipped: string[] } {
-  const head = expression.trim().replace(/^å\s+/i, '').split(/\s+/)[0]?.toLowerCase() ?? '';
-  const known = new Set(knownSlugs);
-  const rank = (slug: string) => known.has(slug) ? 0 : slug.toLowerCase().replace(/_\d+$/, '') === head ? 1 : 2;
-  const all = [...new Set(slugs)].map((slug, index) => ({ slug, index }))
-    .sort((a, b) => rank(a.slug) - rank(b.slug) || a.index - b.index).map((x) => x.slug);
-  return { slugs: all.slice(0, max), skipped: all.slice(max) };
-}
+export { MAX_NAOB_PROOF_SLUGS, orderNaobProofSlugs } from './naob-proof-slugs.ts';
+import { orderNaobProofSlugs } from './naob-proof-slugs.ts';
 
 export async function refreshNaobExpressionProof(db: any, expression: string, jobId: string, knownSlugs: string[] = [], parentSearch: (url:string)=>Promise<string> = fetchText) {
   const { data: job, error: jobError } = await db.from('lexeme_processing_jobs')
