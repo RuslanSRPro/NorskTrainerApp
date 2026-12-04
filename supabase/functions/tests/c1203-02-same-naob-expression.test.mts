@@ -28,3 +28,18 @@ test('different text is still different', () => {
   assert.equal(same('det er like(så) godt å hoppe i det', 'det er [like|likeså] godt å krype i det'), false);
   assert.equal(same('', 'x'), false);
 });
+
+// C-1204-03: optional letters at the start of a word (queries 957/958)
+test('(i)mellom, (i)gjennom and (strids)luren in the source cover the card variants', () => {
+  assert.equal(same('gå (i)mellom', 'gå [imellom|mellom]'), true);
+  assert.equal(same('stryke (i)gjennom', 'stryke [igjennom|gjennom]'), true);
+  assert.equal(same('blåse i (strids)luren', 'blåse i [stridsluren|luren]'), true);
+  assert.equal(same('gå noen til hjerte(t)', 'gå noen til [hjerte|hjertet]'), true);
+  assert.equal(same('se noe på noe(n)', 'se noe på [noe|noen]'), true);
+});
+test('C-1204-03 keeps the coverage rule and the separate optional word', () => {
+  assert.equal(same('gå mellom', 'gå [imellom|mellom]'), false);
+  assert.equal(same('gå (i)mellom', 'gå [imellom|mellom|blant]'), false);
+  assert.equal(same('holde til gode', 'holde til gode (med)'), false);
+  assert.equal(same('holde til gode (med)', 'holde til gode (med)'), true);
+});

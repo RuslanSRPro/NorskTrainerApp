@@ -18,9 +18,12 @@ export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
       // C-1203-02: NAOB writes optional letters inside a word as like(så) = like / likeså. Only a parenthesis attached to
       // the word and closing it is expanded; a separate optional word «gode (med)» stays as written, and the rule that
       // every card variant must be covered is unchanged (the expansion is applied to both sides).
+      // C-1204-03: the optional letters can also open or sit inside the word: (i)mellom = mellom / imellom,
+      // (strids)luren = luren / stridsluren (queries 957/958: stryke (i)gjennom, gå (i)mellom, blåse i (strids)luren
+      // were refused). A whole word in parentheses «(med)» still stays as written.
       const choices = token.split('/').flatMap(c => {
-        const m = /^([^()]+)\(([^()]+)\)$/.exec(c);
-        return m ? [m[1], m[1] + m[2]] : [c];
+        const m = /^([^()]*)\(([^()]+)\)([^()]*)$/.exec(c);
+        return m && (m[1] + m[3]) ? [m[1] + m[3], m[1] + m[2] + m[3]] : [c];
       });
       if (choices.some(x => !x) || variants.length * choices.length > 32) return [];
       variants = variants.flatMap(prefix => choices.map(choice => (prefix + ' ' + choice).trim()));
