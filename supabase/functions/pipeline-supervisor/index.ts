@@ -14,6 +14,9 @@ import { enrichmentPageStep, enrichmentWorkerPageLimit, evaluateEnrichmentPage }
 import { isFunctionWordItem, isGateReviewItem, isSurfaceProbeItem } from '../_shared/d10-review-decisions.ts';
 // D10 27.10.2026 (agreed, speed): several steps per tick
 import { continueAfterStep, waitInsideTickMs } from '../_shared/d10-supervisor-tick.ts';
+// C-1204-02: infrastructure failures wait instead of burning attempts and skipping work
+import { clearInfraWait, INFRA_WAIT_LIMIT_MS, INFRA_WAIT_SINCE_KEY, INFRA_WAIT_STEP_KEY, INFRA_WAIT_UNTIL_KEY,
+  isInfraFailure, isInfraText, planInfraWait } from '../_shared/d10-supervisor-infra-wait.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -32,6 +35,10 @@ const corsHeaders = {
 };
 
 const MAX_JOBS_PER_TICK = 3;
+// C-1204-02 (agreed 04.12.2026): analysis jobs form a queue in creation order (get_active_pipeline_jobs).
+// Only this many jobs are active at once; the others wait. A job that waits for the infrastructure keeps its
+// place, so the jobs behind it wait too and add no load. Parallel work inside a job is unchanged.
+const MAX_ACTIVE_ANALYSIS_JOBS = 1;
 const LOCK_STALE_SECONDS = 60;
 const WORKER_TIMEOUT_MS = 45000;
 const BATCH_LIMIT = 3;
@@ -184,6 +191,16 @@ const ORCHESTRATOR_LIGHT_KEY = '__d10_orchestrator_light_v2__';
 const ORCHESTRATOR_SKIPPED_KEY = '__d10_orchestrator_skipped_v2__';
 // C-1201-15: the orchestrator stage was skipped but items wait for promotion -> one more orchestrator round
 const ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY = '__d10_orchestrator_reroute_after_skip_v1__';
+// C-1204-02 (agreed 04.12.2026): the light mode and the skipped orchestrator stage are no longer set (the keys above
+// are only read for older jobs). An infrastructure failure waits (d10-supervisor-infra-wait.ts). When the
+// orchestrator cannot finish (permanent error, 3 non-infrastructure failures, or the infrastructure wait limit),
+// the stage is marked exhausted, the job goes on with what is promoted and every item that missed the step is
+// listed in review_items (HOMOGRAPH_CHECK_NOT_DONE in stage 1, FAMILY_NOT_ADDED_OR_INCOMPLETE in stage 2).
+const ORCHESTRATOR_EXHAUSTED_STAGE1_KEY = '__d10_orchestrator_exhausted_stage1_v1__';
+const ORCHESTRATOR_EXHAUSTED_STAGE2_KEY = '__d10_orchestrator_exhausted_stage2_v1__';
+// C-1204-02: the auditor may send unpromoted items back to the orchestrator at most this many times per job.
+const AUDIT_REROUTE_COUNT_KEY = '__d10_audit_reroute_count_v1__';
+const MAX_AUDIT_REROUTES = 2;
 // D10 14.11.2026 (C-1114-03, decided 13.11 / 14.11): a job runs in TWO stages. Stage 1 — the words and expressions
 // of the request and their homonyms (the family step is deferred); stage 2 — family 360 of the stage-1 words
 // (Ordbøkene + NAOB, from this analysis' cache) and the synonym targets of the stage-1 items (C-1114-05,
@@ -219,6 +236,10 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
   const familySkipped = offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1;
   const orchestratorLight = offsets[ORCHESTRATOR_LIGHT_KEY] === 1;
   const orchestratorSkipped = offsets[ORCHESTRATOR_SKIPPED_KEY] === 1;
+  const stage1Light = offsets.stage1_orchestrator_light_mode === 1;
+  const stage1Skipped = offsets.stage1_orchestrator_skipped === 1;
+  const stage1Exhausted = offsets[ORCHESTRATOR_EXHAUSTED_STAGE1_KEY] === 1;
+  const stage2Exhausted = offsets[ORCHESTRATOR_EXHAUSTED_STAGE2_KEY] === 1;
   const auditSkipped = keysWithPrefix(offsets, AUDIT_SKIPPED_PREFIX);
   const formsMissing = missingOfficialForms(offsets);
   const summary: Record<string, unknown> = {
@@ -227,6 +248,11 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
     enrichment_skipped_pages: skippedPages,
     pre_admission_skipped_pages: skippedAdmissionPages,
     family_injection_skipped: familySkipped,
+    stage1_orchestrator_light_mode: stage1Light,
+    stage1_orchestrator_skipped: stage1Skipped,
+    stage2_family_injection_skipped: offsets[STAGE2_KEY] === 1 && (familySkipped || stage2Exhausted),
+    stage1_orchestrator_exhausted: stage1Exhausted,
+    stage2_orchestrator_exhausted: stage2Exhausted,
     orchestrator_light_mode: orchestratorLight,
     orchestrator_skipped: orchestratorSkipped,
     audit_skipped_steps: auditSkipped,
@@ -237,7 +263,8 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
   const hasFailures = failedPageKeys.length > 0 || enrichmentItems.length > 0 ||
     promotionItems.length > 0 || skippedPages.length > 0 ||
     skippedAdmissionPages.length > 0 || familySkipped ||
-    orchestratorLight || orchestratorSkipped || auditSkipped.length > 0 || formsMissing.length > 0 ||
+    stage1Light || stage1Skipped || orchestratorLight || orchestratorSkipped || stage1Exhausted || stage2Exhausted ||
+    auditSkipped.length > 0 || formsMissing.length > 0 ||
     Boolean(enrichment.error) || Boolean(promotion.error);
   const counts = [
     enrichmentItems.length ? `${enrichmentItems.length} enrichment items failed` : '',
@@ -245,7 +272,11 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
     promotionItems.length ? `${promotionItems.length} items could not be promoted` : '',
     skippedPages.length ? `${skippedPages.length} enrichment pages skipped` : '',
     skippedAdmissionPages.length ? `${skippedAdmissionPages.length} admission pages skipped` : '',
-    familySkipped ? 'family injection skipped' : '',
+    stage1Light ? 'stage 1: orchestrator used light mode' : '',
+    stage1Skipped ? 'stage 1: orchestrator skipped' : '',
+    stage1Exhausted ? 'stage 1: orchestrator could not finish (homograph / NAOB division checks listed per word)' : '',
+    stage2Exhausted ? 'stage 2: family injection skipped or not completed (roots listed per word)' : '',
+    familySkipped ? (offsets[STAGE2_KEY] === 1 ? 'stage 2: family injection skipped' : 'family injection skipped') : '',
     orchestratorLight ? 'orchestrator ran without family and homograph steps' : '',
     orchestratorSkipped ? 'orchestrator stage skipped' : '',
     auditSkipped.length ? `audit steps skipped: ${auditSkipped.join(', ')}` : '',
@@ -258,7 +289,7 @@ async function jobFailureReport(jobId: string, offsets: Record<string, number>) 
 // split into "for review" (a reason from _shared/d10-review-decisions.ts) and
 // real blockers. Function words (rejected by design) are neither. A gate item
 // this read cannot see, or a read error, counts as a blocker (fail closed).
-type ReviewEntry = { kind: 'gate' | 'translation'; item_id?: string; lexeme_id?: string;
+type ReviewEntry = { kind: 'gate' | 'translation' | 'orchestrator'; item_id?: string; lexeme_id?: string;
   word: string | null; pos: string | null; code: string };
 
 async function gateReviewSplit(jobId: string, admissionBlocked: number):
@@ -347,7 +378,8 @@ async function finishJobWithProblems(
 ): Promise<Record<string, unknown>> {
   const report = await jobFailureReport(jobId, state.enrichment_offsets);
   const gate = await gateReviewSplit(jobId, 0);
-  const reviewItems = [...gate.review, ...(await markedReviewEntries(jobId))];
+  const reviewItems = [...gate.review, ...(await markedReviewEntries(jobId)),
+    ...(await orchestratorReviewEntries(jobId, state.enrichment_offsets))];
   const updated = await updateJobStatus(jobId, 'completed', {
     ...report.summary,
     ...extra,
@@ -373,36 +405,91 @@ async function finishJobWithProblems(
     completed_with_problems: true, problem_message: report.message, ...extra };
 }
 
-// D10 12.11.2026 (D10_job_continuity_v2): the orchestrator failed its attempts.
-// First retry in light mode; if light mode fails too, skip the stage.
-async function escalateOrchestrator(
+// C-1204-02 (agreed 04.12.2026, replaces the light mode and the skipped stage of D10_job_continuity_v2):
+// the orchestrator cannot finish this stage. Mark the stage exhausted, go on with what is promoted;
+// the final report lists every item that missed the step (orchestratorReviewEntries).
+async function exhaustOrchestrator(
   jobId: string,
   state: SupervisorState,
   reason: string,
 ): Promise<Record<string, unknown>> {
+  const stage2 = state.enrichment_offsets[STAGE2_KEY] === 1;
+  state.enrichment_offsets[stage2 ? ORCHESTRATOR_EXHAUSTED_STAGE2_KEY : ORCHESTRATOR_EXHAUSTED_STAGE1_KEY] = 1;
   delete state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY];
-  if (state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] !== 1) {
-    state.enrichment_offsets[ORCHESTRATOR_LIGHT_KEY] = 1;
-    state.last_error = `orchestrator failed, retrying without family and homograph steps: ${reason.slice(0, 1500)}`;
-    await saveState(state);
-    return { job_id: jobId, stage: state.stage, step: 'job-orchestrator/light-mode',
-      classification: 'retryable_error', detail: state.last_error };
-  }
-  return await skipOrchestratorStage(jobId, state, reason);
+  clearInfraWait(state.enrichment_offsets);
+  state.stage = 'enrichment';
+  state.last_error = `orchestrator could not finish stage ${stage2 ? 2 : 1}, job continues with promoted items: ${reason.slice(0, 1500)}`;
+  await saveState(state);
+  return { job_id: jobId, stage: state.stage, step: 'job-orchestrator/exhausted',
+    classification: 'success', orchestrator_exhausted_stage: stage2 ? 2 : 1, detail: state.last_error };
 }
 
-async function skipOrchestratorStage(
+// C-1204-02: an infrastructure failure of a step: wait with a growing pause, attempts are not counted.
+// Returns null when the wait limit is reached; the caller then gives up on the step (per-item report).
+async function infraWait(
   jobId: string,
   state: SupervisorState,
+  step: string,
   reason: string,
-): Promise<Record<string, unknown>> {
-  state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] = 1;
-  delete state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY];
-  state.stage = 'enrichment';
-  state.last_error = `orchestrator stage skipped, job continues with promoted items: ${reason.slice(0, 1500)}`;
+): Promise<Record<string, unknown> | null> {
+  const plan = planInfraWait(state.enrichment_offsets, Date.now(), INFRA_WAIT_LIMIT_MS);
+  if (plan.kind === 'limit_reached') {
+    console.warn('[infra-wait] limit reached', jobId, step, plan.waitedMs);
+    return null;
+  }
+  state.enrichment_offsets[INFRA_WAIT_SINCE_KEY] = plan.sinceMs;
+  state.enrichment_offsets[INFRA_WAIT_STEP_KEY] = plan.step;
+  state.enrichment_offsets[INFRA_WAIT_UNTIL_KEY] = plan.untilMs;
+  state.last_error = `infrastructure wait ${plan.step} (${step}), next try ${new Date(plan.untilMs).toISOString()}: ${reason.slice(0, 1200)}`;
   await saveState(state);
-  return { job_id: jobId, stage: state.stage, step: 'job-orchestrator/skipped',
-    classification: 'success', detail: state.last_error };
+  return { job_id: jobId, stage: state.stage, step, classification: 'retryable_error', infra_wait: true,
+    retry_after_cooldown: true, retry_at: new Date(plan.untilMs).toISOString(), detail: state.last_error };
+}
+
+// C-1204-02: what an exhausted orchestrator stage left undone, per word (review_items of the job).
+async function orchestratorReviewEntries(jobId: string, offsets: Record<string, number>): Promise<ReviewEntry[]> {
+  const entries: ReviewEntry[] = [];
+  if (offsets[ORCHESTRATOR_EXHAUSTED_STAGE1_KEY] === 1) {
+    const { data, error } = await supabase.rpc('d10_homograph_candidates_for_job_v1', { p_job_id: jobId, p_limit: 200 });
+    if (error) {
+      entries.push({ kind: 'orchestrator', word: null, pos: null, code: 'HOMOGRAPH_CHECK_LIST_READ_FAILED' });
+    } else {
+      const seen = new Set<string>();
+      for (const row of (Array.isArray(data) ? data : []) as any[]) {
+        const id = String(row?.main_lexeme_id ?? '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        entries.push({ kind: 'orchestrator', lexeme_id: id, word: row?.lemma ?? null, pos: row?.pos ?? null,
+          code: 'HOMOGRAPH_CHECK_NOT_DONE' });
+      }
+      // NAOB division (cards II/III of nouns without an Ordbøkene article) has no per-word list yet
+      entries.push({ kind: 'orchestrator', word: null, pos: null, code: 'NAOB_DIVISION_NOT_CHECKED' });
+    }
+  }
+  if (offsets[ORCHESTRATOR_EXHAUSTED_STAGE2_KEY] === 1 || (offsets[STAGE2_KEY] === 1 && offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1)) {
+    const stage2Started = Number(offsets[STAGE2_STARTED_KEY] ?? 0);
+    const { data, error } = await supabase.from('lexeme_processing_items')
+      .select('lexeme_id, normalized_lemma, pos, created_at, result_summary')
+      .eq('job_id', jobId).not('lexeme_id', 'is', null).limit(2000);
+    if (error) {
+      entries.push({ kind: 'orchestrator', word: null, pos: null, code: 'FAMILY_ROOT_LIST_READ_FAILED' });
+    } else {
+      const seen = new Set<string>();
+      for (const row of (data ?? []) as any[]) {
+        const created = Date.parse(String(row?.created_at ?? ''));
+        // stage-1 words are the family roots: items created before stage 2 started, not expressions
+        if (stage2Started > 0 && Number.isFinite(created) && created >= stage2Started) continue;
+        if (row?.pos === 'expression') continue;
+        if (row?.result_summary?.match_strategy === 'lexeme360_family_injection') continue;
+        const id = String(row.lexeme_id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        entries.push({ kind: 'orchestrator', lexeme_id: id, word: row?.normalized_lemma ?? null, pos: row?.pos ?? null,
+          code: 'FAMILY_NOT_ADDED_OR_INCOMPLETE' });
+      }
+    }
+  }
+  return entries;
 }
 
 
@@ -1090,8 +1177,7 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
   // C-1122-11: stage 2 already ran -> seal legacy state, never append resolver answers
   if (state.enrichment_offsets[STAGE2_KEY] === 1) return await stage2ResolverHold(jobId, state);
   // C-1114-09 (decided 14.11: no synonym child jobs from a text analysis): stage 2 runs in the failure modes too
-  // (family step failed 3 times / light orchestrator): the family step stays off (skip_family_injection), the
-  // synonyms are processed in the job
+  // Stage 2 gets its own orchestrator budget; synonyms stay in the same job.
   const { data: jobRow, error: jobError } = await supabase.from('lexeme_processing_jobs')
     .select('input_type').eq('id', jobId).maybeSingle();
   if (jobError) {
@@ -1149,6 +1235,14 @@ async function startStage2IfDue(jobId: string, state: SupervisorState, reason: s
   state.enrichment_offsets[STAGE2_KEY] = 1;
   if (!synonymsFailure) state.enrichment_offsets[STAGE2_SCOPE_FROZEN_KEY] = 1;
   state.enrichment_offsets[STAGE2_STARTED_KEY] = Date.now();
+  const offsets = state.enrichment_offsets;
+  if (offsets[ORCHESTRATOR_LIGHT_KEY]) offsets.stage1_orchestrator_light_mode = 1;
+  if (offsets[ORCHESTRATOR_SKIPPED_KEY] || offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY]) offsets.stage1_orchestrator_skipped = 1;
+  delete offsets[ORCHESTRATOR_LIGHT_KEY];
+  delete offsets[ORCHESTRATOR_SKIPPED_KEY];
+  delete offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY];
+  delete offsets[ORCHESTRATOR_RETRY_KEY];
+  clearInfraWait(offsets); // C-1204-02: stage 2 starts with its own wait budget
   resetChainsForStage2(state);
   await saveState(state);
   return { job_id: jobId, stage: state.stage, step: 'stage2-start', classification: 'success',
@@ -1164,8 +1258,32 @@ async function checkpointSourceWait(jobId:string,state:SupervisorState,data:any)
     retry_after_cooldown:data.reason==='source_quota',retry_at:data.retry_at??null};
 }
 
+// C-1204-02: jobs that started this step inside an infrastructure wait; a successful step ends the wait.
+const infraWaitActive = new Set<string>();
+
 async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
+  infraWaitActive.delete(jobId);
+  const result = await processOneStepInner(jobId);
+  if (infraWaitActive.has(jobId) && result?.classification === 'success' && result?.infra_wait !== true) {
+    try {
+      const fresh = await loadState(jobId);
+      if (clearInfraWait(fresh.enrichment_offsets)) await saveState(fresh);
+    } catch (clearError) {
+      console.warn('[infra-wait] clear failed', jobId, safeStringify(clearError));
+    }
+  }
+  infraWaitActive.delete(jobId);
+  return result;
+}
+
+async function processOneStepInner(jobId: string): Promise<Record<string, unknown>> {
   const state = await loadState(jobId);
+  const infraUntil = state.enrichment_offsets[INFRA_WAIT_UNTIL_KEY] ?? 0;
+  if (infraUntil > Date.now()) {
+    return { job_id: jobId, stage: state.stage, classification: 'success', retry_after_cooldown: true,
+      infra_wait: true, retry_at: new Date(infraUntil).toISOString() };
+  }
+  if (state.enrichment_offsets[INFRA_WAIT_SINCE_KEY] !== undefined) infraWaitActive.add(jobId);
   const sourceWait = state.enrichment_offsets.__source_wait_until_ms_v1 ?? 0;
   if (sourceWait > Date.now()) return {job_id:jobId,stage:state.stage,classification:'success',retry_after_cooldown:true,source_deferred:true,retry_at:new Date(sourceWait).toISOString()};
   delete state.enrichment_offsets.__source_wait_until_ms_v1;
@@ -1197,17 +1315,24 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
     const classification = classifyWorkerResult(result);
 
     if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
-      return await escalateOrchestrator(jobId, state, safeStringify(result.data ?? result.network_error));
+      return await exhaustOrchestrator(jobId, state, safeStringify(result.data ?? result.network_error));
     }
 
     if (classification === 'retryable_error') {
+      const failure = safeStringify(result.data ?? result.network_error);
+      // C-1204-02: the infrastructure does not answer -> wait, the attempt is not counted
+      if (isInfraFailure(result)) {
+        const waiting = await infraWait(jobId, state, 'job-orchestrator', failure);
+        if (waiting) return waiting;
+        return await exhaustOrchestrator(jobId, state, `infrastructure wait limit reached: ${failure}`);
+      }
       const attempts = (state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY] ?? 0) + 1;
       state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY] = attempts;
-      state.last_error = safeStringify(result.data ?? result.network_error);
+      state.last_error = failure;
       await saveState(state);
 
       if (attempts >= MAX_ORCHESTRATOR_ATTEMPTS) {
-        return await escalateOrchestrator(jobId, state, state.last_error ?? 'orchestrator failed');
+        return await exhaustOrchestrator(jobId, state, state.last_error ?? 'orchestrator failed');
       }
 
       return {
@@ -1267,6 +1392,12 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
 
     if (orchestratorIncomplete) {
       if (firstJobResult?.family_injection_error) {
+        // C-1204-02: an infrastructure failure of the family step waits, the attempt is not counted
+        if (isInfraText(safeStringify(firstJobResult.family_injection_error))) {
+          const waiting = await infraWait(jobId, state, 'job-orchestrator/family-injection',
+            safeStringify(firstJobResult.family_injection_error));
+          if (waiting) return waiting;
+        }
         // Family injection failed: retry it; after 3 failures continue the
         // job without new family members (listed in the final report).
         const failures = (state.enrichment_offsets[FAMILY_INJECTION_FAILURE_KEY] ?? 0) + 1;
@@ -1332,7 +1463,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
         }
         // The stalled page could not be closed: skip the orchestrator stage
         // (D10_job_continuity_v2); the unpromoted items are listed as problems.
-        return await skipOrchestratorStage(jobId, state,
+        return await exhaustOrchestrator(jobId, state,
           `promotion page made no progress with ${Number(firstJobResult?.promotion_remaining ?? 0)} items remaining; closing it failed: ${safeStringify(closeError ?? closed)}`);
       }
       state.last_error = null;
@@ -1541,10 +1672,16 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       // as skipped. Item-level errors never reach this branch: the worker
       // records them in the ledger (single source calls per item, aggregate
       // calls shrink their batch on retry down to single items).
+      const reason = `${verdict.reason}; ${safeStringify(result.data ?? result.network_error).slice(0, 1500)}`;
+      // C-1204-02: the infrastructure does not answer -> wait, the page attempt is not counted
+      if (isInfraFailure(result)) {
+        const waiting = await infraWait(jobId, state, `enrichment[${chain}]`, reason);
+        if (waiting) return waiting;
+        return await skipEnrichmentPage(`infrastructure wait limit reached: ${reason}`);
+      }
       const prior = state.enrichment_offsets[pageRetryKey] ?? 0;
       const attempts = prior + 1;
       state.enrichment_offsets[pageRetryKey] = attempts;
-      const reason = `${verdict.reason}; ${safeStringify(result.data ?? result.network_error).slice(0, 1500)}`;
       if (enrichmentPageStep(verdict, prior, MAX_NETWORK_PAGE_ATTEMPTS) === 'skip_page') {
         return await skipEnrichmentPage(`${attempts} page attempts failed: ${reason}`);
       }
@@ -1731,6 +1868,13 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       });
     }
 
+    if (classification === 'retryable_error' && isInfraFailure(result)) {
+      // C-1204-02: the infrastructure does not answer -> wait, the audit attempt is not counted
+      const waiting = await infraWait(jobId, state, 'job-completion-auditor',
+        safeStringify(result.data ?? result.network_error));
+      if (waiting) return waiting;
+    }
+
     if (classification === 'retryable_error') {
       const key = auditRetryKey('completion', state.audit_offset);
       const attempts = (state.enrichment_offsets[key] ?? 0) + 1;
@@ -1779,13 +1923,17 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       // C-1201-15: after a skipped orchestrator stage (HTTP 500 of the promotion, job 5bd9b367) items left in
       // source checks get ONE more orchestrator round; if it is skipped again, the job finishes with them listed
       // as not processed (get_job_problem_items_v2) and their count in the summary.
-      const rerouteAfterSkip = unpromotedRemaining > 0 && state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] === 1 &&
-        state.enrichment_offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY] !== 1;
-      if (rerouteAfterSkip) {
-        state.enrichment_offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY] = 1;
+      // C-1204-02: at most MAX_AUDIT_REROUTES returns per job (replaces the one round after a skipped stage);
+      // the exhausted mark of the current stage is lifted so the orchestrator gets a new chance in that round.
+      // Older jobs: a skipped stage already used its one round.
+      const reroutesDone = state.enrichment_offsets[ORCHESTRATOR_REROUTE_AFTER_SKIP_KEY] === 1
+        ? MAX_AUDIT_REROUTES : Number(state.enrichment_offsets[AUDIT_REROUTE_COUNT_KEY] ?? 0);
+      const legacySkipped = state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] === 1 && reroutesDone >= MAX_AUDIT_REROUTES;
+      if (unpromotedRemaining > 0 && reroutesDone < MAX_AUDIT_REROUTES && !legacySkipped) {
+        state.enrichment_offsets[AUDIT_REROUTE_COUNT_KEY] = reroutesDone + 1;
+        delete state.enrichment_offsets[state.enrichment_offsets[STAGE2_KEY] === 1
+          ? ORCHESTRATOR_EXHAUSTED_STAGE2_KEY : ORCHESTRATOR_EXHAUSTED_STAGE1_KEY];
         delete state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY];
-      }
-      if (unpromotedRemaining > 0 && state.enrichment_offsets[ORCHESTRATOR_SKIPPED_KEY] !== 1) {
         // recalculate_job_progress can mark the job done while source-check
         // items are still waiting for promotion. Keep it discoverable by cron.
         const resumed = await updateJobStatus(jobId, 'processing');
@@ -2151,11 +2299,13 @@ serve(async (req) => {
 
       const candidateIds = (candidateJobs ?? []).map((j: any) => j.id as string);
 
-      jobIds = candidateIds.slice(0, MAX_JOBS_PER_TICK);
+      // C-1204-02: queue - the oldest active job(s) only; the rest wait in creation order
+      jobIds = candidateIds.slice(0, Math.min(MAX_ACTIVE_ANALYSIS_JOBS, MAX_JOBS_PER_TICK));
 
       debugInfo = {
         candidates_found: candidateIds.length,
         selected_for_this_tick: jobIds.length,
+        queued: Math.max(0, candidateIds.length - jobIds.length),
       };
     }
 
