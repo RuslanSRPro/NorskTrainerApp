@@ -742,6 +742,7 @@ async function updateJobStatus(
   jobId: string,
   status: string,
   summaryPatch?: Record<string, unknown>,
+  completionPhase: 'final' | 'provisional' = 'final',
 ): Promise<boolean> {
   if (status === 'completed' || status === 'needs_manual_review') {
     await drainLexeme360Queue(jobId);
@@ -791,9 +792,9 @@ async function updateJobStatus(
 
   // D10 25.10.2026 (agreed): content versioning "after" (translations, forms,
   // examples) when the job ends; only changed parts, change_type
-  // 'content_version'. Repeating it for the same job replaces its rows.
+  // 'content_version'. Defer this comparison until the final status has been saved.
   // Never breaks the job: an error is only logged.
-  if (status === 'completed' || status === 'needs_manual_review') {
+  if (completionPhase === 'final' && (status === 'completed' || status === 'needs_manual_review')) {
     try {
       const { data, error: versionError } = await supabase.rpc('d10_log_job_content_changes_v1', { p_job_id: jobId });
       if (versionError) console.warn('[content-versioning] log failed', jobId, safeStringify(versionError));
@@ -918,7 +919,7 @@ async function finalizeWithCompletionEnforcement(
   // provisionally terminal, while supervisor state deliberately stays on
   // `audit`. Package 3A read-side still refuses to expose `completed` unless
   // the same completion contract evaluates learner_ready=true.
-  const terminalPrepared = await updateJobStatus(jobId, 'completed');
+  const terminalPrepared = await updateJobStatus(jobId, 'completed', undefined, 'provisional');
 
   if (!terminalPrepared) {
     state.last_error = 'completion contract gate could not prepare terminal snapshot';
