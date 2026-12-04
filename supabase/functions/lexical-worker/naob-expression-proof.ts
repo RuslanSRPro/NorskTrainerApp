@@ -15,6 +15,23 @@ export async function naobSearchOrEmpty(search: (url: string) => Promise<string>
   catch (e) { if (e instanceof Error && /^HTTP 404$/.test(e.message)) return ''; throw e; }
 }
 
+// C-1204-04 (query 960: all 15 failed NAOB expression checks since 02.12 were NAOB_EXPRESSION_CANDIDATES_AMBIGUOUS -
+// "gå igjennom", "ta noe for seg", "se for seg", "være stemt for" ...): more than 4 candidate articles made the check
+// fail after 3 identical attempts, and a failed check was then read as "not in the dictionary". The candidates are now
+// ordered - the slugs already bound to this expression first, then the article of its head word (gå_1 for
+// "gå igjennom"), then the rest - and the first MAX_NAOB_PROOF_SLUGS are proved by their own anchored unit as before.
+// Candidates past the limit are not read; when none of the read ones proves the expression the normal NAOB check runs.
+export const MAX_NAOB_PROOF_SLUGS = 4;
+export function orderNaobProofSlugs(slugs: Iterable<string>, knownSlugs: readonly string[], expression: string,
+  max = MAX_NAOB_PROOF_SLUGS): { slugs: string[]; skipped: string[] } {
+  const head = expression.trim().replace(/^å\s+/i, '').split(/\s+/)[0]?.toLowerCase() ?? '';
+  const known = new Set(knownSlugs);
+  const rank = (slug: string) => known.has(slug) ? 0 : slug.toLowerCase().replace(/_\d+$/, '') === head ? 1 : 2;
+  const all = [...new Set(slugs)].map((slug, index) => ({ slug, index }))
+    .sort((a, b) => rank(a.slug) - rank(b.slug) || a.index - b.index).map((x) => x.slug);
+  return { slugs: all.slice(0, max), skipped: all.slice(max) };
+}
+
 export async function refreshNaobExpressionProof(db: any, expression: string, jobId: string, knownSlugs: string[] = [], parentSearch: (url:string)=>Promise<string> = fetchText) {
   const { data: job, error: jobError } = await db.from('lexeme_processing_jobs')
     .select('created_at').eq('id', jobId).single();
@@ -38,7 +55,11 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
     const candidates=own.length?own:listing.entries.length<=4?listing.entries.filter(e=>['verb','adjektiv'].includes(e.pos??'')):[];
     for(const entry of candidates) slugs.add(entry.slug);
   }
-  if (slugs.size > 4) throw new Error('NAOB_EXPRESSION_CANDIDATES_AMBIGUOUS');
+  // C-1204-04: no longer a failure; the most relevant candidates are read (see orderNaobProofSlugs)
+  const ordered = orderNaobProofSlugs(slugs, knownSlugs, expression);
+  if (ordered.skipped.length) console.warn('[naob-proof] candidates past the limit not read', expression, ordered.skipped);
+  slugs.clear();
+  for (const slug of ordered.slugs) slugs.add(slug);
   const records: any[] = [];
   const usage: ExpressionUsageRecord[] = [];
   for (const slug of slugs) {
