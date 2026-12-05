@@ -1,4 +1,4 @@
-import { analysisInputEntries, isUnitAuditInput, expressionInputKey } from '../../services/analysisInput';
+import { analysisInputEntries, isUnitAuditInput, expressionInputKey, analysisUnitQuery } from '../../services/analysisInput';
 // app/(tabs)/reading.tsx — themed version
 // Logic identical to original. Colours driven by useTheme().
 // Semantic status colours (learned=green, in_base=yellow, unknown=red) stay fixed —
@@ -1093,12 +1093,27 @@ export default function ReadingScreen() {
       if (!isUnitAuditInput(wordQuery, exactExpression)) {
         await runAnalysis("pwa");return;
       }
-      const queries=Array.from(new Set(analysisInputEntries(wordQuery).map(v=>normalizeToken(v)).filter(Boolean)));
+      const queries:string[]=[];
+      const prefetched=new Map<string,any[]>();
+      for(const entry of analysisInputEntries(wordQuery)){
+        const full=analysisUnitQuery(entry,true);
+        let knownExpression=false;
+        if(/^(en|ei|et)\s+\S+$/u.test(full)){
+          const matches=await searchWordWithForms(full);
+          knownExpression=matches.some((item:any)=>
+            String(item.pos??item.category??item.type??'').toLowerCase()==='expression'&&
+            [item.lemma,item.word,item.display_form].some(value=>
+              typeof value==='string'&&expressionInputKey(value)===full));
+          if(matches.length)prefetched.set(analysisUnitQuery(entry,knownExpression),matches);
+        }
+        const query=analysisUnitQuery(entry,knownExpression);
+        if(query&&!queries.includes(query))queries.push(query);
+      }
       if(!queries.length){setWordSearchMessage(tr("enter_word_to_check"));return;}
       setWordLoading(true);setWordSearchMessage("");setSelectedWord(null);setWordMatches([]);setPreviewWord(null);
       const found:any[]=[];let firstUnknown:string|null=null;
       for(const query of queries){
-        const items=await searchWordWithForms(query);
+        const items=prefetched.get(query)??await searchWordWithForms(query);
         if(items.length){
           found.push(...items.map((item:any)=>({...item,learned:false,ua:item.ua||"",en:item.en||"",category:item.type||item.category||"",searchQuery:query})));
         }else if(!firstUnknown){firstUnknown=query;}
