@@ -8,7 +8,7 @@ import { usableExpressionCheck } from './source-check-state.ts';
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
-import { needsNaobReferenceGlosses, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
+import { needsNaobReferenceGlosses, naobExpressionReferences, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions } from './expression-ai.ts';
@@ -1559,6 +1559,20 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
       .ilike('expression_lemma', alternatePattern).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
     if (alternateError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + alternateError.message);
     naobReferenceGlosses.push(...(alternateRefs ?? []));
+    // A reference can name another complete expression, e.g. en sterk en -> en sterk/skarp en.
+    // Resolve only explicit references of this unit, one hop, against exact cached target headings.
+    const expressionReferences = naobExpressionReferences({ ...data, naob_reference_glosses: naobReferenceGlosses });
+    if (expressionReferences.length) {
+      const { data: targets, error: targetError } = await supabase.from('naob_expression_glosses')
+        .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
+        .in('expression_lemma', expressionReferences.map(ref => ref.target_form))
+        .eq('gloss_type', 'direct').is('stale_at', null).limit(40);
+      if (targetError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + targetError.message);
+      for (const target of targets ?? []) {
+        const reference = expressionReferences.find(ref => ref.target_form === target.expression_lemma);
+        if (reference) naobReferenceGlosses.push({ ...target, resolved_reference: reference });
+      }
+    }
     // Follow only explicit local references; the context builder still checks the whole expression.
     const slugs = [...new Set((Array.isArray(data.raw_sources?.glosses) ? data.raw_sources.glosses : [])
       .filter((g: any) => g.type === 'reference')

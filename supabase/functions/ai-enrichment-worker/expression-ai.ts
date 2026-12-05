@@ -1,10 +1,11 @@
 import { exampleTargetError, exampleTargetEvidence, targetHighlightError, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { highlightReview } from '../_shared/example-highlights.ts';
+import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
 import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
-export const EXPRESSION_POLICY = 'd10_expression_quality_v2';
+export const EXPRESSION_POLICY = EXPRESSION_SEMANTIC_REVIEW_VERSION;
 const model = 'gpt-6-luna';
 async function call(prompt: string, schema: Record<string, unknown>, name: string): Promise<any> {
   const key = Deno.env.get('OPENAI_API_KEY');
@@ -81,6 +82,10 @@ the kept equivalents themselves (meaning_uk, meaning_en, natural_uk stay true wh
 Use ONLY the expression's own supplied definitions, usage labels and source examples.
 Check Ukrainian and English meanings SEPARATELY, natural Ukrainian (reject literal calques),
 the Norwegian example's attested sense, its Ukrainian translation, and exact highlights.
+When no_definition is true, independently identify the fixed expression or speech-act meaning before judging the
+proposal. An ordinary sentence containing the same words does not demonstrate the fixed expression's meaning.
+The proposed example and agreement between English and Ukrainian are not evidence for that meaning.
+If the fixed meaning is uncertain, reject both equivalents instead of confirming a plausible literal interpretation.
 overført means figurative: a translation of the component verb is not an idiomatic equivalent.
 Do not trust the proposed English equivalent or previous AI notes as evidence for Ukrainian.
 When a gloss says act/choose wrongly, literal physical grasping is a different meaning.
@@ -101,6 +106,9 @@ equivalents per language, both must be standard uses of the whole expression, it
 together, and the example must illustrate the first one.
 C-1119-01: the highlights follow ONLY the HIGHLIGHT RULE above. Empty UK highlights are allowed only
 for an implicit equivalent (e.g. omitted copula). Reject uncertainty. Check requested fields only;
+Inflected realizations count as the target. Compare the proposed exact fragments with the actual example, not only
+with the lemma: never claim that a word is omitted if its inflected realization is already inside a selected fragment.
+For figurative expressions the example must demonstrate the attested figurative meaning, not merely a literal event.
 set unrequested checks true. Return target_realized and form_supported separately; do not copy a target/form/highlight failure into semantic or translation flags. Code combines these independent checks. Return one verdict per ref with a concrete rejection reason.
 C-1121-15: highlights is independent. A highlight error must never set example_sense, example_translation, meaning_uk, meaning_en or natural_uk false.
 C-1119-02: meaning_uk, meaning_en and natural_uk judge ONLY the equivalents (translation_ua / translation_en), never the
@@ -144,6 +152,9 @@ Respect figurative, rare and other usage labels. Do not translate components lit
 Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
 Use exact source examples when suitable. Previous rejected proposals are not evidence.
 Use previous_rejection as reviewer feedback: repair the identified semantic error instead of repeating it; the fresh answer is reviewed independently.
+For an expression without a supplied definition, use its established fixed or speech-act meaning. A plausible ordinary
+sentence with the same words is not evidence for that meaning. If you cannot distinguish them confidently, return the
+existing refusal format. For a figurative source sense, make the example illustrate that figurative use.
 Return the highlights of each example as exact unique substrings (word boundaries) by the HIGHLIGHT RULE below.
 Empty UK array is allowed for an implicit counterpart. Never insert highlighting brackets into the example.
 ${HIGHLIGHT_RULE}

@@ -3088,3 +3088,6 @@ M237: proven duplicate publication reuses the canonical ID on first and repeated
 - `family_injection_skipped` не учитывал исчерпанный оркестратор этапа 2 (замечание проверки) → `familyReportFlags` для обоих полей.
 - Тест c1201-15: №1 передаёт настоящий `clearInfraWait`, №4 — правило 2 возвратов, новый — оба поля в 4 сценариях (было 4/6, стало 7/7).
   Патч 963, коммит `838b781`, выложен pipeline-supervisor.
+
+## 05.12.2026 C-1205-01
+M251-M253: explicit NAOB expression references; semantic review v3; correction of incomplete example audit. 25 tests pass. Server deployment pending. See decisions/C-1205-01-adjective-family-quality.md.

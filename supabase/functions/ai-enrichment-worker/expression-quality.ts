@@ -35,6 +35,7 @@ export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
   return targets.length > 0 && targets.every(target => source.has(target));
 }
 export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
+export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v3';
 export const NO_DEFINITION_STATUS = 'ai_reviewed_no_definition';
 export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for this expression (no_definition). ' +
   'Use only its well-known, standard meaning as a fixed Norwegian expression; if unsure, return empty fields.';
@@ -110,13 +111,32 @@ export function needsNaobReferenceGlosses(row: any): boolean {
 // C-1119-03: the usable explanations among row.naob_reference_glosses (rows of naob_expression_glosses:
 // naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label): direct, exactly this expression,
 // not itself a «se …» reference, duplicates once; unlabelled first; at most 4.
+export function naobExpressionReferences(row: any): Array<{ source_form: string; target_form: string }> {
+  const raw = Array.isArray(row?.raw_sources?.glosses) ? row.raw_sources.glosses : [];
+  const cached = Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [];
+  const out: Array<{ source_form: string; target_form: string }> = [];
+  for (const g of [...raw, ...cached]) {
+    const source = g.naob_form ?? g.expression_lemma;
+    const text = String(g.gloss ?? g.gloss_text ?? '').trim();
+    const target = text.match(/^se\s+(.+?)\s*$/iu)?.[1];
+    if (!target || !sameNaobExpression(source, row?.lemma) || !/[\s/]/u.test(target)) continue;
+    if (!out.some(r => norm(r.target_form) === norm(target))) out.push({ source_form: source, target_form: target });
+  }
+  return out.slice(0, 4);
+}
+
 export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> {
   const list = Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [];
   const seen = new Set<string>();
   const out: Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> = [];
   for (const g of list) {
     const gloss = typeof g?.gloss_text === 'string' ? g.gloss_text.trim() : '';
-    if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || !sameNaobExpression(g.expression_lemma, row?.lemma) ||
+    const exact = sameNaobExpression(g.expression_lemma, row?.lemma);
+    const viaReference = naobExpressionReferences(row).some(ref =>
+      g.resolved_reference?.target_form === ref.target_form &&
+      g.resolved_reference?.source_form === ref.source_form &&
+      sameNaobExpression(g.expression_lemma, ref.target_form));
+    if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || (!exact && !viaReference) ||
         typeof g.naob_slug !== 'string' || !g.naob_slug.trim() || seen.has(norm(gloss))) continue;
     seen.add(norm(gloss));
     out.push({ slug: g.naob_slug, anchor_id: g.anchor_id ?? null, gloss,
@@ -260,6 +280,9 @@ export function expressionContext(row: any): string {
       'This unit is attested only by the exact source usage (2 stars), not by an own definition.',
       'Translate only the meaning established by these source examples/citations; do not substitute a guessed common meaning.',
       'If these contexts do not establish one reliable equivalent, return empty fields. Independently review both equivalents and example pair.']});
+  if (!definitions.length && naobExpressionReferences(row).length) {
+    throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: unresolved expression reference');
+  }
   if (!definitions.length) {
     // D10 09.11.2026 (agreed, NAOB 2): a dictionary confirmed this expression
     // as a whole unit, but neither Ordbøkene nor NAOB (also after following
@@ -415,6 +438,7 @@ export function currentExpressionEvidence(row: any, id: string, currentContext?:
   if (e?.expression_review_version !== EXPRESSION_REVIEW_VERSION || e?.expression_binding?.expression_id !== id) return false;
   // D10 09.11.2026: a "≈" result is redone once the expression has its own explanation
   if (e?.source?.no_definition === true && currentContext) {
+    if (e.review?.policy_version !== EXPRESSION_SEMANTIC_REVIEW_VERSION) return false;
     try { if (JSON.parse(currentContext)?.no_definition !== true) return false; } catch { /* keep */ }
   }
   try {
