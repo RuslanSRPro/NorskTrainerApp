@@ -444,11 +444,8 @@ export function Lexeme360Carousel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedItems, levels, myLevel, showAbove, highlightId]);
 
-  // ФИКС: автоскролл к highlightId при первом появлении данных.
-  // getItemLayout уже есть в FlatList ниже, поэтому scrollToIndex надёжен
-  // без задержки на измерение layout. Хук расположен ДО условного return
-  // ниже — обязательное требование Rules of Hooks (хуки нельзя вызывать
-  // после условного выхода).
+  // Level filtering can replace the list before the scheduled frame runs.
+  // Cancel that frame on replacement/unmount and use the known card offset.
   useEffect(() => {
     if (!highlightId || visibleItems.length === 0) return;
 
@@ -456,10 +453,11 @@ export function Lexeme360Carousel({
     if (targetIndex < 0) return;
 
     setIndex(targetIndex);
-    requestAnimationFrame(() => {
-      listRef.current?.scrollToIndex({ index: targetIndex, animated: false });
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset: targetIndex * SNAP, animated: false });
     });
-  }, [highlightId, visibleItems]);
+    return () => cancelAnimationFrame(frame);
+  }, [highlightId, visibleItems, SNAP]);
 
   // D10 30.10.2026 (point 5): tell the parent which card is in view
   useEffect(() => {
