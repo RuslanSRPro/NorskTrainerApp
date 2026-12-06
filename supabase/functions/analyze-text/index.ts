@@ -38,6 +38,9 @@ import {
 // D10 07.11.2026 (agreed, D10_analysis_skip_since_v1): skip cards fully
 // processed by a text analysis since the configured date.
 import { collectSkipIds, skippedWords, splitSkipped } from '../_shared/d10-analysis-skip.ts';
+// C-1206-04 (D74): the job composition in one transaction; temporary errors of the intake retried
+import { buildIntakeRows, requestKeyOf } from './intake-rows.ts';
+import { withRetryBudget, withTransientRetry } from '../_shared/transient-retry.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -102,7 +105,8 @@ async function fetchAllRows<T = any>(
 
   while (true) {
     const to = from + pageSize - 1;
-    const { data, error } = await queryFactory(from, to);
+    // C-1206-04: a temporary error of one page is retried, not the end of the analysis
+    const { data, error } = await withTransientRetry(() => queryFactory(from, to));
 
     if (error) throw error;
 
@@ -641,9 +645,10 @@ function loadSurfaceCandidatesV2(
   const cached = cache.get(key);
   if (cached) return cached;
   const request = (async () => {
-    const { data, error } = await supabase.rpc('resolve_surface_form_v2', {
+    // C-1206-04: a temporary error of the lookup is retried (before: one failed lookup failed the whole analysis)
+    const { data, error } = await withTransientRetry(() => supabase.rpc('resolve_surface_form_v2', {
       p_surface_form: String(surfaceForm),
-    });
+    }));
     if (error) throw error;
     return (Array.isArray(data) ? data : [])
       .filter((row: any) => row?.lexeme_id && row?.lemma) as SurfaceCandidateV2[];
@@ -929,270 +934,9 @@ function dedupePlannedItems(items: PlannedItem[]): PlannedItem[] {
   return result;
 }
 
-async function insertSourceChecksBatch(
-  jobId: string,
-  rows: Array<{
-    itemId: string;
-    lexemeId: string | null;
-    query: string;
-    surfaceForm: string;
-    queryType: 'expression' | 'token';
-  }>,
-) {
-  const sourceRows = rows.flatMap((row) =>
-    SOURCES.map((source) => ({
-      job_id: jobId,
-      item_id: row.itemId,
-      lexeme_id: row.lexemeId,
-      source,
-      stage: 'lemma',
-      query: row.query,
-      surface_form: row.surfaceForm,
-      query_type: row.queryType,
-      status: 'pending',
-      attempt_count: 0,
-      max_attempts: 3,
-      evidence: {},
-      urls: [],
-      verification_version: 1,
-    }))
-  );
+// C-1206-04: insertItems / insertSourceChecksBatch / queueSkippedItemsForEnrichment (one request per item, the checks
+// at the end) are replaced by public.d10_create_analysis_job_v1 (intake-rows.ts): the composition in one transaction.
 
-  if (!sourceRows.length) return;
-
-  const { error } = await supabase
-    .from('lexeme_source_checks')
-    .insert(sourceRows);
-
-  if (error) throw error;
-}
-
-async function queueSkippedItemsForEnrichment(
-  entries: Array<{ kind: 'lexeme' | 'expression'; id: string }>,
-) {
-  if (!entries.length) return;
-
-  const uniqueLexemeIds = [
-    ...new Set(
-      entries.filter((e) => e.kind === 'lexeme').map((e) => e.id),
-    ),
-  ];
-  const uniqueExpressionIds = [
-    ...new Set(
-      entries.filter((e) => e.kind === 'expression').map((e) => e.id),
-    ),
-  ];
-
-  if (uniqueLexemeIds.length > 0) {
-    const { error: lexemeEnrichmentError } = await supabase
-      .from('lexeme_semantic_enrichment')
-      .upsert(
-        uniqueLexemeIds.map((lexeme_id) => ({
-          lexeme_id,
-          status: 'pending',
-          updated_at: new Date().toISOString(),
-        })),
-        { onConflict: 'lexeme_id' },
-      );
-
-    if (lexemeEnrichmentError) {
-      console.error(
-        '[SKIP-VERIFIED ENRICHMENT QUEUE] lexeme upsert failed:',
-        lexemeEnrichmentError,
-      );
-    }
-  }
-
-  if (uniqueExpressionIds.length > 0) {
-    const { error: expressionEnrichmentError } = await supabase
-      .from('expression_semantic_enrichment')
-      .upsert(
-        uniqueExpressionIds.map((expression_id) => ({
-          expression_id,
-          status: 'pending',
-          updated_at: new Date().toISOString(),
-        })),
-        { onConflict: 'expression_id' },
-      );
-
-    if (expressionEnrichmentError) {
-      console.error(
-        '[SKIP-VERIFIED ENRICHMENT QUEUE] expression upsert failed:',
-        expressionEnrichmentError,
-      );
-    }
-  }
-}
-
-async function insertItems(jobId: string, items: PlannedItem[]) {
-  let expressionItems = 0;
-  let tokenItems = 0;
-  let lexeme360NetworkItems = 0;
-  let generatedExpressionCandidates = 0;
-  let skippedAlreadyVerified = 0;
-  let homonymRechecksForced = 0;
-  let surfaceProbeItems = 0;
-
-  const sourceCheckRows: Array<{
-    itemId: string;
-    lexemeId: string | null;
-    query: string;
-    surfaceForm: string;
-    queryType: 'expression' | 'token';
-  }> = [];
-
-  const enrichmentQueue: Array<{ kind: 'lexeme' | 'expression'; id: string }> = [];
-
-  for (const item of items) {
-    // D10 27.10.2026 (agreed): a surface probe waits at its own stage without
-    // source checks; job-orchestrator asks Ordbøkene once and either splits
-    // it into part-of-speech items (normal path) or closes it.
-    if (item.match_strategy === SURFACE_PROBE_STRATEGY) {
-      const { error: probeError } = await supabase
-        .from('lexeme_processing_items')
-        .insert({
-          job_id: jobId,
-          expression_id: null,
-          lexeme_id: null,
-          raw_input: item.raw_input,
-          normalized_input: item.normalized_input,
-          normalized_lemma: item.normalized_lemma,
-          surface_form: item.surface_form,
-          pos: null,
-          match_type: 'token',
-          status: 'pending',
-          current_stage: SURFACE_PROBE_STAGE,
-          attempt_count: 0,
-          max_attempts: 3,
-          result_summary: {
-            ingestion_version: INGESTION_VERSION,
-            token_start: item.token_start,
-            token_end: item.token_end,
-            usage_context: (item as any).usage_context ?? null,
-            match_strategy: SURFACE_PROBE_STRATEGY,
-            probe_version: 'd10_surface_probe_v1',
-          },
-        });
-      if (probeError) throw probeError;
-      tokenItems++;
-      surfaceProbeItems++;
-      continue;
-    }
-
-    const skip = Boolean((item as any).skip_source_checks);
-    const isExpressionPath = item.match_type === 'expression';
-
-    const { data, error } = await supabase
-      .from('lexeme_processing_items')
-      .insert({
-        job_id: jobId,
-        expression_id: item.expression_id,
-        lexeme_id:
-          skip && !isExpressionPath ? (item.resolved?.lexeme_id ?? null) : null,
-        raw_input: item.raw_input,
-        normalized_input: item.normalized_input,
-        normalized_lemma: item.normalized_lemma,
-        surface_form: item.surface_form,
-        pos: item.pos,
-        match_type: item.match_type,
-        status: skip ? 'done' : 'pending',
-        current_stage: skip ? 'semantic_audit' : 'source_checks',
-        attempt_count: 0,
-        max_attempts: 3,
-        result_summary: {
-          ingestion_version: INGESTION_VERSION,
-          token_start: item.token_start,
-          token_end: item.token_end,
-          usage_context: (item as any).usage_context ?? null,
-          expression_subtype: item.expression_subtype ?? null,
-          verification_status: (item as any).verification_status ?? null,
-          match_strategy: item.match_strategy ?? null,
-          compound_normalized: item.compound_normalized ?? null,
-          network_root_lemma: item.network_root_lemma ?? null,
-          resolved_lexeme_id: item.resolved?.lexeme_id ?? null,
-          resolved_lemma: item.resolved?.lemma ?? null,
-          resolved_pos: item.resolved?.pos ?? null,
-          resolved_form_type: item.resolved?.form_type ?? null,
-          resolved_confidence: item.resolved?.confidence ?? null,
-          resolved_source: item.resolved?.source ?? null,
-          resolved_features:
-            item.resolved?.grammatical_features ?? null,
-          ...(skip
-            ? {
-                promotion_status: 'already_verified_skip',
-                promotion_version: 'ingestion_skip_already_verified_v1',
-              }
-            : {}),
-          ...((item as any)._homonym_recheck_forced
-            ? {
-                homonym_recheck_forced: true,
-                homonym_recheck_version: 'homonym_recheck_v1',
-              }
-            : {}),
-        },
-      })
-      .select('id')
-      .single();
-
-    if (error) throw error;
-
-    if (item.match_type === 'expression') {
-      expressionItems++;
-    } else {
-      tokenItems++;
-    }
-
-    if (item.match_strategy === 'lexeme360_network_candidate') {
-      lexeme360NetworkItems++;
-    }
-
-    if (item.match_strategy === 'candidate_generator') {
-      generatedExpressionCandidates++;
-    }
-
-    if ((item as any)._homonym_recheck_forced) {
-      homonymRechecksForced++;
-    }
-
-    if (skip) {
-      skippedAlreadyVerified++;
-
-      if (isExpressionPath && item.expression_id) {
-        enrichmentQueue.push({ kind: 'expression', id: item.expression_id });
-      } else if (!isExpressionPath && item.resolved?.lexeme_id) {
-        enrichmentQueue.push({ kind: 'lexeme', id: item.resolved.lexeme_id });
-      }
-
-      continue;
-    }
-
-    const verificationQuery =
-      item.match_type === 'expression'
-        ? item.normalized_lemma
-        : (item.normalized_lemma || item.normalized_input);
-
-    sourceCheckRows.push({
-      itemId: data.id,
-      lexemeId: item.resolved?.lexeme_id ?? null,
-      query: verificationQuery,
-      surfaceForm: item.surface_form,
-      queryType: item.match_type,
-    });
-  }
-
-  await insertSourceChecksBatch(jobId, sourceCheckRows);
-  await queueSkippedItemsForEnrichment(enrichmentQueue);
-
-  return {
-    expressionItems,
-    tokenItems,
-    lexeme360NetworkItems,
-    generatedExpressionCandidates,
-    skippedAlreadyVerified,
-    homonymRechecksForced,
-    surfaceProbeItems,
-  };
-}
 
 async function triggerOrchestrator(jobId: string) {
   const response = await fetch(
@@ -1226,7 +970,8 @@ async function triggerOrchestrator(jobId: string) {
   return payload;
 }
 
-serve(withSupabase({ auth: 'user' }, async (req, context) => {
+// C-1206-04: all retries of temporary intake errors of one request share 10 s (transient-retry.ts)
+serve(withSupabase({ auth: 'user' }, (req, context) => withRetryBudget(10_000, async () => {
   try {
     const authenticatedUserId = context.userClaims?.id?.trim() ?? '';
 
@@ -1504,23 +1249,15 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
       );
     }
 
-    // Audit mode: the job is created only after planning succeeded, so a
-    // planning error no longer leaves an empty job behind.
-    const { data: jobId, error: jobError } = await supabase.rpc(
-      'create_empty_text_analysis_job',
-      {
-        p_text: text,
-        // Ownership is derived only from the verified session JWT.
-        // A caller-supplied user_id must never be trusted.
-        p_user_id: authenticatedUserId,
-        p_ingestion_version: INGESTION_VERSION,
-      },
-    );
-
-    if (jobError) throw jobError;
-
-    // Every expression also receives fresh job-scoped source checks.
-
+    // C-1206-04 (decided 06.12.2026, D74 «nothing is lost»): the job, ALL its items and their source checks are written
+    // by ONE call in one transaction (public.d10_create_analysis_job_v1): the whole composition or nothing - never a job
+    // with part of its items and no source checks (lost items, a job the orchestrator never starts). The job is still
+    // created only after planning succeeded. The request key of the app makes a repeated request (double tap, a retry
+    // after a lost answer) return the SAME job; without a key (older app) the call gets a key of its own, so the retry
+    // of this call below can never create a second job.
+    const requestKey = requestKeyOf(body.request_key) ?? `srv_${crypto.randomUUID()}`;
+    const { rows: intakeRows, counters } = buildIntakeRows(plannedItems, INGESTION_VERSION,
+      SURFACE_PROBE_STRATEGY, SURFACE_PROBE_STAGE);
     const {
       expressionItems,
       tokenItems,
@@ -1529,58 +1266,72 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
       skippedAlreadyVerified,
       homonymRechecksForced,
       surfaceProbeItems,
-    } = await insertItems(jobId, plannedItems);
+    } = counters;
+    const jobSummary = {
+      ingestion_version: INGESTION_VERSION,
+      total_items: plannedItems.length,
+      expression_items: expressionItems,
+      parser_expression_items: expressionItems,
+      token_items: tokenItems,
+      generated_expression_candidates: generatedExpressionCandidates,
+      candidate_catalog_bridge_matched: candidateBridgeResult.matched,
+      candidate_catalog_bridge_unmatched: candidateBridgeResult.unmatched,
+      lexeme360_network_items: lexeme360NetworkItems,
+      lexeme360_roots: lexeme360Network.roots,
+      lexeme360_candidates_found: lexeme360Network.candidates.length,
+      lexeme360_candidates_added: lexeme360Network.added,
+      source_checks_per_item: SOURCES.length,
+      skipped_already_verified: skippedAlreadyVerified,
+      homonym_rechecks_forced: homonymRechecksForced,
+      surface_probe_items: surfaceProbeItems,
+      ...skipSummary,
+      homonym_recheck_probability: 1,
+      isolated_mode: isolatedMode,
+      surface_resolver: true,
+      compound_normalization: true,
+      legacy_aligned_expression_parser: true,
+      legacy_expression_lexemes: true,
+      candidate_generator: true,
+      candidate_catalog_bridge: true,
+      expression_resolver: true,
+      resolved_expressions: expressionResolution.resolved,
+      unresolved_expressions: expressionResolution.unresolved,
+      strict_verified_expression_catalog: true,
+      lexeme360_network_enrichment: true,
+      lexeme360_root_fix: true,
+      raw_token_preservation: true,
+      batched_source_checks: true,
+      skip_already_verified_fix: true,
+      word_list_pos_dedup_fix: true,
+      homonym_recheck_fix: true,
+      paginated_loads_fix: true,
+    };
 
-    const { error: jobUpdateError } = await supabase
-      .from('lexeme_processing_jobs')
-      .update({
-        total_items: plannedItems.length,
-        summary: {
-          ingestion_version: INGESTION_VERSION,
-          total_items: plannedItems.length,
-          expression_items: expressionItems,
-          parser_expression_items: expressionItems,
-          token_items: tokenItems,
-          generated_expression_candidates: generatedExpressionCandidates,
-          candidate_catalog_bridge_matched: candidateBridgeResult.matched,
-          candidate_catalog_bridge_unmatched: candidateBridgeResult.unmatched,
-          lexeme360_network_items: lexeme360NetworkItems,
-          lexeme360_roots: lexeme360Network.roots,
-          lexeme360_candidates_found: lexeme360Network.candidates.length,
-          lexeme360_candidates_added: lexeme360Network.added,
-          source_checks_per_item: SOURCES.length,
-          skipped_already_verified: skippedAlreadyVerified,
-          homonym_rechecks_forced: homonymRechecksForced,
-          surface_probe_items: surfaceProbeItems,
-          ...skipSummary,
-          homonym_recheck_probability: 1,
-          isolated_mode: isolatedMode,
-          surface_resolver: true,
-          compound_normalization: true,
-          legacy_aligned_expression_parser: true,
-          legacy_expression_lexemes: true,
-          candidate_generator: true,
-          candidate_catalog_bridge: true,
-          expression_resolver: true,
-          resolved_expressions: expressionResolution.resolved,
-          unresolved_expressions: expressionResolution.unresolved,
-          strict_verified_expression_catalog: true,
-          lexeme360_network_enrichment: true,
-          lexeme360_root_fix: true,
-          raw_token_preservation: true,
-          batched_source_checks: true,
-          skip_already_verified_fix: true,
-          word_list_pos_dedup_fix: true,
-          homonym_recheck_fix: true,
-          paginated_loads_fix: true,
-        },
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
+    const { data: created, error: createError } = await withTransientRetry(() => supabase.rpc(
+      'd10_create_analysis_job_v1',
+      {
+        p_text: text,
+        // Ownership is derived only from the verified session JWT.
+        // A caller-supplied user_id must never be trusted.
+        p_user_id: authenticatedUserId,
+        p_ingestion_version: INGESTION_VERSION,
+        p_request_key: requestKey,
+        p_items: intakeRows,
+        p_summary: jobSummary,
+      },
+    ));
+    // C-1206-04: the same request key with another text / mode is an explicit conflict, never the other job
+    if (createError && /D10_REQUEST_KEY_(CONFLICT|OTHER_USER)/.test(String(createError.message ?? ''))) {
+      return Response.json({ ok: false, error: 'REQUEST_KEY_CONFLICT', message: String(createError.message) },
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    if (createError) throw createError;
+    const jobId = String((created as any)?.job_id ?? '');
+    if (!jobId) throw new Error('D10_CREATE_ANALYSIS_JOB_NO_ID');
+    // the same request again: the job exists and is already in the queue (pipeline-supervisor); not started twice
+    const reusedJob = (created as any)?.reused === true;
 
-    if (jobUpdateError) throw jobUpdateError;
-
-    EdgeRuntime.waitUntil(
+    if (!reusedJob) EdgeRuntime.waitUntil(
       triggerOrchestrator(jobId).catch((error) => {
         console.error(
           'Background job-orchestrator failed:',
@@ -1595,8 +1346,9 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
 
     const orchestratorResult = {
       queued: true,
-      mode: 'background',
+      mode: reusedJob ? 'existing_job' : 'background',
       job_id: jobId,
+      ...(reusedJob ? { reused_job: true } : {}),
     };
 
     const {
@@ -1675,4 +1427,4 @@ serve(withSupabase({ auth: 'user' }, async (req, context) => {
       },
     );
   }
-}));
+})));

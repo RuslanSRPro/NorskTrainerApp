@@ -1107,7 +1107,12 @@ export default function ReadingScreen() {
     setWordSearchMessage(found.length?tr("word_found"):tr("could_not_process_word"));
   }
 
+  // C-1206-04: one Check at a time - the button was disabled only after the first awaited search, so a double tap ran
+  // checkWord twice (two jobs of the same input, 13315e45 / 31294304)
+  const checkWordBusyRef=useRef(false);
   async function checkWord(){
+    if(checkWordBusyRef.current)return;
+    checkWordBusyRef.current=true;
     try{
       let exactExpression = false;
       if (!isUnitAuditInput(wordQuery) && !/[.!?;\r\n]/.test(wordQuery)) {
@@ -1181,7 +1186,7 @@ export default function ReadingScreen() {
         if(r?.preview){showPreview(r.preview,withEnglishNote(tr("new_word_review_preview"),[r.preview],lang));return;}
         setWordSearchMessage((r as any)?.message||tr("could_not_process_word"));
       }
-    }catch(err:any){setWordSearchMessage(errorText(err,lang));}finally{setWordLoading(false);}
+    }catch(err:any){setWordSearchMessage(errorText(err,lang));}finally{setWordLoading(false);checkWordBusyRef.current=false;}
   }
 
   // D10 25.10.2026 (agreed): a previewed word with several cards (other part of

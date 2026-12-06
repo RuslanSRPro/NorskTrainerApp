@@ -1522,6 +1522,18 @@ function networkError(action: 'preview' | 'send', cause: unknown): Error {
   return error;
 }
 
+// C-1206-04 (decided 06.12.2026, D74): one job per request. The same audit request (mode + word list + text) while it
+// is running is answered by the running call (a double tap created two jobs: 13315e45 / 31294304); its request key is
+// kept after a failure for 10 minutes, so pressing again after a lost answer gets the job the server already created
+// (public.d10_create_analysis_job_v1 returns it) instead of a second one. A success forgets the key: a later analysis
+// of the same text is a new job, as before.
+const ANALYZE_IN_FLIGHT = new Map<string, Promise<any>>();
+const ANALYZE_RETRY_KEYS = new Map<string, { key: string; at: number }>();
+const ANALYZE_RETRY_KEY_MS = 10 * 60 * 1000;
+function newAnalyzeRequestKey(): string {
+  return `app_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
 // audit: analyze-text writes every word of the text to the database (job).
 // read:  analyze-text returns the same analysis without writing anything.
 export async function analyzeTextViaGemini(
@@ -1531,6 +1543,23 @@ export async function analyzeTextViaGemini(
   const body: Record<string, unknown> = { text: textInput };
   if (options?.analysisMode) body.analysis_mode = options.analysisMode;
   if (options?.wordList) body.mode = 'word_list';
+  if ((options?.analysisMode ?? 'audit') !== 'audit') return invokeAnalyzeText(body);
+
+  const signature = `${options?.wordList ? 'list' : 'text'}|${textInput}`;
+  const running = ANALYZE_IN_FLIGHT.get(signature);
+  if (running) return running;
+  const kept = ANALYZE_RETRY_KEYS.get(signature);
+  const key = kept && Date.now() - kept.at < ANALYZE_RETRY_KEY_MS ? kept.key : newAnalyzeRequestKey();
+  body.request_key = key;
+  const call = invokeAnalyzeText(body)
+    .then((data) => { ANALYZE_RETRY_KEYS.delete(signature); return data; })
+    .catch((error) => { ANALYZE_RETRY_KEYS.set(signature, { key, at: Date.now() }); throw error; })
+    .finally(() => { ANALYZE_IN_FLIGHT.delete(signature); });
+  ANALYZE_IN_FLIGHT.set(signature, call);
+  return call;
+}
+
+async function invokeAnalyzeText(body: Record<string, unknown>): Promise<any> {
   const response = await supabase.functions.invoke('analyze-text', { body });
 
   if (response.error && isNetworkFailure(response.error)) throw networkError('send', response.error);
