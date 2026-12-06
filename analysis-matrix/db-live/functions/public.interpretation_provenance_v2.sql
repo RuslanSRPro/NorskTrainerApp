@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_family text
 CREATE OR REPLACE FUNCTION public.interpretation_provenance_v2(p_release_code text, p_family text)

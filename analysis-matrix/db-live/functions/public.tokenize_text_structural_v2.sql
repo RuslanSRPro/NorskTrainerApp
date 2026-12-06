@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text
 CREATE OR REPLACE FUNCTION public.tokenize_text_structural_v2(p_text text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_dry_run boolean, p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_family_backfill_job_v1(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 2000)

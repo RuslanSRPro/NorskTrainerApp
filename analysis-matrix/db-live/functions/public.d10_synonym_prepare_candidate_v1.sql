@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate_id uuid, p_dry_run boolean
 CREATE OR REPLACE FUNCTION public.d10_synonym_prepare_candidate_v1(p_candidate_id uuid, p_dry_run boolean DEFAULT false)
@@ -106,7 +106,7 @@ BEGIN
       SELECT coalesce(jsonb_object_agg(t.language_code, t.translation), '{}'::jsonb) INTO v_tr
       FROM public.get_canonical_lexeme_translations_v1(CASE WHEN v_card.card_lexeme IS NULL THEN '{}'::uuid[] ELSE ARRAY[v_card.card_lexeme] END) t;
       v_arts := CASE WHEN v_card.etype = 'expression'
-        THEN CASE WHEN v_card.expr_article ~ '^\d+$' THEN ARRAY[v_card.expr_article::bigint] ELSE '{}'::bigint[] END
+        THEN CASE WHEN v_card.expr_article ~ '^\\\\d+$' THEN ARRAY[v_card.expr_article::bigint] ELSE '{}'::bigint[] END
         ELSE public.d10_lexeme_article_ids_v1(v_card.eid) END;
       IF coalesce(array_length(v_arts, 1), 0) = 0 THEN v_arts := ARRAY[NULL::bigint]; END IF;
       FOREACH v_art IN ARRAY v_arts LOOP
@@ -135,7 +135,15 @@ BEGIN
           v_status := 'needs_manual_review'; v_reason := 'target_pos_unknown';
         -- the rule needs a card on the target side (its part of speech is known for sure)
         ELSIF v_card.etype = 'lexeme' AND v_src_pos IS NOT NULL
-              AND v_card.pos IN ('verb','noun','adjective','adverb') AND v_card.pos <> v_src_pos THEN
+              AND v_card.pos IN ('verb','noun','adjective','adverb') AND v_card.pos <> v_src_pos
+              -- C-1114-07 (decided 14.11): for an EXPRESSION source the guessed part of speech only removes cards of
+              -- another part of speech of a word that HAS a card of that part of speech (skje noun when skje verb
+              -- exists); otherwise the pair goes to the meaning check (translations, definitions, substitution)
+              AND (c.source_entity_type <> 'expression' OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(c.target_entity_ids) t2
+                JOIN public.lexemes l2 ON l2.id = (t2->>'id')::uuid
+                WHERE t2->>'entity_type' = 'lexeme' AND l2.pos = v_src_pos
+                  AND coalesce(l2.dictionary_status, 'active') <> 'excluded')) THEN
           v_status := 'rejected_rule'; v_reason := 'incompatible_part_of_speech';
         ELSIF coalesce(btrim(c.naob_gloss), '') = '' THEN
           v_status := 'needs_manual_review'; v_reason := 'no_source_gloss';

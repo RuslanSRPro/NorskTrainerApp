@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_comparison_id uuid
 CREATE OR REPLACE FUNCTION public.evaluate_grammar_shadow_v2_comparison_v2_2(p_comparison_id uuid)

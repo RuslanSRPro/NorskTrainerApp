@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_reason text
 CREATE OR REPLACE FUNCTION public.demote_runtime_release_v1(p_release_code text, p_reason text DEFAULT NULL::text)

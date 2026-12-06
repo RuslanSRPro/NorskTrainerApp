@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_expression_id uuid, p_translations jsonb, p_example jsonb
 CREATE OR REPLACE FUNCTION public.d10_publish_expression_enrichment_v2(p_expression_id uuid, p_translations jsonb, p_example jsonb)

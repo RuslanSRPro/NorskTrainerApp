@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: t text, i uuid
 CREATE OR REPLACE FUNCTION private.synonym_card_ready_v1(t text, i uuid)

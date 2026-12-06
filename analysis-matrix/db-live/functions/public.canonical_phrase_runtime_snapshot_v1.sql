@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_manifest_codes text[]
 CREATE OR REPLACE FUNCTION public.canonical_phrase_runtime_snapshot_v1(p_manifest_codes text[] DEFAULT ARRAY['ir.structural.adjective_phrase.adjective_head'::text, 'ir.structural.noun_phrase.noun_head'::text])

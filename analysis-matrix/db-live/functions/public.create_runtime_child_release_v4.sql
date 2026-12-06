@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_parent_code text, p_child_code text, p_engine_version text, p_purpose text, p_next_layer text, p_metadata_overrides jsonb
 CREATE OR REPLACE FUNCTION public.create_runtime_child_release_v4(p_parent_code text, p_child_code text, p_engine_version text, p_purpose text, p_next_layer text, p_metadata_overrides jsonb DEFAULT '{}'::jsonb)

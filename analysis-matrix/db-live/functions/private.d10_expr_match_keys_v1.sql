@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text
 CREATE OR REPLACE FUNCTION private.d10_expr_match_keys_v1(p_text text)
@@ -13,12 +13,12 @@ DECLARE
   k_without text;
 BEGIN
   IF p_text IS NULL THEN RETURN '{}'; END IF;
-  v := regexp_replace(lower(btrim(p_text)), '\s+', ' ', 'g');
+  v := regexp_replace(lower(btrim(p_text)), '\\s+', ' ', 'g');
   v := regexp_replace(v, '^å ', '');
-  v := regexp_replace(v, '\[([^]|]*)\|[^]]*\]', '\1', 'g');           -- [a|b] -> a
-  v := regexp_replace(v, '([[:alpha:]æøå]+)(/[[:alpha:]æøå]+)+', '\1', 'g'); -- a/b -> a
-  k_with := regexp_replace(replace(replace(v, '(', ''), ')', ''), '\s+', ' ', 'g');
-  k_without := regexp_replace(regexp_replace(v, '\([^)]*\)', ' ', 'g'), '\s+', ' ', 'g');
+  v := regexp_replace(v, '\\[([^]|]*)\\|[^]]*\\]', '\\1', 'g');           -- [a|b] -> a
+  v := regexp_replace(v, '([[:alpha:]æøå]+)(/[[:alpha:]æøå]+)+', '\\1', 'g'); -- a/b -> a
+  k_with := regexp_replace(replace(replace(v, '(', ''), ')', ''), '\\s+', ' ', 'g');
+  k_without := regexp_replace(regexp_replace(v, '\\([^)]*\\)', ' ', 'g'), '\\s+', ' ', 'g');
   RETURN ARRAY(
     SELECT DISTINCT (
       SELECT string_agg(CASE WHEN t.n > 1 AND length(t.w) > 3 AND t.w ~ 'a$'

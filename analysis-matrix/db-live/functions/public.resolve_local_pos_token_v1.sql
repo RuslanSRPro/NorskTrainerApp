@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_token jsonb, p_morph_resolution jsonb, p_external_evidence jsonb
 CREATE OR REPLACE FUNCTION public.resolve_local_pos_token_v1(p_token jsonb, p_morph_resolution jsonb DEFAULT '{}'::jsonb, p_external_evidence jsonb DEFAULT '[]'::jsonb)

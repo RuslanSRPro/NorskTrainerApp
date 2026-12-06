@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_capture_id uuid, p_input jsonb, p_output jsonb
 CREATE OR REPLACE FUNCTION public.r048m_store_structural_rpc_evidence_v1(p_capture_id uuid, p_input jsonb, p_output jsonb)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: at text, ai uuid, bt text, bi uuid
 CREATE OR REPLACE FUNCTION public.d10_refresh_synonym_sense_family_v1(at text, ai uuid, bt text, bi uuid)

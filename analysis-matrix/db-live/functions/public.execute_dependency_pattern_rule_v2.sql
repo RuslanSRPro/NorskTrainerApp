@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sentence jsonb, p_rule_id uuid
 CREATE OR REPLACE FUNCTION public.execute_dependency_pattern_rule_v2(p_sentence jsonb, p_rule_id uuid)

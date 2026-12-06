@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: expr_id uuid
 CREATE OR REPLACE FUNCTION public.recompute_expression_score(expr_id uuid)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_rows jsonb
 CREATE OR REPLACE FUNCTION public.d10_expr_category_eval_record_v1(p_rows jsonb)

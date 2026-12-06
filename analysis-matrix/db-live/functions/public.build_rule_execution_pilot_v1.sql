@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sentence jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.build_rule_execution_pilot_v1(p_sentence jsonb, p_release_code text)

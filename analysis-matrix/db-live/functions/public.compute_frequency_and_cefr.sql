@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lemma text, p_is_expression boolean
 CREATE OR REPLACE FUNCTION public.compute_frequency_and_cefr(p_lemma text, p_is_expression boolean)

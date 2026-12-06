@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_id uuid, p_status text, p_quality text, p_semantic_confidence text, p_review_status text, p_conflicts jsonb, p_audit_notes jsonb, p_source text, p_evidence jsonb, p_verification_confidence text, p_source_confidence text, p_form_confidence text, p_learning_confidence text
 CREATE OR REPLACE FUNCTION public.update_expression_semantic_audit_status(p_id uuid, p_status text, p_quality text, p_semantic_confidence text, p_review_status text, p_conflicts jsonb, p_audit_notes jsonb, p_source text, p_evidence jsonb, p_verification_confidence text DEFAULT NULL::text, p_source_confidence text DEFAULT NULL::text, p_form_confidence text DEFAULT NULL::text, p_learning_confidence text DEFAULT NULL::text)

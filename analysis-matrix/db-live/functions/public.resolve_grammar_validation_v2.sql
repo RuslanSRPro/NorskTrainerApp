@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.resolve_grammar_validation_v2(p_analysis jsonb, p_release_code text DEFAULT 'runtime-structural-v1.13'::text)

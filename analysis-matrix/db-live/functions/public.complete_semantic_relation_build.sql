@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_semantic_unit_id uuid
 CREATE OR REPLACE FUNCTION public.complete_semantic_relation_build(p_semantic_unit_id uuid)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_cursor text, p_limit integer, p_expected_snapshot_token text
 CREATE OR REPLACE FUNCTION public.get_completion_evidence_snapshot_v2(p_job_id uuid, p_cursor text DEFAULT NULL::text, p_limit integer DEFAULT 20, p_expected_snapshot_token text DEFAULT NULL::text)
@@ -6,6 +6,7 @@ CREATE OR REPLACE FUNCTION public.get_completion_evidence_snapshot_v2(p_job_id u
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'public', 'private'
+ SET work_mem TO '16MB'
 AS $function$
 DECLARE
   snapshot jsonb;
@@ -51,7 +52,7 @@ BEGIN
     AND i.status='done' AND i.current_stage='admission_gate'
     AND i.result_summary->>'promotion_status'='not_promoted'
     AND i.result_summary->>'admission_status'='rejected'
-    AND i.result_summary->>'admission_reason' LIKE 'surface\_probe\_%'
+    AND i.result_summary->>'admission_reason' LIKE 'surface\\_probe\\_%'
     AND i.result_summary->'admission_decision'->>'rule_type'='surface_probe';
   IF probe_count > 0 THEN
     snapshot := jsonb_set(snapshot,'{unresolved_items}',coalesce((

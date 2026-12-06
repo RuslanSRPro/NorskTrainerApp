@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_template_code text, p_release_code text
 CREATE OR REPLACE FUNCTION public.plan_scoped_manifest_batch_dry_run_v2(p_template_code text, p_release_code text DEFAULT 'runtime-structural-v1.33'::text)

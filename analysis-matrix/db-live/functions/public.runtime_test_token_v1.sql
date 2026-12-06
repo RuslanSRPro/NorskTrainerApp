@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_doc jsonb, p_surface text
 CREATE OR REPLACE FUNCTION public.runtime_test_token_v1(p_doc jsonb, p_surface text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text
 CREATE OR REPLACE FUNCTION public.segment_sentences_v1(p_text text)

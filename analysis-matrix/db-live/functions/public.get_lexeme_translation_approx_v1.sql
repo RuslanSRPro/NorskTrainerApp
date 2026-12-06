@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_ids uuid[]
 CREATE OR REPLACE FUNCTION public.get_lexeme_translation_approx_v1(p_lexeme_ids uuid[])
@@ -14,7 +14,8 @@ AS $function$
     AND t.language_code IN ('uk', 'en')
     AND t.source = 'ai_fallback'
     AND t.translation_type = 'primary'
-    AND t.enrichment_evidence->>'status' = 'ai_reviewed_no_article'
+    -- C-1116-09 (G7): or an old AI translation that today's review did not confirm (kept, marked unconfirmed)
+    AND (t.enrichment_evidence->>'status' = 'ai_reviewed_no_article' OR t.enrichment_evidence ? 'g7_unconfirmed')
     AND nullif(btrim(t.translation), '') IS NOT NULL
     AND NOT EXISTS (
       SELECT 1 FROM public.entity_translations o
@@ -34,7 +35,7 @@ AS $function$
     AND t.translation_type IN ('primary', 'expression_primary')
     AND t.enrichment_evidence->>'expression_review_version' = 'd10_expression_review_v2'
     AND t.enrichment_evidence->'review'->>'status' = 'accepted'
-    AND t.enrichment_evidence->>'status' = 'ai_reviewed_no_definition'
+    AND (t.enrichment_evidence->>'status' = 'ai_reviewed_no_definition' OR t.enrichment_evidence ? 'g7_unconfirmed')
     AND nullif(btrim(t.translation), '') IS NOT NULL
     AND NOT EXISTS (
       SELECT 1 FROM public.expression_catalog e2
@@ -45,6 +46,7 @@ AS $function$
         AND o.enrichment_evidence->>'expression_review_version' = 'd10_expression_review_v2'
         AND o.enrichment_evidence->'review'->>'status' = 'accepted'
         AND o.enrichment_evidence->>'status' IS DISTINCT FROM 'ai_reviewed_no_definition'
+        AND NOT (o.enrichment_evidence ? 'g7_unconfirmed')
         AND nullif(btrim(o.translation), '') IS NOT NULL
     );
 $function$

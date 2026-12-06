@@ -15,15 +15,20 @@ CREATE OR REPLACE FUNCTION public.promote_verification_results_for_job(p_job_id 
 AS $function$
 declare
   v_count integer := 0;
+  v_item_ids uuid[];
   v_run_id text := 'verification-v5-full-refresh';
 begin
+  -- C-1201-02: keep the exact promoted page for publication after the data-changing CTE finishes.
+  SELECT array_agg(page.id) INTO v_item_ids FROM (
+    SELECT i.id FROM public.lexeme_processing_items i
+    WHERE i.job_id=p_job_id AND i.current_stage='source_checks'
+    ORDER BY i.id LIMIT greatest(1,least(coalesce(p_limit,10),50))
+  ) page;
+  -- C-1201-11/12: a dictionary-confirmed expression item without a catalog row gets one now and takes the expression
+  -- branch below; the owner-rights public entry point (the promotion runs as service_role)
+  PERFORM public.d10_bind_orphan_expression_items_v1(p_job_id, v_item_ids);
   with selected_items as materialized (
-    select i.id
-    from public.lexeme_processing_items i
-    where i.job_id = p_job_id
-      and i.current_stage = 'source_checks'
-    order by i.id
-    limit greatest(1, least(coalesce(p_limit, 10), 50))
+    select unnest(coalesce(v_item_ids,'{}'::uuid[])) as id
   ),
 
   job_pos_siblings as materialized (
@@ -102,7 +107,7 @@ begin
       greatest(ss.check_best_rank,
         case when ss.official_article_count = 1 then 4 else 0 end) as best_rank,
       case when ss.official_article_count = 1 and
-        coalesce(ss.check_sources, '') !~ '(^|\+)Ordbokene(\+|$)'
+        coalesce(ss.check_sources, '') !~ '(^|\\+)Ordbokene(\\+|$)'
       then concat_ws('+', ss.check_sources, 'Ordbokene')
       else ss.check_sources end as source_verified,
       case when ss.official_article_count = 1 then
@@ -756,6 +761,7 @@ begin
     (select count(*) from family_unverified_items)
   into v_count;
 
+  PERFORM public.d10_publish_job_expression_cards_v1(p_job_id,coalesce(v_item_ids,'{}'::uuid[]));
   return v_count;
 end;
 $function$

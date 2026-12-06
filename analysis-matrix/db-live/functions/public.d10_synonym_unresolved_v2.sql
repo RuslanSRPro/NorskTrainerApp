@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer, p_offset integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_unresolved_v2(p_limit integer DEFAULT 300, p_offset integer DEFAULT 0)

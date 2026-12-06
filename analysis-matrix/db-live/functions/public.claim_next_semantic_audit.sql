@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer, p_job_id uuid
 CREATE OR REPLACE FUNCTION public.claim_next_semantic_audit(p_limit integer DEFAULT 20, p_job_id uuid DEFAULT NULL::uuid)

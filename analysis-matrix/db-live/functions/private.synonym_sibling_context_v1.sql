@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_article bigint, p_sense text
 CREATE OR REPLACE FUNCTION private.synonym_sibling_context_v1(p_article bigint, p_sense text)

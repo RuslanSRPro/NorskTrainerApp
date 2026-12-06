@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_ordbokene_status text, p_naob_status text
 CREATE OR REPLACE FUNCTION public.compute_expression_review_status(p_ordbokene_status text, p_naob_status text)

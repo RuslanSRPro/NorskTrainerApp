@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: input_root text
 CREATE OR REPLACE FUNCTION private.refresh_lexeme360_family_v1(input_root text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_array jsonb, p_item jsonb
 CREATE OR REPLACE FUNCTION public.construction_recognition_append_unique_v1(p_array jsonb, p_item jsonb)

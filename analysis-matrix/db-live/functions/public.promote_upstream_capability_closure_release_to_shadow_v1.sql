@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_comparator_batch uuid, p_release_code text
 CREATE OR REPLACE FUNCTION public.promote_upstream_capability_closure_release_to_shadow_v1(p_comparator_batch uuid, p_release_code text DEFAULT 'runtime-structural-v1.21'::text)

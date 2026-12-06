@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_apply boolean, p_expect integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_rerule_v1(p_apply boolean DEFAULT false, p_expect integer DEFAULT NULL::integer)

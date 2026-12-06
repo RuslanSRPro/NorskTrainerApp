@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pairs integer, p_calls_per_variant integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_shadow_start_v1(p_pairs integer, p_calls_per_variant integer)
@@ -18,7 +18,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'no_variants');
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_cfg.shadow_variants) v
-             WHERE coalesce(v->>'model', '') !~ '^(gemini-[0-9]+(\.[0-9]+)?-[a-z0-9.-]+|gpt-[0-9]+(\.[0-9]+)?(-[a-z0-9.-]+)?)$'
+             WHERE coalesce(v->>'model', '') !~ '^(gemini-[0-9]+(\\.[0-9]+)?-[a-z0-9.-]+|gpt-[0-9]+(\\.[0-9]+)?(-[a-z0-9.-]+)?)$'
                 OR (v ? 'thinking' AND jsonb_typeof(v->'thinking') <> 'null' AND v->>'thinking' NOT IN ('minimal', 'none', 'low', 'medium', 'high'))) THEN
     RETURN jsonb_build_object('ok', false, 'error', 'INVALID_VARIANT');
   END IF;

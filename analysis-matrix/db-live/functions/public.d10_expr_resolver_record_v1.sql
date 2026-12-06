@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_norm text, p_lease_token uuid, p_outcome text, p_data jsonb
 CREATE OR REPLACE FUNCTION public.d10_expr_resolver_record_v1(p_norm text, p_lease_token uuid, p_outcome text, p_data jsonb DEFAULT '{}'::jsonb)
@@ -37,7 +37,9 @@ BEGIN
         jsonb_build_object('status', 'resolved', 'at', now(), 'expression_id', p_data->>'expression_id')),
       updated_at = now()
     WHERE dispatch_status = 'awaiting_parent' AND origin_depth = 0 AND target_kind = v_kind
-      AND lower(btrim(target_text)) = p_norm;
+      AND lower(btrim(target_text)) = p_norm
+      -- C-1114-07: a candidate owned by stage 2 of a job waits for d10_job_stage2_pull_v1 (same job, no child job)
+      AND NOT (verification_evidence ?| ARRAY['stage2_job', 'stage2_unfinished']);  -- C-1114-09: parked too
     GET DIAGNOSTICS v_n = ROW_COUNT;
     v_dispatch := public.d10_synonym_dispatch_v1(NULL);
   ELSIF v_outcome = 'explanation' THEN

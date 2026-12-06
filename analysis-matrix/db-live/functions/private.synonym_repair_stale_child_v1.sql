@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer
 CREATE OR REPLACE FUNCTION private.synonym_repair_stale_child_v1(p_limit integer)

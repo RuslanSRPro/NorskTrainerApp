@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_code text, p_pass boolean, p_actual jsonb
 CREATE OR REPLACE FUNCTION public.golden_assertion_v1(p_code text, p_pass boolean, p_actual jsonb DEFAULT '{}'::jsonb)

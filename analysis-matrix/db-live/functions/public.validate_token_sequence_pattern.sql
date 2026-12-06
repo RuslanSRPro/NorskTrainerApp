@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pattern jsonb
 CREATE OR REPLACE FUNCTION public.validate_token_sequence_pattern(p_pattern jsonb)

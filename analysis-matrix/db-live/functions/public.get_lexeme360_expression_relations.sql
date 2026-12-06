@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.get_lexeme360_expression_relations(p_lexeme_id uuid)

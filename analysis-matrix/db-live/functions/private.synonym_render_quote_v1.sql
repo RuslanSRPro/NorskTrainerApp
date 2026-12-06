@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: q jsonb
 CREATE OR REPLACE FUNCTION private.synonym_render_quote_v1(q jsonb)

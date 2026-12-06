@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pattern_type text, p_pattern jsonb
 CREATE OR REPLACE FUNCTION public.validate_grammar_rule_pattern_v4(p_pattern_type text, p_pattern jsonb)

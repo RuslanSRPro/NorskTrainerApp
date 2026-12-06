@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_legacy_projection jsonb, p_shadow_projection jsonb
 CREATE OR REPLACE FUNCTION public.compare_grammar_shadow_v2(p_legacy_projection jsonb, p_shadow_projection jsonb)

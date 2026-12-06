@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_source text, p_query text, p_query_type text, p_status text, p_quality text, p_result_json jsonb, p_error_message text, p_ttl_hours integer, p_adapter_version text
 CREATE OR REPLACE FUNCTION public.save_source_lookup_cache(p_source text, p_query text, p_query_type text, p_status text, p_quality text DEFAULT NULL::text, p_result_json jsonb DEFAULT '{}'::jsonb, p_error_message text DEFAULT NULL::text, p_ttl_hours integer DEFAULT 168, p_adapter_version text DEFAULT 'legacy'::text)

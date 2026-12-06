@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_article_id bigint, p_text text
 CREATE OR REPLACE FUNCTION public.d10_synonym_sense_path_v1(p_article_id bigint, p_text text)

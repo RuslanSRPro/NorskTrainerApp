@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text
 CREATE OR REPLACE FUNCTION public.tokenize_text_simple(p_text text)
@@ -12,6 +12,6 @@ AS $function$
     normalize_text_match(
       regexp_replace(raw_token, '[.,!?;:()"«»]', '', 'g')
     ) as normalized_token
-  from regexp_split_to_table(coalesce(p_text, ''), '\s+') as raw_token
+  from regexp_split_to_table(coalesce(p_text, ''), '\\s+') as raw_token
   where trim(raw_token) <> '';
 $function$

@@ -38,16 +38,16 @@ begin
     -- а не как array||element (добавление одного элемента) — падает с
     -- "malformed array literal" на обычной строке без фигурных скобок.
     -- array_append() однозначен, такой неопределённости не даёт.
-    if v_segment ~ '\mverb\M' and not ('verb' = any(v_found)) then
+    if v_segment ~ '\\mverb\\M' and not ('verb' = any(v_found)) then
       v_found := array_append(v_found, 'verb');
     end if;
-    if v_segment ~ '\msubstantiv\M' and not ('noun' = any(v_found)) then
+    if v_segment ~ '\\msubstantiv\\M' and not ('noun' = any(v_found)) then
       v_found := array_append(v_found, 'noun');
     end if;
-    if v_segment ~ '\madjektiv\M' and not ('adjective' = any(v_found)) then
+    if v_segment ~ '\\madjektiv\\M' and not ('adjective' = any(v_found)) then
       v_found := array_append(v_found, 'adjective');
     end if;
-    if v_segment ~ '\madverb\M' and not ('adverb' = any(v_found)) then
+    if v_segment ~ '\\madverb\\M' and not ('adverb' = any(v_found)) then
       v_found := array_append(v_found, 'adverb');
     end if;
   end loop;
@@ -99,16 +99,16 @@ begin
   -- (brun, sky), что NAOB стабильно пишет "<лемма> <POS>" впритык —
   -- ищем именно эту пару, привязанную к КОНКРЕТНОЙ лемме, а не любое
   -- упоминание POS-слова где угодно на странице.
-  if v_preview ~ ('\m' || v_lemma_norm || '\s+verb\M') then
+  if v_preview ~ ('\\m' || v_lemma_norm || '\\s+verb\\M') then
     v_found := array_append(v_found, 'verb');
   end if;
-  if v_preview ~ ('\m' || v_lemma_norm || '\s+substantiv\M') then
+  if v_preview ~ ('\\m' || v_lemma_norm || '\\s+substantiv\\M') then
     v_found := array_append(v_found, 'noun');
   end if;
-  if v_preview ~ ('\m' || v_lemma_norm || '\s+adjektiv\M') then
+  if v_preview ~ ('\\m' || v_lemma_norm || '\\s+adjektiv\\M') then
     v_found := array_append(v_found, 'adjective');
   end if;
-  if v_preview ~ ('\m' || v_lemma_norm || '\s+adverb\M') then
+  if v_preview ~ ('\\m' || v_lemma_norm || '\\s+adverb\\M') then
     v_found := array_append(v_found, 'adverb');
   end if;
 

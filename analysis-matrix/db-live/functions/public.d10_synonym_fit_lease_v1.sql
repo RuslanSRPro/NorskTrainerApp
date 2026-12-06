@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_keys text[], p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_fit_lease_v1(p_keys text[], p_limit integer)

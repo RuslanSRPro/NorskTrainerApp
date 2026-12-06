@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_batch_id uuid
 CREATE OR REPLACE FUNCTION public.materialize_grammar_shadow_v2_evaluations_v2_2(p_batch_id uuid)

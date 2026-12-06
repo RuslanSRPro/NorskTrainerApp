@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_snapshot_id uuid, p_lemma text
 CREATE OR REPLACE FUNCTION private.authoritative_noun_articles_v2(p_snapshot_id uuid, p_lemma text)

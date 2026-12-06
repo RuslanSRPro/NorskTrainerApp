@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_tokens jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.build_structural_tokens_v140(p_tokens jsonb, p_release_code text DEFAULT 'runtime-structural-v1.37'::text)

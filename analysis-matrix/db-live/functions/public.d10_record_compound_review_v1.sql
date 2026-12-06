@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_reason text, p_candidates jsonb
 CREATE OR REPLACE FUNCTION public.d10_record_compound_review_v1(p_lexeme_id uuid, p_reason text, p_candidates jsonb)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_doc jsonb
 CREATE OR REPLACE FUNCTION public.apply_upstream_capability_closure_v1(p_doc jsonb)

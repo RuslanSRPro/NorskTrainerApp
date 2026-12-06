@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_head_lexeme_ids uuid[], p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.d10_publish_compound_head_forms_v1(p_lexeme_id uuid, p_head_lexeme_ids uuid[], p_evidence jsonb DEFAULT '{}'::jsonb)
@@ -63,7 +63,7 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM public.lexeme_form_display_v2 f,
       unnest(f.primary_values || f.alternative_values) v
-    WHERE f.lexeme_id = ANY (v_heads) AND v ~ '\s'
+    WHERE f.lexeme_id = ANY (v_heads) AND v ~ '\\s'
   ) THEN
     RAISE EXCEPTION USING errcode = '55000', message = 'HEAD_FORM_NOT_SINGLE_WORD';
   END IF;

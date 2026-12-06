@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_value text
 CREATE OR REPLACE FUNCTION public.normalize_text_unit(p_value text)
@@ -11,11 +11,11 @@ AS $function$
       regexp_replace(
         regexp_replace(
           lower(coalesce(p_value, '')),
-          '[\.,!\?;:"“”''«»\(\)\[\]\{\}]',
+          '[\\.,!\\?;:"“”''«»\\(\\)\\[\\]\\{\\}]',
           '',
           'g'
         ),
-        '\s+',
+        '\\s+',
         ' ',
         'g'
       )

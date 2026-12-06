@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lemma text, p_surface_form text, p_pos text, p_match_type text, p_verification_tier text
 CREATE OR REPLACE FUNCTION public.dictionary_admission_decision(p_lemma text, p_surface_form text DEFAULT NULL::text, p_pos text DEFAULT NULL::text, p_match_type text DEFAULT 'token'::text, p_verification_tier text DEFAULT NULL::text)
@@ -31,7 +31,7 @@ begin
   end if;
 
   -- Reject one-letter tokens by default.
-  if length(v_lemma) < 2 then
+  if length(v_lemma) < 2 and not public.d10_is_reference_pos_v1(p_pos) then
     return jsonb_build_object(
       'admit', false,
       'status', 'rejected',
@@ -84,6 +84,12 @@ begin
       'status', 'allowed',
       'reason', 'verified_expression'
     );
+  end if;
+
+  -- C-1201-04: these POS are reference units, not learning units. Registry vetoes above are preserved.
+  if public.d10_is_reference_pos_v1(p_pos) then
+    return jsonb_build_object('admit',true,'status','allowed','reason','function_word_reference',
+      'function_word_reference',true,'function_word_reason','function_word_pos_reference');
   end if;
 
   -- Main whitelist:

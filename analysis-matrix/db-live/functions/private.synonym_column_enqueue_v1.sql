@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_ids uuid[]
 CREATE OR REPLACE FUNCTION private.synonym_column_enqueue_v1(p_lexeme_ids uuid[])

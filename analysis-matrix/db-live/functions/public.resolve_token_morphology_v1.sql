@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_token jsonb, p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.resolve_token_morphology_v1(p_token jsonb, p_evidence jsonb DEFAULT '[]'::jsonb)

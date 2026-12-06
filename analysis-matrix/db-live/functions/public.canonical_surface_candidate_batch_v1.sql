@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_surfaces text[]
 CREATE OR REPLACE FUNCTION public.canonical_surface_candidate_batch_v1(p_surfaces text[])

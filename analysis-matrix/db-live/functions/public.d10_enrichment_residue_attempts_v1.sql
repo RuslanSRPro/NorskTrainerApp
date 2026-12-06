@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_chain text, p_item_ids uuid[]
 CREATE OR REPLACE FUNCTION public.d10_enrichment_residue_attempts_v1(p_job_id uuid, p_chain text, p_item_ids uuid[])

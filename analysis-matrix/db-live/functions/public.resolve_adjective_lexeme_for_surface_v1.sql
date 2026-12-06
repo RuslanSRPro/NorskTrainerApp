@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_surface text, p_selected_lemma text
 CREATE OR REPLACE FUNCTION public.resolve_adjective_lexeme_for_surface_v1(p_surface text, p_selected_lemma text DEFAULT NULL::text)

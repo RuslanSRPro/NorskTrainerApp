@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_exclude_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_synonym_dispatch_v1(p_exclude_job_id uuid DEFAULT NULL::uuid)
@@ -46,15 +46,20 @@ BEGIN
   -- (not finished, not the job that is just ending, started in the last 6 h so a lost job cannot block forever)
   -- count; a new child job is opened only while fewer than max_concurrent_jobs run. Targets that do not fit stay
   -- 'pending' and are dispatched by a later call (maintenance tick, end of a child job).
+  -- D10_synonym_active_by_stage_v1 (12.11.2026): "still running" = the supervisor has not finished the job. The item
+  -- recalculation sets status 'done' and finished_at as soon as all items are done, while the supervisor still runs
+  -- the enrichment chains - such a job was not counted and a second child job was opened (804908df + d5f060c0).
   SELECT count(*) INTO v_active FROM public.lexeme_processing_jobs j
-  WHERE j.input_type = 'synonym_candidate' AND j.finished_at IS NULL
-    AND coalesce(j.status, '') NOT IN ('completed', 'needs_manual_review', 'failed', 'cancelled', 'done', 'partial')
+  LEFT JOIN public.pipeline_supervisor_state s ON s.job_id = j.id
+  WHERE j.input_type = 'synonym_candidate'
+    AND coalesce(j.status, '') NOT IN ('completed', 'needs_manual_review', 'failed', 'cancelled')
+    AND coalesce(s.stage, '') NOT IN ('done', 'needs_manual_review')
     AND j.id IS DISTINCT FROM p_exclude_job_id AND j.created_at > now() - interval '6 hours';
 
   FOR v_target IN
     SELECT lower(btrim(c.target_text)) AS norm, c.target_kind AS kind, min(c.created_at) AS first_at
     FROM public.synonym_candidate_queue c
-    WHERE c.dispatch_status = 'pending' AND c.source_active AND c.origin_depth = 0
+    WHERE (c.dispatch_status = 'pending' AND NOT(coalesce(c.verification_evidence,'{}'::jsonb) ? 'stage2_unfinished')) AND c.source_active AND c.origin_depth = 0
       AND c.pipeline_version = v_cfg.pipeline_version AND c.target_kind IS NOT NULL
     GROUP BY 1, 2
     ORDER BY 3, 1
@@ -73,13 +78,13 @@ BEGIN
             AND c2.target_kind = v_target.kind
             AND (s2.stage IS NULL OR s2.stage NOT IN ('done','needs_manual_review'))
           ORDER BY c2.dispatched_at LIMIT 1) o
-    WHERE c.dispatch_status = 'pending' AND c.source_active AND c.origin_depth = 0
+    WHERE (c.dispatch_status = 'pending' AND NOT(coalesce(c.verification_evidence,'{}'::jsonb) ? 'stage2_unfinished')) AND c.source_active AND c.origin_depth = 0
       AND lower(btrim(c.target_text)) = v_target.norm AND c.target_kind = v_target.kind;
     IF FOUND THEN CONTINUE; END IF;
 
     -- D10_synonym_force_dispatch_v1: a target sent again by a text analysis is processed even when it is ready
     v_force := EXISTS (SELECT 1 FROM public.synonym_candidate_queue c
-      WHERE c.dispatch_status = 'pending' AND c.source_active AND c.origin_depth = 0
+      WHERE (c.dispatch_status = 'pending' AND NOT(coalesce(c.verification_evidence,'{}'::jsonb) ? 'stage2_unfinished')) AND c.source_active AND c.origin_depth = 0
         AND lower(btrim(c.target_text)) = v_target.norm AND c.target_kind = v_target.kind
         AND c.verification_evidence ? 'force_dispatch_job');
 
@@ -134,7 +139,7 @@ BEGIN
              count(*)
         INTO v_unready, v_known
       FROM public.lexemes l
-      WHERE lower(btrim(l.lemma)) = v_target.norm AND coalesce(l.homograph_key, '') = ''
+      WHERE lower(btrim(l.lemma)) = v_target.norm AND coalesce(l.dictionary_status,'active')='active' AND coalesce(l.homograph_key, '') = ''
         AND coalesce(l.pos, '') NOT IN ('', 'expression', 'unknown');
       IF v_known > 0 AND v_unready = 0 AND NOT v_force THEN
         UPDATE public.synonym_candidate_queue SET dispatch_status = 'skipped_ready',
@@ -170,24 +175,19 @@ BEGIN
       v_job := NULL;
       v_in_job := 0;
     END IF;
-    -- the child job is created with the first target that needs work
-    IF v_job IS NULL THEN
-      EXIT WHEN v_today >= v_cfg.daily_job_limit;
-      EXIT WHEN v_active >= v_cfg.max_concurrent_jobs;
-      v_today := v_today + 1;
-      v_active := v_active + 1;
-      SELECT j.user_id INTO v_user FROM public.synonym_candidate_queue c
-      JOIN public.lexeme_processing_jobs j ON j.id = c.source_job_id
-      WHERE c.dispatch_status = 'pending' AND lower(btrim(c.target_text)) = v_target.norm
-      ORDER BY c.created_at LIMIT 1;
-      INSERT INTO public.lexeme_processing_jobs (user_id, input_type, input_text, status,
-        total_items, done_items, partial_items, failed_items, skipped_items, summary, created_at, updated_at)
-      VALUES (v_user, 'synonym_candidate', '', 'pending', 0, 0, 0, 0, 0,
-        jsonb_build_object('created_by', 'd10_synonym_dispatch_v1', 'origin_type', 'synonym_candidate',
-          'origin_depth', 1, 'pipeline_version', v_cfg.pipeline_version,
-          'ingestion_version', 'd10_synonym_child_job_v1'), now(), now())
-      RETURNING id INTO v_job;
-    END IF;
+    -- C-1201-09 (decided 02.12.2026): no child jobs. A target that would need one is PARKED like the
+    -- unfinished synonyms of stage 2 (C-1114-09 / C-1122-11): manual run only (the app runs the words as an ordinary
+    -- analysis, d10_synonym_rerun_by_analysis_v1); visible in its job report and in the unresolved synonyms.
+    UPDATE public.synonym_candidate_queue c SET dispatch_status = 'not_dispatchable', stage1_status = 'needs_manual_review',
+      verification_evidence = coalesce(c.verification_evidence, '{}'::jsonb) || jsonb_build_object(
+        'stage2_unfinished', c.source_job_id, 'stage2_unfinished_at', now(),
+        'stage2_unfinished_reason', 'no_child_job_manual_only'),
+      updated_at = now()
+    WHERE c.dispatch_status = 'pending' AND NOT (coalesce(c.verification_evidence, '{}'::jsonb) ? 'stage2_unfinished')
+      AND c.source_active AND c.origin_depth = 0
+      AND lower(btrim(c.target_text)) = v_target.norm AND c.target_kind = v_target.kind;
+    v_not := v_not + 1;
+    CONTINUE;
 
     IF v_target.kind = 'expression' THEN
       INSERT INTO public.lexeme_processing_items (job_id, expression_id, lexeme_id, raw_input, normalized_input,
@@ -213,7 +213,7 @@ BEGIN
       IF v_known > 0 THEN
         FOR v_card IN
           SELECT l.id, l.lemma, l.pos FROM public.lexemes l
-          WHERE lower(btrim(l.lemma)) = v_target.norm AND coalesce(l.homograph_key, '') = ''
+          WHERE lower(btrim(l.lemma)) = v_target.norm AND coalesce(l.dictionary_status,'active')='active' AND coalesce(l.homograph_key, '') = ''
             AND coalesce(l.pos, '') NOT IN ('', 'expression', 'unknown')
             AND (v_force OR NOT (coalesce(l.dictionary_status, '') = 'active' AND coalesce(l.verification_status, '') = ANY (v_accepted)))
           ORDER BY l.pos, l.id

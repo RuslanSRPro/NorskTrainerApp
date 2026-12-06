@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_surface_form text, p_prev_token text, p_next_token text, p_preceded_by_infinitive_marker boolean
 CREATE OR REPLACE FUNCTION public.resolve_surface_form_v2(p_surface_form text, p_prev_token text DEFAULT NULL::text, p_next_token text DEFAULT NULL::text, p_preceded_by_infinitive_marker boolean DEFAULT false)

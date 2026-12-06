@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer
 CREATE OR REPLACE FUNCTION public.enqueue_missing_semantic_enrichment(p_limit integer DEFAULT 1000)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_morph jsonb
 CREATE OR REPLACE FUNCTION public.phrase_build_has_nonfinite_verb_hypothesis_v1(p_morph jsonb)

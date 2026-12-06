@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_fact_type text, p_fact_key text
 CREATE OR REPLACE FUNCTION public.runtime_release_dependency_fact_v1(p_release_code text, p_fact_type text, p_fact_key text DEFAULT NULL::text)

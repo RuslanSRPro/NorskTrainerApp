@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_family_unverified_expression_items_v1(p_job_id uuid)
@@ -15,15 +15,20 @@ AS $function$
   WHERE f.job_id = p_job_id
     AND f.item_id IS NOT NULL
     AND coalesce(e.expression_review_status, '') <> 'verified'
-    -- D10_family_gate_naob_v1: own NAOB confirmation in this job
-    AND NOT (
-      e.source_naob IS TRUE
-      AND EXISTS (SELECT 1 FROM private.lexeme360_expression_roots_v1 b
-                  WHERE b.expression_id = e.id AND b.root_lexeme_id = f.root_lexeme_id AND b.evidence ? 'naob')
-      AND EXISTS (SELECT 1 FROM public.lexeme_source_checks sc
-                  WHERE sc.item_id = f.item_id AND sc.job_id = p_job_id
-                    AND sc.source = 'NAOB' AND sc.query_type = 'expression'
-                    AND sc.status = 'done' AND sc.found IS TRUE
-                    AND sc.registered_entry IS TRUE AND sc.whole_unit_match IS TRUE)
-    );
+    -- C-1114-15: confirmed by this job's own Ordbøkene / NAOB check (replaces the narrow NAOB exception
+    -- D10_family_gate_naob_v1, which also needed catalog flags and a root binding)
+    AND NOT EXISTS (SELECT 1 FROM public.lexeme_source_checks sc
+                    WHERE sc.item_id = f.item_id AND sc.job_id = p_job_id
+                      AND sc.source IN ('Ordbokene', 'NAOB')
+                      AND sc.status IN ('done', 'partial') AND sc.found IS TRUE
+                      AND (sc.registered_entry IS TRUE OR sc.whole_unit_match IS TRUE))
+    -- C-1114-15: exactly one Ordbøkene (BM) sub-article of this expression
+    AND (SELECT count(DISTINCT c.candidate_article_id::text)
+         FROM public.ordbokene_expression_candidates c
+         WHERE c.promoted_expression_id = e.id
+           AND lower(btrim(c.normalized_key)) = lower(btrim(e.normalized_key))
+           AND upper(c.candidate_dictionary_code) = 'BM'
+           AND c.status IN ('promoted', 'duplicate')
+           AND c.candidate_article_id IS NOT NULL
+           AND c.parent_article_id IS NOT NULL) <> 1;
 $function$

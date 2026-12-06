@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_token_index integer, p_expected_lemma text
 CREATE OR REPLACE FUNCTION public.multiword_head_lemma_matches_v1(p_analysis jsonb, p_token_index integer, p_expected_lemma text)

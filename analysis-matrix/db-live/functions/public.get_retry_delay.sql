@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_attempt_count integer
 CREATE OR REPLACE FUNCTION public.get_retry_delay(p_attempt_count integer)

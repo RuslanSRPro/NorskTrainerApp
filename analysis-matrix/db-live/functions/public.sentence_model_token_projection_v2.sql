@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sentence jsonb
 CREATE OR REPLACE FUNCTION public.sentence_model_token_projection_v2(p_sentence jsonb)

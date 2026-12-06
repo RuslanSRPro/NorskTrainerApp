@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_chain text, p_item_ids uuid[], p_stale_seconds integer
 CREATE OR REPLACE FUNCTION public.d10_claim_enrichment_residue_v1(p_job_id uuid, p_chain text, p_item_ids uuid[], p_stale_seconds integer DEFAULT 180)
@@ -25,6 +25,13 @@ BEGIN
       next_retry_at=CASE WHEN state.attempt_count+1>=3 THEN NULL ELSE clock_timestamp() END,
       outcome_code=CASE WHEN state.attempt_count+1>=3 THEN 'stale_processing_exhausted' ELSE 'stale_processing_recovered' END,
       last_error='worker ended before recording an enrichment outcome',
+      -- D10_attempt_history_v1 (12.11.2026): the recovered stale attempt is kept in attempt_history (last 5).
+      result_evidence=state.result_evidence || jsonb_build_object('attempt_history',
+        private.d10_attempt_history_push_v1(state.result_evidence->'attempt_history',
+          jsonb_build_object('at', clock_timestamp(),
+            'status', CASE WHEN state.attempt_count+1>=3 THEN 'failed' ELSE 'retry' END,
+            'code', CASE WHEN state.attempt_count+1>=3 THEN 'stale_processing_exhausted' ELSE 'stale_processing_recovered' END,
+            'error', 'worker ended before recording an enrichment outcome'))),
       updated_at=clock_timestamp()
   WHERE state.job_id=p_job_id AND state.chain=p_chain
     AND state.item_id=ANY(p_item_ids) AND state.status='processing'

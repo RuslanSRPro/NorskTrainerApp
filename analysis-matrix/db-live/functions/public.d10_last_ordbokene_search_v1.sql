@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_query text, p_pos text
 CREATE OR REPLACE FUNCTION public.d10_last_ordbokene_search_v1(p_query text, p_pos text)

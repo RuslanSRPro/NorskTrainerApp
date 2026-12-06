@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_manifest_id uuid
 CREATE OR REPLACE FUNCTION public.compare_manifest_compile_to_existing_v1(p_manifest_id uuid)

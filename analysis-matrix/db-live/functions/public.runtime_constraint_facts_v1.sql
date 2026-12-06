@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_fact_family text, p_subject_type text, p_subject_key text, p_relation text, p_object_type text, p_object_key text
 CREATE OR REPLACE FUNCTION public.runtime_constraint_facts_v1(p_release_code text, p_fact_family text, p_subject_type text, p_subject_key text, p_relation text DEFAULT NULL::text, p_object_type text DEFAULT NULL::text, p_object_key text DEFAULT NULL::text)

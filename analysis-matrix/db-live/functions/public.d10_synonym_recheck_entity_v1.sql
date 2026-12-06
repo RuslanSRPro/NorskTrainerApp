@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_entity_type text, p_entity_id uuid, p_force_ai boolean
 CREATE OR REPLACE FUNCTION public.d10_synonym_recheck_entity_v1(p_entity_type text, p_entity_id uuid, p_force_ai boolean DEFAULT true)

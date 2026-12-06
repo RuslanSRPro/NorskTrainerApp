@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_rows jsonb
 CREATE OR REPLACE FUNCTION public.d10_log_pipeline_steps_v1(p_rows jsonb)
@@ -18,7 +18,7 @@ BEGIN
   SELECT (r->>'job_id')::uuid, (r->>'tick_id')::uuid, (r->>'step_no')::integer,
     (r->>'started_at')::timestamptz, greatest(0, (r->>'duration_ms')::integer),
     r->>'stage', r->>'step', r->>'classification',
-    CASE WHEN r->>'processed' ~ '^-?\d+$' THEN (r->>'processed')::integer END,
+    CASE WHEN r->>'processed' ~ '^-?\\d+$' THEN (r->>'processed')::integer END,
     coalesce(r->'result', '{}'::jsonb)
   FROM jsonb_array_elements(p_rows) r
   WHERE r->>'job_id' IS NOT NULL AND r->>'tick_id' IS NOT NULL;

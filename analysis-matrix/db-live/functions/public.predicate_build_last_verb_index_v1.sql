@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_indices jsonb
 CREATE OR REPLACE FUNCTION public.predicate_build_last_verb_index_v1(p_analysis jsonb, p_indices jsonb)

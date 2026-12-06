@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_snapshot jsonb, p_target uuid, p_article text
 CREATE OR REPLACE FUNCTION private.synonym_relation_key_v1(p_snapshot jsonb, p_target uuid, p_article text)

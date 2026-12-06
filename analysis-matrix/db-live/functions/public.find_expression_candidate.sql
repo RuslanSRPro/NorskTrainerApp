@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_input text
 CREATE OR REPLACE FUNCTION public.find_expression_candidate(p_input text)
@@ -7,7 +7,7 @@ CREATE OR REPLACE FUNCTION public.find_expression_candidate(p_input text)
  STABLE
 AS $function$
   with normalized as (
-    select lower(trim(regexp_replace(p_input, '\s+', ' ', 'g'))) as q
+    select lower(trim(regexp_replace(p_input, '\\s+', ' ', 'g'))) as q
   )
 
   select

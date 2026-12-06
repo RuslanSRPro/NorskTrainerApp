@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_batch_size integer, p_below_version integer, p_ingestion_version text, p_include_lexemes boolean, p_include_expressions boolean
 CREATE OR REPLACE FUNCTION public.seed_verification_refresh_batches(p_batch_size integer DEFAULT 25, p_below_version integer DEFAULT NULL::integer, p_ingestion_version text DEFAULT 'verification_refresh_v1'::text, p_include_lexemes boolean DEFAULT true, p_include_expressions boolean DEFAULT true)

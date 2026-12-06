@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_log_job_content_changes_v1(p_job_id uuid)

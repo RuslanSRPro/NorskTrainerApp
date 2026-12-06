@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: 
 CREATE OR REPLACE FUNCTION public.subordinate_connector_inventory_v1()

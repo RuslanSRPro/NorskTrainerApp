@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_user_id uuid
 CREATE OR REPLACE FUNCTION public.select_runtime_release_v1(p_user_id uuid DEFAULT NULL::uuid)

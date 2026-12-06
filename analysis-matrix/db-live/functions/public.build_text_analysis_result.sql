@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.build_text_analysis_result(p_job_id uuid)

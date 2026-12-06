@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job uuid, p_error text
 CREATE OR REPLACE FUNCTION public.d10_synonym_job_error_v1(p_job uuid, p_error text)

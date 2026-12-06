@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate_ids uuid[]
 CREATE OR REPLACE FUNCTION public.d10_synonym_rerun_v1(p_candidate_ids uuid[])
@@ -20,7 +20,7 @@ BEGIN
   UPDATE public.synonym_candidate_queue c
   SET dispatch_status = 'pending', stage1_status = 'candidate', child_job_id = NULL,
       target_entity_ids = '[]'::jsonb, updated_at = now(),
-      verification_evidence = c.verification_evidence || jsonb_build_object('rerun',
+      verification_evidence = (coalesce(c.verification_evidence,'{}'::jsonb)-'stage2_job'-'stage2_unfinished'-'stage2_unfinished_at'-'stage2_unfinished_reason') || jsonb_build_object('rerun',
         jsonb_build_object('at', now(), 'was', c.dispatch_status, 'child_job_id', c.child_job_id))
   WHERE c.id = ANY (p_candidate_ids) AND c.origin_depth = 0
     AND (c.dispatch_status = 'not_dispatchable'

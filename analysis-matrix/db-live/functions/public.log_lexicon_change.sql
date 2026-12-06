@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_entity_table text, p_entity_type text, p_entity_id uuid, p_lemma text, p_run_id text, p_change_type text, p_change_source text, p_old_values jsonb, p_new_values jsonb, p_changed_fields text[], p_verification_version integer, p_method_version integer, p_worker_name text, p_job_id text, p_created_by text
 CREATE OR REPLACE FUNCTION public.log_lexicon_change(p_entity_table text, p_entity_type text, p_entity_id uuid, p_lemma text, p_run_id text, p_change_type text, p_change_source text, p_old_values jsonb, p_new_values jsonb, p_changed_fields text[], p_verification_version integer, p_method_version integer, p_worker_name text, p_job_id text, p_created_by text DEFAULT NULL::text)

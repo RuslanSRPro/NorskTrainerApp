@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_result jsonb
 CREATE OR REPLACE FUNCTION public.project_structural_grammar_shadow_v2(p_result jsonb)

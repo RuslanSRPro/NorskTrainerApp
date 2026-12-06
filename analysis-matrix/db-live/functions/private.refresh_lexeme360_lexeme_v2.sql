@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: input_lexeme_id uuid
 CREATE OR REPLACE FUNCTION private.refresh_lexeme360_lexeme_v2(input_lexeme_id uuid)

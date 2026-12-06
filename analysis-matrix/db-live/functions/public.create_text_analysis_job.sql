@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_user_id text
 CREATE OR REPLACE FUNCTION public.create_text_analysis_job(p_text text, p_user_id text DEFAULT NULL::text)

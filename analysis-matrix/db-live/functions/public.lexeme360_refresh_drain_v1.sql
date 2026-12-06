@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_max_lexemes integer
 CREATE OR REPLACE FUNCTION public.lexeme360_refresh_drain_v1(p_max_lexemes integer DEFAULT 500)
@@ -49,6 +49,19 @@ BEGIN
     SELECT array_agg(q.id) INTO v_rows
     FROM private.lexeme360_refresh_queue_v1 q WHERE q.lexeme_id = ANY(v_ids);
 
+    -- D10_lexeme360_queue_narrow_v1 (12.11.2026): a queued root brings its family members (cards of all
+    -- expressions bound to it) into this calculation, once per drain run. Queue rows are removed only for the
+    -- cards that were queued (v_rows); a member with its own queue row is calculated again later (safe).
+    v_ids := ARRAY(SELECT DISTINCT q.x FROM (
+      SELECT unnest(v_ids) AS x
+      UNION
+      SELECT expression.lexeme_id
+      FROM private.lexeme360_expression_roots_v1 binding
+      JOIN public.expression_catalog expression ON expression.id = binding.expression_id
+      WHERE binding.root_lexeme_id = ANY(v_ids) AND expression.lexeme_id IS NOT NULL
+    ) q LIMIT 2000);
+    v_seen := v_seen || v_ids;
+
     SELECT array_agg(c.id ORDER BY c.id), array_agg(c.ready_count ORDER BY c.id),
            array_agg(c.candidate_count ORDER BY c.id), array_agg(c.display_root ORDER BY c.id)
     INTO v_cid, v_ready, v_cand, v_root
@@ -92,6 +105,12 @@ BEGIN
       END IF;
 
       v_skipped := ARRAY(SELECT unnest(v_need) EXCEPT SELECT unnest(coalesce(v_locked, '{}'::uuid[])));
+      -- D10_lexeme360_queue_narrow_v1: a family member that a writer holds and that had no queue row of its own
+      -- is queued for the next drain, so its change is never lost.
+      PERFORM private.lexeme360_enqueue_v1(ARRAY(
+        SELECT unnest(v_skipped)
+        EXCEPT SELECT q.lexeme_id FROM private.lexeme360_refresh_queue_v1 q WHERE q.id = ANY(coalesce(v_rows, '{}'::bigint[]))
+      ), 'drain_skipped_member');
     END IF;
 
     DELETE FROM private.lexeme360_refresh_queue_v1 q

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_verify_bound_gray_cards_v1(p_job_id uuid)
@@ -45,7 +45,7 @@ begin
        set verification_status = 'authoritative',
            verification_tier = 'dictionary_entry',
            source_verified = case
-             when coalesce(l.source_verified, '') ~ '(^|\+)Ordbokene(\+|$)' then l.source_verified
+             when coalesce(l.source_verified, '') ~ '(^|\\+)Ordbokene(\\+|$)' then l.source_verified
              else concat_ws('+', nullif(l.source_verified, ''), 'Ordbokene') end,
            verification_source = 'Ordbokene',
            verification_evidence = coalesce(l.verification_evidence, '{}'::jsonb) || jsonb_build_object(

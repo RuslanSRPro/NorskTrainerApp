@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_token jsonb, p_release_code text, p_set_code text
 CREATE OR REPLACE FUNCTION public.construction_recognition_token_matches_set_v1(p_token jsonb, p_release_code text, p_set_code text)

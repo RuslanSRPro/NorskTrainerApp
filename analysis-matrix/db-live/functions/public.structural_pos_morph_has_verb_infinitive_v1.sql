@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_morph jsonb
 CREATE OR REPLACE FUNCTION public.structural_pos_morph_has_verb_infinitive_v1(p_morph jsonb)

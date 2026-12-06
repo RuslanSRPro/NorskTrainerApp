@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: expr_id uuid
 CREATE OR REPLACE FUNCTION public.sync_expression_to_lexemes(expr_id uuid)
@@ -10,9 +10,25 @@ DECLARE
   new_lexeme_id uuid;
   v_verification verification_status;
   v_subtype expression_subtype;
+  v_identity text;
 BEGIN
   SELECT * INTO e FROM expression_catalog WHERE id = expr_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Expression not found: %', expr_id; END IF;
+
+  -- Identity comes from the whole expression, independently of its dictionary source.
+  v_identity := public.d10_expression_lemma_identity_v1(e.lemma);
+  IF v_identity = '' THEN RAISE EXCEPTION 'EXPRESSION_IDENTITY_EMPTY'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('expression-lexeme:' || v_identity, 0));
+  SELECT l.id INTO new_lexeme_id FROM public.lexemes l
+  WHERE l.pos = 'expression' AND coalesce(l.homograph_key,'') = ''
+    AND public.d10_expression_lemma_identity_v1(l.lemma) = v_identity
+  AND public.d10_server_canonical_card_id_v1(l.id)=l.id
+  ORDER BY (l.id = public.d10_server_canonical_card_id_v1(e.lexeme_id)) DESC, (coalesce(l.dictionary_status,'active')='active') DESC, l.created_at, l.id
+  LIMIT 1;
+  IF new_lexeme_id IS NOT NULL THEN
+    -- Rename a sole legacy spelling in place: its progress and identity stay intact.
+    UPDATE public.lexemes SET lemma = v_identity WHERE id = new_lexeme_id;
+  END IF;
 
   v_verification := CASE
     WHEN e.verification IN ('verified_authoritative','verified_multi_source','verified_dictionary','verified_manual','manual_approved')
@@ -33,7 +49,7 @@ BEGIN
     source, verification, status, enrichment_status
   )
   VALUES (
-    e.lemma, 'expression', e.display_form,
+    v_identity, 'expression', coalesce(nullif(e.display_form,''),e.lemma),
     e.translation_ua, e.translation_en, e.example, e.notes_ua,
     e.cefr::cefr_level,
     e.frequency_rank, e.frequency_level, 'expression_catalog',

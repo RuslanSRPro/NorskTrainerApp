@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_rule_id uuid, p_fixture jsonb
 CREATE OR REPLACE FUNCTION public.evaluate_grammar_runtime_rule_v0_1(p_rule_id uuid, p_fixture jsonb)

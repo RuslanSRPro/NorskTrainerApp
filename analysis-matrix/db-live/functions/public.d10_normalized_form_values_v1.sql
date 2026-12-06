@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_primary text[], p_alternative text[]
 CREATE OR REPLACE FUNCTION public.d10_normalized_form_values_v1(p_primary text[], p_alternative text[])

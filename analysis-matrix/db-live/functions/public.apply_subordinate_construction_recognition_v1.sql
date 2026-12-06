@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_doc jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.apply_subordinate_construction_recognition_v1(p_doc jsonb, p_release_code text)

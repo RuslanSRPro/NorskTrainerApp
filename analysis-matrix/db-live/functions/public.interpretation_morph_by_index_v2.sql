@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_idx integer
 CREATE OR REPLACE FUNCTION public.interpretation_morph_by_index_v2(p_analysis jsonb, p_idx integer)

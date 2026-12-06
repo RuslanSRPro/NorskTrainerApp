@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_root_lexeme_id uuid, p_article_id bigint, p_ok boolean, p_detail jsonb
 CREATE OR REPLACE FUNCTION public.d10_family_dictionary_record_v1(p_job_id uuid, p_root_lexeme_id uuid, p_article_id bigint, p_ok boolean, p_detail jsonb DEFAULT '{}'::jsonb)
@@ -18,8 +18,11 @@ BEGIN
   VALUES (p_root_lexeme_id, p_article_id, CASE WHEN p_ok THEN 'done' ELSE 'retry' END, 1, p_job_id,
     coalesce(p_detail, '{}'::jsonb))
   ON CONFLICT (root_lexeme_id, article_id) DO UPDATE
-    SET attempts = d.attempts + 1,
-        status = CASE WHEN p_ok THEN 'done' WHEN d.attempts + 1 >= 3 THEN 'failed' ELSE 'retry' END,
+    -- C-1113-11: a new analysis starts its attempts again (attempts of older jobs do not count)
+    SET attempts = CASE WHEN d.last_job_id IS DISTINCT FROM p_job_id THEN 1 ELSE d.attempts + 1 END,
+        status = CASE WHEN p_ok THEN 'done'
+          WHEN (CASE WHEN d.last_job_id IS DISTINCT FROM p_job_id THEN 1 ELSE d.attempts + 1 END) >= 3 THEN 'failed'
+          ELSE 'retry' END,
         last_job_id = p_job_id, detail = coalesce(p_detail, '{}'::jsonb), updated_at = now()
   RETURNING * INTO v_row;
   RETURN jsonb_build_object('ok', true, 'status', v_row.status, 'attempts', v_row.attempts);

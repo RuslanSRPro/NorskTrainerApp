@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_program_family text
 CREATE OR REPLACE FUNCTION public.activation_batch_plan_family_v1(p_program_family text)

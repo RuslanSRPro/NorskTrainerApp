@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_fact jsonb
 CREATE OR REPLACE FUNCTION public.pedagogical_provenance_codes_v1(p_fact jsonb)

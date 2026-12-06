@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_synonym_collect_job_v1(p_job_id uuid)
@@ -24,9 +24,13 @@ BEGIN
       g.gloss_text, g.context_label, g.normalized_key
     FROM public.lexeme_processing_items i
     JOIN public.naob_expression_glosses g
-      ON g.normalized_key = lower(btrim(regexp_replace(coalesce(i.normalized_lemma, ''), '\s+', ' ', 'g')))
+      ON g.normalized_key = lower(btrim(regexp_replace(coalesce(i.normalized_lemma, ''), '\\\\s+', ' ', 'g')))
      AND g.gloss_type = 'direct' AND g.gloss_text IS NOT NULL
     WHERE i.job_id = p_job_id AND i.match_type = 'expression' AND i.expression_id IS NOT NULL
+      -- C-1114-04 (decided 14.11): synonyms only from the stage-1 items; the family 360 expressions added in
+      -- stage 2 give no synonym candidates (depth 1)
+      -- C-1114-05: and the synonym items of stage 2 (one check for both kinds of stage-2 items)
+      AND NOT public.d10_item_stage2_v1(i.id)
       AND EXISTS(SELECT 1 FROM private.d10_job_enrichment_item_state_v1 checked
         WHERE checked.job_id=i.job_id AND checked.item_id=i.id AND checked.chain='naob_synonyms' AND checked.status='done')
     ORDER BY i.expression_id, g.id, i.id
@@ -62,7 +66,9 @@ BEGIN
     AND coalesce(c.source_sense_anchor,'') NOT LIKE 'sib:%' AND c.last_seen_collection IS DISTINCT FROM v_run AND c.source_active
     AND EXISTS(SELECT 1 FROM public.lexeme_processing_items i JOIN private.d10_job_enrichment_item_state_v1 s
       ON s.job_id=i.job_id AND s.item_id=i.id AND s.chain='naob_synonyms' AND s.status IN ('done','no_data')
-      WHERE i.job_id=p_job_id AND i.expression_id=c.source_entity_id);
+      WHERE i.job_id=p_job_id AND i.expression_id=c.source_entity_id
+        -- C-1114-04: a family expression of stage 2 was not collected here, so its earlier candidates stay active
+        AND NOT public.d10_item_stage2_v1(i.id));
   INSERT INTO private.synonym_collection_state_v1(entity_type,entity_id,job_id,status,reason)
   SELECT 'expression',i.expression_id,p_job_id,
     CASE WHEN bool_or(s.status IN ('done','no_data')) THEN 'complete'
@@ -73,7 +79,10 @@ BEGIN
       ELSE 'source_extraction_incomplete' END
   FROM public.lexeme_processing_items i LEFT JOIN private.d10_job_enrichment_item_state_v1 s
     ON s.job_id=i.job_id AND s.item_id=i.id AND s.chain='naob_synonyms'
-  WHERE i.job_id=p_job_id AND i.expression_id IS NOT NULL GROUP BY i.expression_id
+  WHERE i.job_id=p_job_id AND i.expression_id IS NOT NULL
+    -- C-1114-05: no collection state for stage-2 items (they were not collected)
+    AND NOT public.d10_item_stage2_v1(i.id)
+  GROUP BY i.expression_id
   ON CONFLICT(entity_type,entity_id) DO UPDATE SET job_id=EXCLUDED.job_id,status=EXCLUDED.status,
     reason=EXCLUDED.reason,checked_at=now();
   RETURN v_count;

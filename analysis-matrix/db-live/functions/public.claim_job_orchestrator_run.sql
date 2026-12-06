@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_stale_seconds integer
 CREATE OR REPLACE FUNCTION public.claim_job_orchestrator_run(p_job_id uuid, p_stale_seconds integer)

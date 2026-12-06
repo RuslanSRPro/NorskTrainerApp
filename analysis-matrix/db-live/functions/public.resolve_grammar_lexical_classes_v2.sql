@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_normalized text, p_surface_candidates jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.resolve_grammar_lexical_classes_v2(p_normalized text, p_surface_candidates jsonb DEFAULT '[]'::jsonb, p_release_code text DEFAULT NULL::text)

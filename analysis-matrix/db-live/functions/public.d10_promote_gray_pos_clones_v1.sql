@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_promote_gray_pos_clones_v1(p_job_id uuid)
@@ -8,6 +8,8 @@ CREATE OR REPLACE FUNCTION public.d10_promote_gray_pos_clones_v1(p_job_id uuid)
  SET search_path TO 'pg_catalog', 'public', 'private'
 AS $function$
 declare
+  v_expressions jsonb;
+  v_level integer;
   v_item record;
   v_evidence jsonb;
   v_lexeme_id uuid;
@@ -16,6 +18,13 @@ declare
   v_skipped integer := 0;
   v_decision jsonb;
   v_existing integer := 0;
+  -- C-1113-18
+  v_confirmed boolean;
+  v_rank integer;
+  v_card_promoted boolean;
+  v_card_action text;
+  v_complete boolean;
+  v_nf record;
 begin
   if p_job_id is null then raise exception 'INVALID_JOB_ID'; end if;
   perform pg_advisory_xact_lock(hashtextextended(p_job_id::text, 1016));
@@ -56,6 +65,9 @@ begin
           select 1 from public.lexemes l
           where lower(l.lemma) = lower(i.normalized_lemma) and l.pos = i.pos
         )
+        -- C-1114-18 (step B, decided 14.11): or a word with weak evidence - its level decides below
+        -- (3 = learner dictionary entry -> card, 2 = only a mention -> grey card, 1 -> stays at the gate)
+        or i.result_summary->>'admission_status' = 'weak_evidence_only'
       )
       and i.result_summary->>'promotion_status' = 'not_promoted'
       and i.result_summary->>'admission_status' in ('pos_unverified', 'weak_evidence_only')
@@ -90,6 +102,9 @@ begin
         and sc.evidence->>'pos_match' = 'match'
         -- d10_gray_clone_pos_evidence_v2: only a registered entry of this part of speech
         and coalesce(sc.registered_entry::text, '') = 'true'
+        -- C-1123-50: Ordbokene confirms a part of speech only where its lookup filters by it
+        and not (sc.source = 'Ordbokene'
+                 and coalesce(private.d10_base_pos_v1(v_item.pos), '') not in ('noun', 'verb', 'adjective', 'determiner'))
     ) then
       update public.lexeme_processing_items i
       set result_summary = coalesce(i.result_summary, '{}'::jsonb) || jsonb_build_object(
@@ -100,11 +115,97 @@ begin
       v_skipped := v_skipped + 1;
       continue;
     end if;
+    v_level := null;
     if v_lexeme_id is null and not v_item.is_clone and not v_item.is_ambiguous then
-      v_skipped := v_skipped + 1;   -- no card and no clone/articles: stays at the gate
-      continue;
+      -- C-1114-18 (step B): no card, not a clone, not several articles. The level of the fresh evidence (the same
+      -- function as the stars) decides: 3 -> a card (learner dictionary entry of this part of speech), 2 -> a grey
+      -- card with the part of speech of the text analyzer (marked "not confirmed"), 1 -> stays at the gate.
+      -- Safeguard (decided 14.11): no part of speech at all -> no card (nothing to stand on).
+      if v_item.result_summary->>'admission_status' = 'weak_evidence_only' then
+        select (public.d10_verification_rating_v1(jsonb_object_agg(sc.source, jsonb_build_object(
+                  'status', sc.status, 'quality', sc.quality, 'found', sc.found,
+                  'registered_entry', sc.registered_entry, 'whole_unit_match', sc.whole_unit_match,
+                  'component_match', sc.component_match, 'usage_match', sc.usage_match,
+                  'evidence', sc.evidence)), v_item.pos)->>'stars')::integer
+          into v_level
+        from public.lexeme_source_checks sc
+        where sc.item_id = v_item.id and sc.status in ('done', 'partial');
+      end if;
+      if coalesce(v_level, 1) < 2
+         or private.d10_base_pos_v1(v_item.pos) is null
+         or private.d10_base_pos_v1(v_item.pos) not in ('noun', 'verb', 'adjective', 'adverb') then
+        if coalesce(v_level, 1) >= 2 then
+          update public.lexeme_processing_items i
+          set result_summary = coalesce(i.result_summary, '{}'::jsonb) || jsonb_build_object(
+                'gray_skip_reason', 'NO_PART_OF_SPEECH_FOR_CARD', 'gray_level', v_level,
+                'gray_skip_version', 'd10_level_cards_v1'),
+              updated_at = now()
+          where i.id = v_item.id and i.result_summary->>'gray_skip_reason' is distinct from 'NO_PART_OF_SPEECH_FOR_CARD';
+        end if;
+        v_skipped := v_skipped + 1;   -- stays at the gate
+        continue;
+      end if;
     end if;
     if v_lexeme_id is not null then
+      -- D10 13.11.2026, C-1113-18 (D17, decision of the user): the existing card is no longer kept as it was. Its
+      -- level follows the fresh evidence of this analysis (same scale as promotion: rank 3 = usage_verified, Lexin
+      -- gives at most 3 stars); if no dictionary confirms this part of speech any more, the card turns grey
+      -- (candidate / ai_candidate) and the job report says "part of speech not confirmed". The card is never
+      -- deleted. Untouched if another item of this job promoted the same card (strong evidence wins).
+      v_confirmed := exists (
+        select 1 from public.lexeme_source_checks sc
+        where sc.item_id = v_item.id and sc.status in ('done', 'partial') and sc.found is true
+          and sc.source in ('Ordbokene', 'NAOB', 'Lexin')
+          and sc.evidence->>'pos_match' = 'match'
+          and coalesce(sc.registered_entry::text, '') = 'true');
+      v_rank := case when coalesce(v_item.result_summary->>'best_evidence_rank', '') ~ '^[0-9]+$'
+                     then (v_item.result_summary->>'best_evidence_rank')::integer end;
+      v_card_promoted := exists (
+        select 1 from public.lexeme_processing_items o
+        where o.job_id = p_job_id and o.lexeme_id = v_lexeme_id and o.id <> v_item.id
+          and o.result_summary->>'promotion_status' = 'promoted');
+      v_card_action := null;
+      -- C-1113-21: lower a card only after a COMPLETE check (all sources answered: no failed / retry / error /
+      -- lookup fallback); otherwise the card keeps its level and the word is reported as "check incomplete"
+      v_complete := private.d10_item_checks_complete_v1(v_item.id);
+      if not v_card_promoted and not v_complete then
+        v_card_action := 'check_incomplete';
+      elsif not v_card_promoted then
+        if not v_confirmed then
+          update public.lexemes l
+          set verification_status = 'candidate', verification_tier = 'ai_candidate',
+              -- C-1114-17: the fresh evidence is written too, so the stars follow the lowered level
+              verification_evidence = coalesce((select jsonb_object_agg(sc.source, jsonb_build_object(
+                   'status', sc.status, 'quality', sc.quality, 'found', sc.found,
+                   'registered_entry', sc.registered_entry, 'whole_unit_match', sc.whole_unit_match,
+                   'component_match', sc.component_match, 'usage_match', sc.usage_match,
+                   'authoritative_relations', coalesce(sc.authoritative_relations, '[]'::jsonb),
+                   'evidence', sc.evidence))
+                 from public.lexeme_source_checks sc
+                 where sc.item_id = v_item.id and sc.status in ('done', 'partial')), l.verification_evidence),
+              last_verification_run = 'd10-gray-existing-card-v3', updated_at = now()
+          where l.id = v_lexeme_id;
+          v_card_action := 'pos_not_confirmed';
+        elsif v_item.result_summary->>'admission_status' = 'weak_evidence_only' and v_rank between 0 and 3 then
+          select jsonb_object_agg(sc.source, jsonb_build_object(
+                   'status', sc.status, 'quality', sc.quality, 'found', sc.found,
+                   'registered_entry', sc.registered_entry, 'whole_unit_match', sc.whole_unit_match,
+                   'component_match', sc.component_match, 'usage_match', sc.usage_match,
+                   'authoritative_relations', coalesce(sc.authoritative_relations, '[]'::jsonb),
+                   'evidence', sc.evidence))
+            into v_evidence
+          from public.lexeme_source_checks sc
+          where sc.item_id = v_item.id and sc.status in ('done', 'partial');
+          update public.lexemes l
+          set verification_status = case when v_rank = 3 then 'usage_verified' else 'candidate' end,
+              verification_tier = case v_rank when 3 then 'usage_evidence' when 2 then 'component_match'
+                                  else 'ai_candidate' end,
+              verification_evidence = coalesce(v_evidence, l.verification_evidence),
+              last_verification_run = 'd10-gray-existing-card-v3', updated_at = now()
+          where l.id = v_lexeme_id;
+          v_card_action := 'level_from_fresh_evidence';
+        end if;
+      end if;
       update public.lexeme_processing_items i
       set lexeme_id = v_lexeme_id,
           status = 'done',
@@ -116,7 +217,11 @@ begin
             'gray_path', case when v_item.is_clone then 'pos_clone'
                               when v_item.is_ambiguous then 'several_articles'
                               else 'existing_card' end,
-            'promotion_version', 'd10_gray_existing_card_v2'),
+            'promotion_version', 'd10_gray_existing_card_v3')
+          || case when v_card_action is null then '{}'::jsonb
+                  else jsonb_build_object('card_action', v_card_action, 'card_evidence_rank', v_rank,
+                         'card_pos_not_confirmed', v_card_action = 'pos_not_confirmed',
+                         'card_check_incomplete', v_card_action = 'check_incomplete') end,
           updated_at = now()
       where i.id = v_item.id;
       insert into public.lexeme_semantic_enrichment (lexeme_id, status, created_at, updated_at)
@@ -149,8 +254,12 @@ begin
         v_item.normalized_lemma, v_item.pos,
         coalesce(nullif(v_item.surface_form, ''), v_item.normalized_lemma),
         'pipeline_gray_pos_clone',
-        'candidate', 'ai_candidate', null,
-        v_evidence, 5, 'd10-gray-pos-clone-v1', now(), now())
+        -- C-1114-18: level 3 = a card of the learner-dictionary level; level 2 and the older paths = grey
+        case when v_level = 3 then 'usage_verified' else 'candidate' end,
+        case when v_level = 3 then 'usage_evidence' else 'ai_candidate' end, null,
+        v_evidence, 5,
+        case v_level when 3 then 'd10-level-3-card-v1' when 2 then 'd10-level-2-gray-card-v1'
+                     else 'd10-gray-pos-clone-v1' end, now(), now())
       on conflict do nothing
       returning id into v_lexeme_id;
 
@@ -178,7 +287,11 @@ begin
           'promotion_status', 'promoted_gray',
           'lexeme_id', v_lexeme_id,
           'gray_reason', coalesce(i.result_summary->>'admission_reason', i.result_summary->>'admission_status'),
-          'promotion_version', 'd10_gray_pos_clone_v2'),
+          'promotion_version', 'd10_gray_pos_clone_v2')
+          -- C-1114-18: a card made by its level (3 / 2); level 2 = part of speech from the text analyzer
+          || case when v_level is not null then jsonb_build_object('gray_level', v_level,
+               'gray_path', case when v_level = 3 then 'level_3_learner_dictionary' else 'level_2_mention' end,
+               'pos_from_analyzer_unconfirmed', v_level = 2) else '{}'::jsonb end,
         updated_at = now()
     where i.id = v_item.id;
 
@@ -187,7 +300,69 @@ begin
     on conflict (lexeme_id) do update set status = 'pending', updated_at = now();
   end loop;
 
+  -- C-1113-21 (D17, decision of the user 13.11): a word found in NO source while a card of this lemma and part of
+  -- speech exists. After a complete check the card turns grey (candidate / ai_candidate) with the mark "not found in
+  -- any source"; after an incomplete check (a source failed) the card keeps its level, the word is reported as "check
+  -- incomplete". The item stays at the gate (nothing to enrich from); the card is never deleted. Untouched if
+  -- another item of this job promoted the card. The card of the item's homograph number first (R9 cards).
+  for v_nf in
+    select i.id, i.result_summary,
+      (select l.id from public.lexemes l
+       where lower(l.lemma) = lower(i.normalized_lemma) and l.pos = i.pos
+       order by (coalesce(l.homograph_key, '') = coalesce(i.result_summary->>'homograph_key', '')) desc,
+                (coalesce(l.homograph_key, '') = '') desc, l.created_at nulls last, l.id
+       limit 1) as card_id
+    from public.lexeme_processing_items i
+    where i.job_id = p_job_id and i.expression_id is null and i.lexeme_id is null
+      and i.match_type = 'token' and i.current_stage = 'admission_gate'
+      and i.result_summary->>'promotion_status' = 'not_promoted'
+      and i.result_summary->>'admission_status' = 'not_found_anywhere'
+      and coalesce(i.result_summary->>'card_action', '') = ''
+      and nullif(btrim(i.normalized_lemma), '') is not null
+    order by i.id
+    for update of i skip locked
+  loop
+    continue when v_nf.card_id is null;
+    continue when exists (
+      select 1 from public.lexeme_processing_items o
+      where o.job_id = p_job_id and o.lexeme_id = v_nf.card_id
+        and o.result_summary->>'promotion_status' in ('promoted', 'promoted_gray'));
+    if private.d10_item_checks_complete_v1(v_nf.id) then
+      update public.lexemes l
+      set verification_status = 'candidate', verification_tier = 'ai_candidate',
+          -- C-1114-17: the fresh evidence is written too, so the stars follow the lowered level
+          verification_evidence = coalesce((select jsonb_object_agg(sc.source, jsonb_build_object(
+                   'status', sc.status, 'quality', sc.quality, 'found', sc.found,
+                   'registered_entry', sc.registered_entry, 'whole_unit_match', sc.whole_unit_match,
+                   'component_match', sc.component_match, 'usage_match', sc.usage_match,
+                   'authoritative_relations', coalesce(sc.authoritative_relations, '[]'::jsonb),
+                   'evidence', sc.evidence))
+                 from public.lexeme_source_checks sc
+                 where sc.item_id = v_nf.id and sc.status in ('done', 'partial')), l.verification_evidence),
+          last_verification_run = 'd10-not-found-existing-card-v1', updated_at = now()
+      where l.id = v_nf.card_id;
+      v_card_action := 'not_found_anywhere';
+    else
+      v_card_action := 'check_incomplete';
+    end if;
+    update public.lexeme_processing_items i
+    set result_summary = coalesce(i.result_summary, '{}'::jsonb) || jsonb_build_object(
+          'card_action', v_card_action, 'card_lexeme_id', v_nf.card_id,
+          'card_not_found_anywhere', v_card_action = 'not_found_anywhere',
+          'card_check_incomplete', v_card_action = 'check_incomplete',
+          'card_action_version', 'd10_existing_card_fresh_v2'),
+        updated_at = now()
+    where i.id = v_nf.id;
+  end loop;
+
+  -- C-1114-17: expressions that did not pass the promotion follow the fresh evidence too (never breaks this step)
+  begin
+    v_expressions := public.d10_refresh_unpromoted_expressions_v1(p_job_id);
+  exception when others then
+    v_expressions := jsonb_build_object('ok', false, 'error', sqlstate || ':' || sqlerrm);
+  end;
+
   return jsonb_build_object('ok', true, 'created', v_created, 'linked', v_linked,
-    'linked_existing', v_existing, 'skipped', v_skipped);
+    'linked_existing', v_existing, 'skipped', v_skipped, 'expressions', v_expressions);
 end;
 $function$

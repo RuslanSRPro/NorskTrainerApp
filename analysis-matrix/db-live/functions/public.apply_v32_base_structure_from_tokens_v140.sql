@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb
 CREATE OR REPLACE FUNCTION public.apply_v32_base_structure_from_tokens_v140(p_analysis jsonb)

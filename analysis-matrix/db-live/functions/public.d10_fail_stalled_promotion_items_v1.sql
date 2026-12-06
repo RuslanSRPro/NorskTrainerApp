@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_fail_stalled_promotion_items_v1(p_job_id uuid, p_limit integer DEFAULT 3)

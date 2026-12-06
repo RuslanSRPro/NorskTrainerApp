@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pair_id uuid, p_lease_token uuid, p_snapshot_hash text, p_kind text, p_register_source text, p_register_target text, p_answer jsonb, p_model text, p_prompt_version text
 CREATE OR REPLACE FUNCTION public.d10_synonym_nuance_record_v1(p_pair_id uuid, p_lease_token uuid, p_snapshot_hash text, p_kind text, p_register_source text, p_register_target text, p_answer jsonb, p_model text, p_prompt_version text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text
 CREATE OR REPLACE FUNCTION public.run_morphology_composition_batch_golden_v3(p_release_code text DEFAULT 'runtime-structural-v1.29'::text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text
 CREATE OR REPLACE FUNCTION public.promote_activation_batch_planning_release_to_shadow_v1(p_release_code text DEFAULT 'runtime-structural-v1.24'::text)

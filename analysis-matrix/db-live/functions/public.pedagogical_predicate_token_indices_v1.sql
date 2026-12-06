@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_model jsonb, p_predicate_id text
 CREATE OR REPLACE FUNCTION public.pedagogical_predicate_token_indices_v1(p_model jsonb, p_predicate_id text)

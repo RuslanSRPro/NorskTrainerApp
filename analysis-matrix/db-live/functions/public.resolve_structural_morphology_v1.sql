@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb
 CREATE OR REPLACE FUNCTION public.resolve_structural_morphology_v1(p_analysis jsonb)

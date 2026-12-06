@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_idx integer
 CREATE OR REPLACE FUNCTION public.grammar_validation_has_token_v2(p_analysis jsonb, p_idx integer)

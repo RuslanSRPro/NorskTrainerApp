@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_target text, p_mode text
 CREATE OR REPLACE FUNCTION public.runtime_release_gate_report_v1(p_release_code text, p_target text, p_mode text DEFAULT 'normal'::text)

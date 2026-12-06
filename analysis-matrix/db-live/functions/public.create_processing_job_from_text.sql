@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_input_text text, p_user_id text, p_max_window integer, p_create_source_checks boolean
 CREATE OR REPLACE FUNCTION public.create_processing_job_from_text(p_input_text text, p_user_id text DEFAULT NULL::text, p_max_window integer DEFAULT 4, p_create_source_checks boolean DEFAULT true)

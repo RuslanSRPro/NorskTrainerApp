@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lemma text
 CREATE OR REPLACE FUNCTION public.get_lexeme360_root_lemma(p_lemma text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_execution_role text, p_release_code text, p_limit integer
 CREATE OR REPLACE FUNCTION public.plan_manifest_batch_dry_run_v1(p_execution_role text, p_release_code text DEFAULT 'runtime-structural-v1.30'::text, p_limit integer DEFAULT 500)

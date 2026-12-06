@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text
 CREATE OR REPLACE FUNCTION public.run_scoped_materialization_applicability_golden_v1(p_release_code text DEFAULT 'runtime-structural-v1.33'::text)

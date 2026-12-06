@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_execution_role text, p_candidate_code text, p_model_type text
 CREATE OR REPLACE FUNCTION public.activation_program_family_v1(p_execution_role text, p_candidate_code text, p_model_type text)

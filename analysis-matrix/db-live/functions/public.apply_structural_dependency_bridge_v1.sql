@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_result jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.apply_structural_dependency_bridge_v1(p_result jsonb, p_release_code text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: 
 CREATE OR REPLACE FUNCTION public.dependency_ir_adapter_contract_v2()

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_entity_table text, p_entity_id uuid
 CREATE OR REPLACE FUNCTION public.d10_entity_content_v1(p_entity_table text, p_entity_id uuid)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_scope text
 CREATE OR REPLACE FUNCTION public.create_full_pipeline_run(p_scope text DEFAULT 'all'::text)

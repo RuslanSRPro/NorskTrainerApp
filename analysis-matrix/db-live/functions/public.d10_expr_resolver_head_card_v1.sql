@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_article_id bigint
 CREATE OR REPLACE FUNCTION public.d10_expr_resolver_head_card_v1(p_article_id bigint)

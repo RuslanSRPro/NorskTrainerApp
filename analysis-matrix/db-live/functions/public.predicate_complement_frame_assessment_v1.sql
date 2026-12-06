@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_lexeme_id uuid, p_complement_type text
 CREATE OR REPLACE FUNCTION public.predicate_complement_frame_assessment_v1(p_release_code text, p_lexeme_id uuid, p_complement_type text)

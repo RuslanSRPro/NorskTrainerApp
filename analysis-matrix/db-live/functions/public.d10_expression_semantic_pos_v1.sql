@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text
 CREATE OR REPLACE FUNCTION public.d10_expression_semantic_pos_v1(p_text text)
@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.d10_expression_semantic_pos_v1(p_text text)
  SET search_path TO 'pg_catalog', 'public', 'private'
 AS $function$
   WITH words AS (
-    SELECT w, n FROM unnest(string_to_array(lower(btrim(regexp_replace(coalesce(p_text, ''), '\s+', ' ', 'g'))), ' '))
+    SELECT w, n FROM unnest(string_to_array(lower(btrim(regexp_replace(coalesce(p_text, ''), '\\s+', ' ', 'g'))), ' '))
       WITH ORDINALITY AS t(w, n)
     WHERE w <> ''
   ), first_word AS (

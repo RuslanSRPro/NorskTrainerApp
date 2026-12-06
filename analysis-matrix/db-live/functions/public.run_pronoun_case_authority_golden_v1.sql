@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_baseline_release_code text
 CREATE OR REPLACE FUNCTION public.run_pronoun_case_authority_golden_v1(p_release_code text DEFAULT 'runtime-structural-v1.38'::text, p_baseline_release_code text DEFAULT 'runtime-structural-v1.37'::text)

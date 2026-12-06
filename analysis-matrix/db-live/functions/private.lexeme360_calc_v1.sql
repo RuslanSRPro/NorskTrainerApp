@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_ids uuid[]
 CREATE OR REPLACE FUNCTION private.lexeme360_calc_v1(p_lexeme_ids uuid[])
@@ -23,7 +23,7 @@ AS $function$
   expression_flags AS MATERIALIZED (
     SELECT
       binding.root_lexeme_id,
-      expression.id AS expression_id,
+      expression.id AS expression_id, expression.lexeme_id AS target_lexeme_id, /* C-1201-05 */
       private.normalize_lexeme360_root_v1(root.lemma) AS display_root,
       (
         expression.verification_status IN
@@ -69,7 +69,7 @@ AS $function$
     FROM affected_lexemes affected
     LEFT JOIN family_pairs family ON family.lexeme_id = affected.id
     LEFT JOIN expression_flags flags
-      ON flags.root_lexeme_id = family.root_lexeme_id
+      ON flags.root_lexeme_id = family.root_lexeme_id AND flags.target_lexeme_id IS DISTINCT FROM affected.id
     GROUP BY affected.id
   )
   SELECT calculated.id, calculated.ready_count, calculated.candidate_count, calculated.display_root

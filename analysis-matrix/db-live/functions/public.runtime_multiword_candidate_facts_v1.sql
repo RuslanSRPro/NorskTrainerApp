@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.runtime_multiword_candidate_facts_v1(p_analysis jsonb, p_release_code text)

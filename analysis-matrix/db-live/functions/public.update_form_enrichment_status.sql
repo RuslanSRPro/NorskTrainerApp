@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_id uuid, p_status text, p_quality text, p_canonical_form text, p_form_type text, p_grammatical_features jsonb, p_accepted_variants jsonb, p_source text, p_evidence jsonb, p_error_message text
 CREATE OR REPLACE FUNCTION public.update_form_enrichment_status(p_id uuid, p_status text, p_quality text, p_canonical_form text, p_form_type text, p_grammatical_features jsonb, p_accepted_variants jsonb, p_source text, p_evidence jsonb, p_error_message text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_run uuid, p_rows jsonb, p_summary jsonb
 CREATE OR REPLACE FUNCTION public.d10_synonym_shadow_record_v1(p_run uuid, p_rows jsonb, p_summary jsonb)

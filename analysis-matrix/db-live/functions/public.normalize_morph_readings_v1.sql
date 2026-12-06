@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pos text, p_form_types jsonb, p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.normalize_morph_readings_v1(p_pos text, p_form_types jsonb, p_evidence jsonb)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_ev jsonb, p_rules text
 CREATE OR REPLACE FUNCTION private.synonym_rule_class_v1(p_ev jsonb, p_rules text)
@@ -35,16 +35,16 @@ BEGIN
   rev := d->'substitution_reverse' = 'true'::jsonb;
   IF NOT fwd AND NOT rev THEN RETURN CASE WHEN d->>'decision' = 'near_synonym' THEN 'near_synonym' ELSE 'rejected' END; END IF;
   IF fwd <> rev THEN RETURN 'one_way_synonym'; END IF;
-  md := regexp_replace(coalesce(d->>'meaning_difference', ''), '^\s+|\s+$', '', 'g');
+  md := regexp_replace(coalesce(d->>'meaning_difference', ''), '^\\s+|\\s+$', '', 'g');
   IF p_rules = 'r12' THEN
     added := coalesce(d->>'added_component', 'none') <> 'none';
-    diff := md <> '' AND md !~* '^(none|no|nothing|ingen|-)\.?$';
+    diff := md <> '' AND md !~* '^(none|no|nothing|ingen|-)\\.?$';
     IF added OR d->'additional_restriction' = 'true'::jsonb OR diff OR d->'same_construction' = 'false'::jsonb THEN RETURN 'contextual_synonym'; END IF;
     RETURN 'verified_synonym';
   END IF;
   light := d->>'register_kind' = 'colloquial' AND coalesce(d->>'added_component', 'none') IN ('none', 'register');
   added := coalesce(d->>'added_component', 'none') <> 'none' AND NOT light;
-  diff := NOT light AND md <> '' AND md !~* '^(none|no|nothing|ingen|-)\.?$';
+  diff := NOT light AND md <> '' AND md !~* '^(none|no|nothing|ingen|-)\\.?$';
   heavy := coalesce(d->>'register_kind', 'none') IN ('formal', 'literary_or_archaic', 'regional', 'technical', 'unknown');
   v_first := CASE WHEN added OR heavy OR d->'additional_restriction' = 'true'::jsonb OR diff OR d->'same_construction' = 'false'::jsonb
     THEN 'contextual_synonym' ELSE 'verified_synonym' END;

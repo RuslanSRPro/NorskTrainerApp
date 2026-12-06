@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_job_id uuid, p_depth integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_bm_collect_lexeme_v1(p_lexeme_id uuid, p_job_id uuid, p_depth integer DEFAULT 0)
@@ -51,7 +51,7 @@ BEGIN
       -- (no new card for a spelling variant: it may belong to the same article)
       SELECT v_terms || coalesce(array_agg(DISTINCT v.w), '{}') INTO v_terms
       FROM (SELECT lower(btrim(split_part(p.part, ' / ', 2))) AS w
-            FROM regexp_split_to_table(v_expl, '\s*[,;]\s*') p(part) WHERE p.part ~ ' / ') v
+            FROM regexp_split_to_table(v_expl, '\\s*[,;]\\s*') p(part) WHERE p.part ~ ' / ') v
       WHERE v.w <> '' AND v.w <> lower(btrim(l.lemma)) AND NOT (v.w = ANY (v_terms))
         AND EXISTS (SELECT 1 FROM public.lexemes x WHERE lower(btrim(x.lemma)) = v.w AND x.pos = l.pos);
 

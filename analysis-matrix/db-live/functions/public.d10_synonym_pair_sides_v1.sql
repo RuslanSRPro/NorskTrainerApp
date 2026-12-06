@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: 
 CREATE OR REPLACE FUNCTION public.d10_synonym_pair_sides_v1()
@@ -14,9 +14,9 @@ AS $function$
          public.d10_synonym_target_sense_v1(p.verification_evidence, p.snapshot),
          p.decision, p.verifier_version, p.verification_evidence->>'reason',
          CASE WHEN coalesce(c.source_sense_anchor, '') LIKE 'sib:%'
-              THEN CASE WHEN c.verification_evidence->>'source_article_id' ~ '^\d+$' THEN (c.verification_evidence->>'source_article_id')::bigint END
+              THEN CASE WHEN c.verification_evidence->>'source_article_id' ~ '^\\d+$' THEN (c.verification_evidence->>'source_article_id')::bigint END
               ELSE (SELECT g.article_id FROM public.synonym_bm_gloss_v1 g WHERE g.id = c.bm_gloss_id) END,
-         CASE WHEN p.snapshot->'target'->>'article_id' ~ '^\d+$' THEN (p.snapshot->'target'->>'article_id')::bigint END,
+         CASE WHEN p.snapshot->'target'->>'article_id' ~ '^\\d+$' THEN (p.snapshot->'target'->>'article_id')::bigint END,
          c.bm_gloss_id
   FROM public.synonym_pair_v1 p
   JOIN public.synonym_candidate_queue c ON c.id = p.candidate_id

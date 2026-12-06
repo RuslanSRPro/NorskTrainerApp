@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_run_id text, p_batch_id text, p_worker_name text, p_status text, p_processed_count integer, p_updated_count integer, p_inserted_count integer, p_failed_count integer, p_error_message text, p_metadata jsonb
 CREATE OR REPLACE FUNCTION public.finish_lexicon_batch(p_run_id text, p_batch_id text, p_worker_name text, p_status text, p_processed_count integer DEFAULT 0, p_updated_count integer DEFAULT 0, p_inserted_count integer DEFAULT 0, p_failed_count integer DEFAULT 0, p_error_message text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb)

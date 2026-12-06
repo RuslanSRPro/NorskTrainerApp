@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_tokens jsonb, p_pos integer
 CREATE OR REPLACE FUNCTION public.sentence_period_is_nonterminal_v1(p_tokens jsonb, p_pos integer)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_root_ids uuid[], p_expression_ids uuid[]
 CREATE OR REPLACE FUNCTION private.refresh_lexeme360_binding_set_v1(p_root_ids uuid[], p_expression_ids uuid[])

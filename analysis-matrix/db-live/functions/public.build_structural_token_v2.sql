@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_token_index integer, p_surface text, p_normalized text, p_prev_token text, p_next_token text, p_release_id uuid
 CREATE OR REPLACE FUNCTION public.build_structural_token_v2(p_token_index integer, p_surface text, p_normalized text, p_prev_token text, p_next_token text, p_release_id uuid)

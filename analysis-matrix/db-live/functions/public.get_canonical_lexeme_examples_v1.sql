@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_ids uuid[]
 CREATE OR REPLACE FUNCTION public.get_canonical_lexeme_examples_v1(p_lexeme_ids uuid[])
@@ -11,24 +11,8 @@ BEGIN
   IF p_lexeme_ids IS NULL OR cardinality(p_lexeme_ids)>200 OR array_position(p_lexeme_ids,NULL) IS NOT NULL THEN
     RAISE EXCEPTION 'EXAMPLE_RPC_EXPLICIT_IDS_REQUIRED';
   END IF;
-  RETURN QUERY
-  SELECT scoped.id::uuid,e.id::uuid,e.expression_id::uuid,e.language_code::text,e.example_text::text,e.translation_uk::text,e.source::text,e.enrichment_evidence::jsonb
-  FROM (SELECT DISTINCT u.id FROM unnest(p_lexeme_ids)AS u(id))AS requested
-  JOIN public.lexemes AS scoped ON scoped.id=requested.id
-  JOIN LATERAL (
-    SELECT candidate.* FROM public.entity_examples AS candidate
-    WHERE ((candidate.lexeme_id=scoped.id AND candidate.expression_id IS NULL)
-      OR (candidate.expression_id IS NOT NULL AND candidate.lexeme_id IS NULL
-        AND EXISTS (SELECT 1 FROM public.expression_catalog expression
-          WHERE expression.id=candidate.expression_id AND expression.lexeme_id=scoped.id)))
-      AND candidate.language_code='nb'
-      AND candidate.example_text ~ '[[:alpha:]]'
-      AND candidate.example_text !~* '^[[:space:]]*(https?://|<)'
-    ORDER BY (CASE WHEN candidate.expression_id IS NOT NULL AND candidate.enrichment_evidence->>'expression_review_version'='d10_expression_review_v2' AND candidate.enrichment_evidence->'review'->>'status'='accepted' THEN -100 WHEN candidate.source='ai_fallback' THEN 10 ELSE 0 END)
-      +(CASE WHEN candidate.translation_uk ~ '[[:alpha:]]'
-        AND candidate.translation_uk !~* '^[[:space:]]*(https?://|<)' THEN 0 ELSE 2 END), candidate.id
-    LIMIT 1
-  )AS e ON true
-  ORDER BY scoped.id,e.id;
+  -- C-1123-48: the choice lives in private.d10_canonical_examples_v2 (basis = d10_card_translation_basis_v1;
+  -- another sense dropped before the choice). C-1123-33: a translated example first, then sense, source, accepted AI.
+  RETURN QUERY SELECT * FROM private.d10_canonical_examples_v2(p_lexeme_ids);
 END;
 $function$

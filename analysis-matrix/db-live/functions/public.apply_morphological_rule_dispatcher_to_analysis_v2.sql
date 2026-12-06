@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.apply_morphological_rule_dispatcher_to_analysis_v2(p_analysis jsonb, p_release_code text)

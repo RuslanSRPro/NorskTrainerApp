@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_root_function text, p_max_depth integer
 CREATE OR REPLACE FUNCTION public.runtime_hot_path_isolation_audit_v1(p_root_function text, p_max_depth integer DEFAULT 48)
@@ -15,7 +15,7 @@ with recursive procdefs as (
   union all
   select c.oid,c.proname,c.prosrc,w.depth+1,w.path||c.oid
   from walk w
-  cross join lateral regexp_matches(w.prosrc,'public\.([A-Za-z_][A-Za-z0-9_]*)\s*\(','g') m
+  cross join lateral regexp_matches(w.prosrc,'public\\.([A-Za-z_][A-Za-z0-9_]*)\\s*\\(','g') m
   join procdefs c on c.proname=m[1]
   where w.depth<greatest(1,least(coalesce(p_max_depth,48),96)) and not c.oid=any(w.path)
 ), reach as (

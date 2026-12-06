@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_items jsonb
 CREATE OR REPLACE FUNCTION public.d10_synonym_fit_request_v1(p_items jsonb)

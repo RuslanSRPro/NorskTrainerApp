@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_idx integer
 CREATE OR REPLACE FUNCTION public.predicate_build_token_by_index_v1(p_analysis jsonb, p_idx integer)

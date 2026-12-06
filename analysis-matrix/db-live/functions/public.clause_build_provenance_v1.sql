@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_clause_type text
 CREATE OR REPLACE FUNCTION public.clause_build_provenance_v1(p_release_code text, p_clause_type text)

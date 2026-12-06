@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_check_id uuid, p_status text, p_quality text, p_found boolean, p_error_code text, p_error_message text, p_evidence jsonb, p_urls jsonb, p_authoritative_relations jsonb
 CREATE OR REPLACE FUNCTION public.update_lexeme_source_check_status(p_check_id uuid, p_status text, p_quality text DEFAULT NULL::text, p_found boolean DEFAULT NULL::boolean, p_error_code text DEFAULT NULL::text, p_error_message text DEFAULT NULL::text, p_evidence jsonb DEFAULT NULL::jsonb, p_urls jsonb DEFAULT NULL::jsonb, p_authoritative_relations jsonb DEFAULT '[]'::jsonb)

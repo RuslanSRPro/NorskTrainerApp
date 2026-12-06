@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lemma text, p_display_form text, p_expression_subtype text, p_translation_ua text, p_translation_en text, p_example text, p_notes_ua text, p_cefr text, p_frequency_level text, p_frequency_rank integer, p_source text, p_source_url text, p_raw_json jsonb, p_verification text
 CREATE OR REPLACE FUNCTION public.upsert_expression_catalog(p_lemma text, p_display_form text DEFAULT NULL::text, p_expression_subtype text DEFAULT NULL::text, p_translation_ua text DEFAULT NULL::text, p_translation_en text DEFAULT NULL::text, p_example text DEFAULT NULL::text, p_notes_ua text DEFAULT NULL::text, p_cefr text DEFAULT NULL::text, p_frequency_level text DEFAULT NULL::text, p_frequency_rank integer DEFAULT NULL::integer, p_source text DEFAULT 'gemini_bulk'::text, p_source_url text DEFAULT NULL::text, p_raw_json jsonb DEFAULT '{}'::jsonb, p_verification text DEFAULT NULL::text)

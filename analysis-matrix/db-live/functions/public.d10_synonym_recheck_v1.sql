@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_words text[], p_version_like text, p_decision text, p_max integer, p_apply boolean, p_expect integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_recheck_v1(p_words text[] DEFAULT NULL::text[], p_version_like text DEFAULT NULL::text, p_decision text DEFAULT NULL::text, p_max integer DEFAULT 20, p_apply boolean DEFAULT false, p_expect integer DEFAULT NULL::integer)

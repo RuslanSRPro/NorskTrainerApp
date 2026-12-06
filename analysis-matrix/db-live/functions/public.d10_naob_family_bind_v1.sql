@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_root_lexeme_id uuid, p_slugs text[]
 CREATE OR REPLACE FUNCTION public.d10_naob_family_bind_v1(p_root_lexeme_id uuid, p_slugs text[])
@@ -25,20 +25,22 @@ BEGIN
     RETURN jsonb_build_object('ok', true, 'lemma', v_lemma, 'glosses', 0, 'eligible', 0);
   END IF;
 
-  SELECT count(*) INTO v_glosses FROM public.naob_expression_glosses g WHERE g.naob_slug = ANY(p_slugs);
+  -- C-1113-15: glosses marked stale (no longer on the freshly extracted page, kept only for the synonym queue) are skipped
+  SELECT count(*) INTO v_glosses FROM public.naob_expression_glosses g
+  WHERE g.naob_slug = ANY(p_slugs) AND g.stale_at IS NULL;
 
   FOR v_c IN
     -- D10_naob_bind_speed_v1: every match key is computed ONCE per row (MATERIALIZED), not once per compared
     -- pair; the catalog rows of this verb are read once. Same rows, same order, same results as before.
     WITH g AS MATERIALIZED (
-      SELECT lower(btrim(regexp_replace(g.expression_lemma, '\s+', ' ', 'g'))) AS raw, g.*
+      SELECT lower(btrim(regexp_replace(g.expression_lemma, '\\s+', ' ', 'g'))) AS raw, g.*
       FROM public.naob_expression_glosses g
-      WHERE g.naob_slug = ANY(p_slugs)
+      WHERE g.naob_slug = ANY(p_slugs) AND g.stale_at IS NULL
     ), ok AS MATERIALIZED (
       SELECT private.d10_naob_expr_notation_v1(g.raw) AS expr, g.*
       FROM g
       WHERE g.raw LIKE v_lemma || ' %'
-        AND g.raw !~ '_{2,}|\?|…|\.\.\.|[0-9]'
+        AND g.raw !~ '_{2,}|\\?|…|\\.\\.\\.|[0-9]'
     ), agg0 AS MATERIALIZED (
       SELECT x.*, private.d10_expr_match_keys_v1(x.expr) AS keys,
         NOT EXISTS (SELECT 1 FROM jsonb_array_elements(x.glosses) d WHERE d->>'type' = 'direct') AS no_direct
@@ -54,7 +56,7 @@ BEGIN
         private.d10_expr_match_keys_v1(private.d10_naob_expr_notation_v1(g.expression_lemma)) AS keys
       FROM public.naob_expression_glosses g
       WHERE EXISTS (SELECT 1 FROM agg0 WHERE agg0.no_direct)
-        AND g.gloss_type = 'direct' AND NOT (g.naob_slug = ANY (p_slugs))
+        AND g.gloss_type = 'direct' AND NOT (g.naob_slug = ANY (p_slugs)) AND g.stale_at IS NULL
         AND nullif(btrim(g.gloss_text), '') IS NOT NULL
         AND lower(btrim(g.expression_lemma)) LIKE v_lemma || ' %'
     ), refs AS (

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_planned_calls integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_eval_start_v1(p_planned_calls integer)

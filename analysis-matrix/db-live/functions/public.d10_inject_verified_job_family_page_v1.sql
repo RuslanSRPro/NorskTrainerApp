@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_inject_verified_job_family_page_v1(p_job_id uuid, p_limit integer DEFAULT 10)
@@ -28,9 +28,9 @@ BEGIN
   FOR v_candidate IN
     WITH verified_roots AS MATERIALIZED (
       SELECT DISTINCT i.lexeme_id AS root_lexeme_id,
-        root_article.article_id::bigint AS article_id
+        root_article.article_id::bigint AS article_id, l.pos::text AS root_pos
       FROM public.lexeme_processing_items i
-      JOIN public.lexemes l ON l.id = i.lexeme_id AND l.pos = 'verb'
+      JOIN public.lexemes l ON l.id = i.lexeme_id AND l.pos IN ('verb', 'noun', 'adjective') /* C-1201-18 */  -- C-1117-11: noun roots too
       JOIN public.lexeme_source_checks sc ON sc.item_id = i.id
         AND sc.job_id = p_job_id AND sc.source = 'Ordbokene'
         AND sc.status = 'done' AND sc.found IS TRUE
@@ -57,6 +57,8 @@ BEGIN
                 AND sc.evidence->'raw_preview'->>'article_selection' = 'bound_lexeme_article_set')
           ELSE false END
         AND root_article.article_id ~ '^[0-9]+$'
+        -- C-1114-05 (decided 14.11): not for stage-2 items (synonyms / family 360 added in stage 2; depth 1)
+        AND NOT public.d10_item_stage2_v1(i.id)
     ), candidates AS (
       SELECT DISTINCT ON (b.expression_id) b.expression_id,
         b.root_lexeme_id,
@@ -74,6 +76,9 @@ BEGIN
       JOIN public.expression_catalog e ON e.id = b.expression_id
       WHERE nullif(btrim(e.lemma), '') IS NOT NULL
         AND private.lexeme360_subtype_is_displayable_v1(e.expression_subtype, true)
+        -- C-1117-11: a noun root's expression only when it is a family member (own explanation, not a proverb,
+        -- the noun is its semantic core); verb roots unchanged
+        AND private.d10_family_member_ok_v1(root.root_pos, root.root_lexeme_id, e.id)
         AND NOT EXISTS (SELECT 1 FROM public.lexeme_processing_items existing
           WHERE existing.job_id = p_job_id AND existing.expression_id = e.id)
         AND NOT EXISTS (SELECT 1 FROM private.d10_job_family_injections_v1 prior
@@ -131,7 +136,7 @@ BEGIN
   SELECT EXISTS (
     SELECT 1
     FROM public.lexeme_processing_items i
-    JOIN public.lexemes l ON l.id = i.lexeme_id AND l.pos = 'verb'
+    JOIN public.lexemes l ON l.id = i.lexeme_id AND l.pos IN ('verb', 'noun', 'adjective') /* C-1201-18 */  -- C-1117-11: noun roots too
     JOIN public.lexeme_source_checks sc ON sc.item_id = i.id
       AND sc.job_id = p_job_id AND sc.source = 'Ordbokene'
       AND sc.status = 'done' AND sc.found IS TRUE
@@ -157,8 +162,11 @@ BEGIN
           OR (jsonb_array_length(sc.evidence->'raw_preview'->'article_ids') > 1
               AND sc.evidence->'raw_preview'->>'article_selection' = 'bound_lexeme_article_set')
         ELSE false END
+      -- C-1114-05 (decided 14.11): not for stage-2 items (synonyms / family 360 added in stage 2; depth 1)
+      AND NOT public.d10_item_stage2_v1(i.id)
       AND nullif(btrim(e.lemma), '') IS NOT NULL
         AND private.lexeme360_subtype_is_displayable_v1(e.expression_subtype, true)
+      AND private.d10_family_member_ok_v1(l.pos::text, l.id, e.id)  -- C-1117-11
       AND NOT EXISTS (SELECT 1 FROM public.lexeme_processing_items existing
         WHERE existing.job_id = p_job_id AND existing.expression_id = e.id)
       AND NOT EXISTS (SELECT 1 FROM private.d10_job_family_injections_v1 prior
@@ -169,6 +177,6 @@ BEGIN
     INSERT INTO private.synonym_family_completed_v1(job_id) VALUES(p_job_id) ON CONFLICT(job_id) DO UPDATE SET checked_at=now();
   END IF;
   RETURN jsonb_build_object('ok', true, 'added', v_added,
-    'has_more', v_has_more, 'version', 'd10_verified_verb_family_v4');
+    'has_more', v_has_more, 'version', 'd10_verified_family_v5');
 END;
 $function$

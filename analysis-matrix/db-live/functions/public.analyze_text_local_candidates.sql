@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_max_window integer
 CREATE OR REPLACE FUNCTION public.analyze_text_local_candidates(p_text text, p_max_window integer DEFAULT 4)

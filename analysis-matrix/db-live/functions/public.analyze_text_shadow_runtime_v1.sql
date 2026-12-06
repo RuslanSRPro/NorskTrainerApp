@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_release_code text
 CREATE OR REPLACE FUNCTION public.analyze_text_shadow_runtime_v1(p_text text, p_release_code text DEFAULT 'runtime-proof-v0'::text)

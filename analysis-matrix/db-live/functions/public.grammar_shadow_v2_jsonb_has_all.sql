@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_actual jsonb, p_expected jsonb
 CREATE OR REPLACE FUNCTION public.grammar_shadow_v2_jsonb_has_all(p_actual jsonb, p_expected jsonb)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p synonym_pair_v1
 CREATE OR REPLACE FUNCTION private.synonym_publishable_v1(p synonym_pair_v1)

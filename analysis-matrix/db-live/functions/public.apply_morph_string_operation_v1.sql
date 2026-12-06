@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_source text, p_pattern jsonb
 CREATE OR REPLACE FUNCTION public.apply_morph_string_operation_v1(p_source text, p_pattern jsonb)

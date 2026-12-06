@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_check_id uuid
 CREATE OR REPLACE FUNCTION public.d10_record_expression_own_article_evidence_v1(p_check_id uuid)

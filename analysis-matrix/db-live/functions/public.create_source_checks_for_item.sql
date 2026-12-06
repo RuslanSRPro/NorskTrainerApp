@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_item_id uuid, p_sources text[], p_stage text
 CREATE OR REPLACE FUNCTION public.create_source_checks_for_item(p_item_id uuid, p_sources text[] DEFAULT ARRAY['NAOB'::text, 'Ordbokene'::text, 'Lexin'::text, 'Wiktionary'::text, 'Språkrådet'::text], p_stage text DEFAULT 'lemma'::text)

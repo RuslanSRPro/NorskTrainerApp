@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_source text
 CREATE OR REPLACE FUNCTION public.simplify_first_double_consonant_v1(p_source text)

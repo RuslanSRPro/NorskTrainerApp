@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_batch_id uuid, p_release_code text
 CREATE OR REPLACE FUNCTION public.promote_phrase_build_release_to_shadow_v1(p_batch_id uuid, p_release_code text DEFAULT 'runtime-structural-v1.6'::text)

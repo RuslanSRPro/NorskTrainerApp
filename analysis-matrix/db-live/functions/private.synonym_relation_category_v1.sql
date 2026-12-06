@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_ai text, p_pattern text, p_matched_ok boolean, p_fwd boolean, p_rev boolean, p_same boolean, p_restriction boolean, p_has_definitions boolean
 CREATE OR REPLACE FUNCTION private.synonym_relation_category_v1(p_ai text, p_pattern text, p_matched_ok boolean, p_fwd boolean, p_rev boolean, p_same boolean, p_restriction boolean, p_has_definitions boolean)

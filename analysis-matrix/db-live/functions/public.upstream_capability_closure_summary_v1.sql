@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text
 CREATE OR REPLACE FUNCTION public.upstream_capability_closure_summary_v1(p_release_code text DEFAULT 'runtime-structural-v1.21'::text)

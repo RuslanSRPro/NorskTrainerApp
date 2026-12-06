@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.expand_multi_pos_occurrences_for_job(p_job_id uuid)
@@ -52,6 +52,8 @@ begin
       and i.expression_id is null
       and i.match_type = 'token'
       and sc.status in ('done', 'partial')
+      -- C-1114-05 (decided 14.11): not for stage-2 items (synonyms / family 360 added in stage 2; depth 1)
+      and not public.d10_item_stage2_v1(i.id)
     group by i.id, i.pos, i.normalized_lemma,
       i.result_summary->'resolved_features'->>'disambiguation_rule'
   loop
@@ -59,7 +61,7 @@ begin
     -- — extract_all_pos_from_source_evidence теперь требует лемму для
     -- lemma-anchored извлечения (см. её собственный комментарий, случай
     -- "blå"→ложный verb от чужой статьи "bla" на той же странице).
-    v_pos_array := public.extract_all_pos_from_source_evidence(v_item.verification_evidence, v_item.normalized_lemma);
+    v_pos_array := public.extract_all_pos_from_source_evidence_v2(v_item.verification_evidence, v_item.normalized_lemma) /* C-1123-50 */;
 
     -- A single exact Bokmål article with a verified POS can resolve an
     -- analyzer's missing POS. Never override an explicit analyzer POS or
@@ -125,7 +127,7 @@ begin
       -- D10 11.11.2026 (agreed, d10_missing_pos_split_v1): several parts of speech in the evidence and
       -- none known -> the item takes the first one (its checks run again with it), the rest are cloned below.
       v_pos_array := array(select p from unnest(v_pos_array) p
-                           where p in ('noun', 'verb', 'adjective', 'determiner'));
+                           where p in ('noun', 'verb', 'adjective', 'adverb', 'preposition', 'pronoun', 'determiner', 'conjunction', 'subjunction', 'interjection', 'numeral'));
       if array_length(v_pos_array, 1) is null then
         continue;
       end if;
@@ -176,7 +178,7 @@ begin
     else
       for v_i in 1 .. array_length(v_pos_array, 1) loop
         v_target_pos := v_pos_array[v_i];
-        if v_target_pos not in ('noun', 'verb', 'adjective', 'determiner') then
+        if v_target_pos not in ('noun', 'verb', 'adjective', 'adverb', 'preposition', 'pronoun', 'determiner', 'conjunction', 'subjunction', 'interjection', 'numeral') then
           continue;
         end if;
 

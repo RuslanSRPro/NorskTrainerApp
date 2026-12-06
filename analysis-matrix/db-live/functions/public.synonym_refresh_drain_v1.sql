@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_max integer
 CREATE OR REPLACE FUNCTION public.synonym_refresh_drain_v1(p_max integer DEFAULT 200)

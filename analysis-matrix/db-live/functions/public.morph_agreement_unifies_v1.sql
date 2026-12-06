@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_left_features jsonb, p_right_features jsonb
 CREATE OR REPLACE FUNCTION public.morph_agreement_unifies_v1(p_left_features jsonb, p_right_features jsonb)

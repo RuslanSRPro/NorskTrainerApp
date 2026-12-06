@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_homograph_candidates_for_job_v1(p_job_id uuid, p_limit integer DEFAULT 20)
@@ -18,6 +18,10 @@ AS $function$
       AND (i.result_summary->>'promotion_status' = 'promoted' OR i.status = 'done')
       AND l.homograph_key = ''
       AND l.pos IN ('verb', 'noun', 'adjective', 'determiner')
+      -- C-1114-05 (decided 14.11): not for stage-2 items (synonyms / family 360 added in stage 2; depth 1)
+      AND (NOT public.d10_item_stage2_v1(i.id) OR NOT EXISTS (
+        SELECT 1 FROM private.authoritative_morphology_article_bindings_v2 own
+        WHERE own.lexeme_id=l.id AND own.is_active AND own.dictionary_code='bm' AND own.pos=l.pos))
     ORDER BY i.lexeme_id, i.id
   ),
   arts AS (
@@ -43,15 +47,25 @@ AS $function$
     WHERE x ~ '^[1-9][0-9]*$'
   )
   SELECT a.item_id, a.lexeme_id, t.lemma, t.pos,
-         public.d10_lexeme_article_ids_v1(a.lexeme_id), a.article_id
+         coalesce((SELECT array_agg(DISTINCT b.article_id ORDER BY b.article_id)
+           FROM private.authoritative_morphology_article_bindings_v2 b
+           WHERE b.lexeme_id=a.lexeme_id AND b.is_active AND b.dictionary_code='bm'
+             AND b.pos=t.pos),'{}'::bigint[]), a.article_id
   FROM arts a JOIN tok t ON t.item_id = a.item_id
-  WHERE NOT (a.article_id = ANY (public.d10_lexeme_article_ids_v1(a.lexeme_id)))
+  WHERE NOT EXISTS (SELECT 1 FROM private.authoritative_morphology_article_bindings_v2 own
+    WHERE own.lexeme_id=a.lexeme_id AND own.is_active AND own.dictionary_code='bm'
+      AND own.article_id=a.article_id AND own.pos=t.pos)
+    -- C-1113-17 (D17): a decision counts only if it was made within THIS analysis (after the job started);
+    -- older decisions (skipped / r8_same_forms) are decided again from the fresh article
     AND NOT EXISTS (SELECT 1 FROM private.d10_homograph_article_decisions_v1 d
-                    WHERE d.main_lexeme_id = a.lexeme_id AND d.article_id = a.article_id)
+                    WHERE d.main_lexeme_id = a.lexeme_id AND d.article_id = a.article_id
+                      AND d.decided_at >= (SELECT j.created_at FROM public.lexeme_processing_jobs j WHERE j.id = p_job_id))
+    -- C-1113-22: articles of existing R9 cards (homograph_key <> '') are decided again too (R9 -> R8 possible);
+    -- only an article bound to another main card of this lemma and part of speech stays out
     AND NOT EXISTS (SELECT 1 FROM private.authoritative_morphology_article_bindings_v2 ob
                     JOIN public.lexemes ol ON ol.id = ob.lexeme_id
                     WHERE ob.article_id = a.article_id AND ob.is_active
-                      AND ol.lemma = t.lemma AND ol.pos = t.pos)
+                      AND ol.lemma = t.lemma AND ol.pos = t.pos AND coalesce(ol.homograph_key, '') = '')
   ORDER BY a.lexeme_id, a.article_id
   LIMIT greatest(1, least(coalesce(p_limit, 20), 100));
 $function$

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_payload jsonb
 CREATE OR REPLACE FUNCTION public.d10_ordbokene_explanation_paths_v1(p_payload jsonb)
@@ -66,7 +66,7 @@ BEGIN
           WHEN v_item->>'type_' = 'entity' AND v_item->>'id' = 'se' THEN 'se'
           ELSE '' END || v_parts[v_i];
       END LOOP;
-      v_text := btrim(regexp_replace(v_text, '\s+', ' ', 'g'));
+      v_text := btrim(regexp_replace(v_text, '\\s+', ' ', 'g'));
       IF v_text <> '' AND NOT (v_text = ANY (v_seen)) AND coalesce(array_length(v_seen, 1), 0) < 12 THEN
         v_seen := v_seen || v_text;
         v_ord := v_ord + 1;

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_child_code text, p_parent_code text
 CREATE OR REPLACE FUNCTION public.validate_runtime_constraint_fact_inheritance_v1(p_child_code text, p_parent_code text)

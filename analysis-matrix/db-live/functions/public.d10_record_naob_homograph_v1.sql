@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_main_lexeme_id uuid, p_slug text, p_decision text, p_hgno integer, p_definition text, p_evidence jsonb, p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_record_naob_homograph_v1(p_main_lexeme_id uuid, p_slug text, p_decision text, p_hgno integer, p_definition text, p_evidence jsonb, p_job_id uuid)
@@ -13,6 +13,7 @@ DECLARE
   v_card uuid;
   v_key text;
   n integer;
+  v_link record;
 BEGIN
   SELECT * INTO v_main FROM public.lexemes WHERE id = p_main_lexeme_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'NAOB_HOMOGRAPH_MAIN_NOT_FOUND'; END IF;
@@ -35,16 +36,46 @@ BEGIN
   SELECT * INTO v_row FROM private.d10_naob_homograph_cards_v1 c
   WHERE c.main_lexeme_id = p_main_lexeme_id AND c.slug = p_slug;
   IF FOUND THEN
-    RETURN v_row.card_lexeme_id;
+    -- C-1122-05: retain identity and history, not the old decision/evidence.
+    v_card := v_row.card_lexeme_id;
+    IF (v_row.decision = 'main_article' AND p_decision IN ('r9_card','r8_same_forms'))
+       OR (p_decision = 'main_article' AND v_card IS NOT NULL AND v_card <> p_main_lexeme_id) THEN
+      RAISE EXCEPTION 'NAOB_HOMOGRAPH_MAIN_REASSIGNMENT_REVIEW';
+    END IF;
+    INSERT INTO private.d10_naob_homograph_history_v2(main_lexeme_id,slug,event,previous,incoming)
+    SELECT p_main_lexeme_id,p_slug,'refresh',
+      jsonb_build_object('decision_row',to_jsonb(v_row),'card',to_jsonb(l)),
+      jsonb_build_object('decision',p_decision,'hgno',p_hgno,'definition',p_definition,
+        'evidence',p_evidence,'job_id',p_job_id)
+    FROM (SELECT 1) s LEFT JOIN public.lexemes l ON l.id=v_card;
+  END IF;
+
+  IF p_decision = 'r8_same_forms' AND v_card IS NOT NULL AND v_card <> p_main_lexeme_id THEN
+    -- A positive same-forms decision can hide a former R9; uncertainty never does.
+    IF NOT EXISTS (SELECT 1 FROM private.d10_lexeme_merge_links_v1 k
+      WHERE k.hidden_lexeme_id=v_card AND k.visible_lexeme_id=p_main_lexeme_id
+        AND k.state='hidden' AND k.reason='naob_r8_same_forms_as_main'
+        AND k.evidence->>'slug'=p_slug) THEN
+      INSERT INTO private.d10_lexeme_merge_links_v1(hidden_lexeme_id,visible_lexeme_id,reason,
+        job_id,state,previous_dictionary_status,previous_exclusion_reason,evidence)
+      SELECT v_card,p_main_lexeme_id,'naob_r8_same_forms_as_main',p_job_id,'hidden',
+        l.dictionary_status,l.dictionary_exclusion_reason,
+        coalesce(p_evidence,'{}'::jsonb)||jsonb_build_object('provider','NAOB','slug',p_slug)
+      FROM public.lexemes l WHERE l.id=v_card AND l.dictionary_status IS DISTINCT FROM 'excluded';
+      UPDATE public.lexemes SET dictionary_status='excluded',
+        dictionary_exclusion_reason='d10_naob_r9_hidden_r8_same_forms_as_main',updated_at=now()
+      WHERE id=v_card AND dictionary_status IS DISTINCT FROM 'excluded';
+    END IF;
   END IF;
 
   IF p_decision = 'main_article' THEN
     IF EXISTS (SELECT 1 FROM private.d10_naob_homograph_cards_v1 c
-               WHERE c.main_lexeme_id = p_main_lexeme_id AND c.decision = 'main_article') THEN
+               WHERE c.main_lexeme_id = p_main_lexeme_id AND c.decision = 'main_article' AND c.slug <> p_slug) THEN
       RAISE EXCEPTION 'NAOB_HOMOGRAPH_MAIN_ALREADY_BOUND';
     END IF;
     v_card := p_main_lexeme_id;
   ELSIF p_decision = 'r9_card' THEN
+    IF v_card IS NULL THEN
     IF to_regclass('public.lexemes_lemma_pos_unique') IS NOT NULL THEN
       RAISE EXCEPTION 'HOMOGRAPH_CARDS_NOT_ENABLED';
     END IF;
@@ -65,13 +96,31 @@ BEGIN
       v_main.verification_status, v_main.verification_tier, v_main.source_verified,
       v_main.verification_evidence, v_main.verification_version, 'd10-naob-homograph-card-v1')
     RETURNING id INTO v_card;
+    END IF;
+    -- Restore only exclusions created by this mechanism; keep all learning rows.
+    SELECT * INTO v_link FROM private.d10_lexeme_merge_links_v1 k
+    WHERE k.hidden_lexeme_id=v_card AND k.visible_lexeme_id=p_main_lexeme_id
+      AND k.state='hidden' AND k.reason='naob_r8_same_forms_as_main'
+      AND k.evidence->>'slug'=p_slug ORDER BY k.created_at DESC,k.id DESC LIMIT 1;
+    IF FOUND THEN
+      UPDATE public.lexemes SET dictionary_status=coalesce(v_link.previous_dictionary_status,'active'),
+        dictionary_exclusion_reason=v_link.previous_exclusion_reason,updated_at=now()
+      WHERE id=v_card AND dictionary_exclusion_reason='d10_naob_r9_hidden_r8_same_forms_as_main';
+      IF FOUND THEN
+        UPDATE private.d10_lexeme_merge_links_v1 SET state='restored',restored_at=now(),restored_job_id=p_job_id
+        WHERE id=v_link.id;
+      END IF;
+    END IF;
   END IF;
 
   INSERT INTO private.d10_naob_homograph_cards_v1 (
     main_lexeme_id, slug, decision, hgno, card_lexeme_id, definition, evidence, job_id)
   VALUES (p_main_lexeme_id, p_slug, p_decision, p_hgno, v_card,
-    nullif(left(btrim(coalesce(p_definition, '')), 1000), ''), coalesce(p_evidence, '{}'::jsonb), p_job_id);
+    nullif(left(btrim(coalesce(p_definition, '')), 1000), ''), coalesce(p_evidence, '{}'::jsonb), p_job_id)
+  ON CONFLICT (main_lexeme_id,slug) DO UPDATE SET
+    decision=excluded.decision,hgno=excluded.hgno,card_lexeme_id=excluded.card_lexeme_id,
+    definition=excluded.definition,evidence=excluded.evidence,job_id=excluded.job_id,decided_at=now();
 
-  RETURN v_card;
+  RETURN CASE WHEN p_decision IN ('main_article','r9_card') THEN v_card END;
 END
 $function$

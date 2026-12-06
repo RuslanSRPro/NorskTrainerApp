@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pipeline_id uuid
 CREATE OR REPLACE FUNCTION public.get_pipeline_progress(p_pipeline_id uuid)

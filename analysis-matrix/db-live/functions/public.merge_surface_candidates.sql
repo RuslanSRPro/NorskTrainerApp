@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_surface_form text
 CREATE OR REPLACE FUNCTION public.merge_surface_candidates(p_surface_form text)

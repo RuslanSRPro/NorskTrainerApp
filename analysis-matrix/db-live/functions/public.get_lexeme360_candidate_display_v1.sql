@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.get_lexeme360_candidate_display_v1(p_lexeme_id uuid)
@@ -10,7 +10,7 @@ AS $function$
 WITH base AS MATERIALIZED (
   SELECT c.id,c.lemma,c.expression_subtype,c.status,e.lexeme_id
   FROM public.get_lexeme360_candidate_expressions_v2(p_lexeme_id) c
-  JOIN public.expression_catalog e ON e.id=c.id
+  JOIN public.expression_catalog e ON e.id=c.id /* C-1201-05: never the opened card itself */ WHERE e.lexeme_id IS DISTINCT FROM p_lexeme_id
 ), own_ranked AS (
   SELECT b.id,tr.language_code,
     coalesce(nullif(btrim(tr.canonical_translation),''),btrim(tr.translation)) AS translation,

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_call jsonb, p_rows jsonb
 CREATE OR REPLACE FUNCTION public.d10_synonym_log_ai_call_v2(p_call jsonb, p_rows jsonb)

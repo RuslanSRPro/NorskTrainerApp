@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_expectations jsonb, p_shadow_projection jsonb, p_comparison jsonb
 CREATE OR REPLACE FUNCTION public.evaluate_grammar_shadow_v2_expectations(p_expectations jsonb, p_shadow_projection jsonb, p_comparison jsonb)

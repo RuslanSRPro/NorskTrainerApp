@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_resolution jsonb, p_display_groups jsonb, p_comparison jsonb
 CREATE OR REPLACE FUNCTION public.publish_authoritative_morphology_snapshot_v2(p_lexeme_id uuid, p_resolution jsonb, p_display_groups jsonb, p_comparison jsonb)

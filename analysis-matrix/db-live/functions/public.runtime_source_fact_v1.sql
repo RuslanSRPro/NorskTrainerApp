@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_fact_code text
 CREATE OR REPLACE FUNCTION public.runtime_source_fact_v1(p_fact_code text)

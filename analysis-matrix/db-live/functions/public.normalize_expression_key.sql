@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: input text
 CREATE OR REPLACE FUNCTION public.normalize_expression_key(input text)
@@ -12,7 +12,7 @@ AS $function$
         regexp_replace(
           regexp_replace(
             lower(coalesce(input, '')),
-            '[.,!?;:()«»"''\[\]{}]',
+            '[.,!?;:()«»"''\\[\\]{}]',
             '',
             'g'
           ),

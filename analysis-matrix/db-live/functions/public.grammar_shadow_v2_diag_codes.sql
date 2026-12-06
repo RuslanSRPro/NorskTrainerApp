@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_diagnostics jsonb
 CREATE OR REPLACE FUNCTION public.grammar_shadow_v2_diag_codes(p_diagnostics jsonb)

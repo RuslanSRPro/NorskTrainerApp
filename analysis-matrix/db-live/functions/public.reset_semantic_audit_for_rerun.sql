@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_scope text
 CREATE OR REPLACE FUNCTION public.reset_semantic_audit_for_rerun(p_scope text DEFAULT 'all'::text)

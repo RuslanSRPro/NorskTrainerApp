@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_article_id bigint, p_dictionary_code text
 CREATE OR REPLACE FUNCTION public.get_ordbokene_article_cache(p_article_id bigint, p_dictionary_code text)

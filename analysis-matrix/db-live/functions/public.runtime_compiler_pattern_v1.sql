@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_ir jsonb, p_pattern_type text, p_branch_id text
 CREATE OR REPLACE FUNCTION public.runtime_compiler_pattern_v1(p_ir jsonb, p_pattern_type text, p_branch_id text DEFAULT NULL::text)

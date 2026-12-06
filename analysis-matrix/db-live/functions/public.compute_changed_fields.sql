@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_old jsonb, p_new jsonb
 CREATE OR REPLACE FUNCTION public.compute_changed_fields(p_old jsonb, p_new jsonb)

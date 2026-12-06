@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lease_token uuid, p_rows jsonb, p_model text, p_prompt_version text
 CREATE OR REPLACE FUNCTION public.d10_synonym_fit_record_v1(p_lease_token uuid, p_rows jsonb, p_model text, p_prompt_version text)
@@ -12,7 +12,7 @@ BEGIN
   WITH ans AS (
     SELECT a->>'fit_key' AS k, (a->>'uk_index')::int AS ui, (a->>'en_index')::int AS ei
     FROM jsonb_array_elements(coalesce(p_rows, '[]'::jsonb)) a
-    WHERE (a->>'uk_index') ~ '^-?\d+$' AND (a->>'en_index') ~ '^-?\d+$'
+    WHERE (a->>'uk_index') ~ '^-?\\d+$' AND (a->>'en_index') ~ '^-?\\d+$'
   ), upd AS (
     UPDATE private.synonym_sense_fit_v1 f SET
       status = 'done',

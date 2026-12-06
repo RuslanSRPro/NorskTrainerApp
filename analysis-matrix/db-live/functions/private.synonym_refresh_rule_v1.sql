@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate uuid
 CREATE OR REPLACE FUNCTION private.synonym_refresh_rule_v1(p_candidate uuid)

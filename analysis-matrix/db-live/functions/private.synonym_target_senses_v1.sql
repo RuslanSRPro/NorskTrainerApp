@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_article bigint, p_defs jsonb
 CREATE OR REPLACE FUNCTION private.synonym_target_senses_v1(p_article bigint, p_defs jsonb)

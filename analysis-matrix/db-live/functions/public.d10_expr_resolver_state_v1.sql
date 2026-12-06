@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_norm text, p_own_article_id bigint, p_parent_article_ids bigint[]
 CREATE OR REPLACE FUNCTION public.d10_expr_resolver_state_v1(p_norm text, p_own_article_id bigint, p_parent_article_ids bigint[])

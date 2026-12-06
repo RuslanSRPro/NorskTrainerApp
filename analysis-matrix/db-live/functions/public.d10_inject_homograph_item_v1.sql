@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_card_lexeme_id uuid, p_main_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.d10_inject_homograph_item_v1(p_job_id uuid, p_card_lexeme_id uuid, p_main_lexeme_id uuid)

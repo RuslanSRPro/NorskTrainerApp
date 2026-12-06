@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_tokens jsonb
 CREATE OR REPLACE FUNCTION public.build_early_source_expression_candidates_v1(p_tokens jsonb)

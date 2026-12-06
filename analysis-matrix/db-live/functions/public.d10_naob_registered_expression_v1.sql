@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_expression_id uuid, p_query text
 CREATE OR REPLACE FUNCTION public.d10_naob_registered_expression_v1(p_expression_id uuid, p_query text)
@@ -15,8 +15,8 @@ AS $function$
   FROM public.expression_catalog e
   WHERE e.id = p_expression_id
     AND e.source_naob IS TRUE
-    AND lower(btrim(regexp_replace(translate(e.lemma, '[]', ''), '\s+', ' ', 'g')))
-      = lower(btrim(regexp_replace(translate(p_query, '[]', ''), '\s+', ' ', 'g')))
+    AND lower(btrim(regexp_replace(translate(e.lemma, '[]', ''), '\\s+', ' ', 'g')))
+      = lower(btrim(regexp_replace(translate(p_query, '[]', ''), '\\s+', ' ', 'g')))
     AND EXISTS (SELECT 1 FROM private.lexeme360_expression_roots_v1 b
                 WHERE b.expression_id = e.id AND b.evidence ? 'naob')
 $function$

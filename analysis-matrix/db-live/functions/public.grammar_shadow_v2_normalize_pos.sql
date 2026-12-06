@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pos text
 CREATE OR REPLACE FUNCTION public.grammar_shadow_v2_normalize_pos(p_pos text)

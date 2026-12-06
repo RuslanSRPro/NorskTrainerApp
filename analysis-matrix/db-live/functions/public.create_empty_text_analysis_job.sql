@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_user_id text, p_ingestion_version text
 CREATE OR REPLACE FUNCTION public.create_empty_text_analysis_job(p_text text, p_user_id text DEFAULT NULL::text, p_ingestion_version text DEFAULT 'ts_expression_aware_ingestion_v1'::text)

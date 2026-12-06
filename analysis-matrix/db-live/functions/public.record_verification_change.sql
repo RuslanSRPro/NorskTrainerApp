@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_entity_type text, p_entity_id uuid, p_source text, p_new_verification_tier text, p_new_verification_status text, p_change_reason text, p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.record_verification_change(p_entity_type text, p_entity_id uuid, p_source text, p_new_verification_tier text, p_new_verification_status text, p_change_reason text, p_evidence jsonb DEFAULT '{}'::jsonb)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_readings jsonb, p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.resolve_morph_readings_v1(p_readings jsonb, p_evidence jsonb DEFAULT '[]'::jsonb)

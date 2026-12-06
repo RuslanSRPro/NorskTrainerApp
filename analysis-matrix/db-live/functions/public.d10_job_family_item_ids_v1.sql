@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_item_ids uuid[]
 CREATE OR REPLACE FUNCTION public.d10_job_family_item_ids_v1(p_job_id uuid, p_item_ids uuid[])

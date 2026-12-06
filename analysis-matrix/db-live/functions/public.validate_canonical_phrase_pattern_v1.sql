@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pattern jsonb
 CREATE OR REPLACE FUNCTION public.validate_canonical_phrase_pattern_v1(p_pattern jsonb)

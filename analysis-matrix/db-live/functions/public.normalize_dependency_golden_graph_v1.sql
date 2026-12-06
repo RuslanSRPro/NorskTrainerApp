@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_graph jsonb
 CREATE OR REPLACE FUNCTION public.normalize_dependency_golden_graph_v1(p_graph jsonb)

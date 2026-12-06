@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_ids uuid[]
 CREATE OR REPLACE FUNCTION public.get_canonical_lexeme_translations_v1(p_lexeme_ids uuid[])
@@ -35,7 +35,10 @@ AS $function$
       translation.translation_rank,
       translation.id,
       (translation.expression_id IS NOT NULL AND translation.enrichment_evidence->>'expression_review_version'='d10_expression_review_v2' AND translation.enrichment_evidence->'review'->>'status'='accepted') as current_expression,
-      request_kind.is_expression
+      request_kind.is_expression,
+      -- C-1117-18: Lexin homograph of the row's entry, and the expression a row belongs to (null for a word row)
+      translation.source_homograph,
+      null::uuid as cand_expression_id
     from public.entity_translations translation
     join request_kind on request_kind.lexeme_id = translation.lexeme_id
     where translation.expression_id is null
@@ -59,7 +62,9 @@ AS $function$
       translation.translation_rank,
       translation.id,
       (translation.expression_id IS NOT NULL AND translation.enrichment_evidence->>'expression_review_version'='d10_expression_review_v2' AND translation.enrichment_evidence->'review'->>'status'='accepted') as current_expression,
-      true as is_expression
+      true as is_expression,
+      translation.source_homograph,
+      translation.expression_id as cand_expression_id
     from public.expression_catalog expression
     join requested on requested.lexeme_id = expression.lexeme_id
     join public.entity_translations translation
@@ -77,16 +82,44 @@ AS $function$
     -- (get_lexeme_translation_approx_v1) already follows the same rule.
     select all_candidates.*
     from all_candidates
-    where (all_candidates.current_expression OR NOT EXISTS (select 1 from all_candidates newer where newer.lexeme_id=all_candidates.lexeme_id and newer.language_code=all_candidates.language_code and newer.current_expression))
-      AND (all_candidates.current_expression OR all_candidates.source is distinct from 'ai_fallback'
-       or not exists (
-         select 1
-         from all_candidates other
-         where other.lexeme_id = all_candidates.lexeme_id
-           and other.language_code = all_candidates.language_code
-           and other.source is distinct from 'ai_fallback'
-       )
-       )
+    where all_candidates.source is distinct from 'ai_fallback'
+      OR (NOT EXISTS(select 1 from all_candidates other
+            where other.lexeme_id=all_candidates.lexeme_id and other.language_code=all_candidates.language_code
+              and other.source is distinct from 'ai_fallback')
+          AND (all_candidates.current_expression OR NOT EXISTS(select 1 from all_candidates newer
+            where newer.lexeme_id=all_candidates.lexeme_id and newer.language_code=all_candidates.language_code
+              and newer.current_expression)))
+  ), lexin_entries as (
+    -- C-1117-18 (main sense of the card): the Lexin entries of each card with their order and homograph
+    select c.lexeme_id, c.cand_expression_id, c.source_entry_id::text as entry_id,
+      min(c.entry_order) as entry_order, max(c.source_homograph) as hom
+    from candidates c
+    where c.source = 'lexin' and c.source_entry_id is not null
+    group by c.lexeme_id, c.cand_expression_id, c.source_entry_id::text
+  ), lexin_first as (
+    select distinct on (e.lexeme_id, e.cand_expression_id) e.lexeme_id, e.cand_expression_id, e.entry_id, e.hom
+    from lexin_entries e
+    order by e.lexeme_id, e.cand_expression_id, e.entry_order nulls last, e.entry_id
+  ), lexin_pinned as (
+    -- the pinned main entry (private.d10_card_main_sense_v1), when it is still one of the card's entries; its
+    -- homograph is the one the worker decided (by the card's forms) - null = not decided, nothing is filtered
+    select e.lexeme_id, e.cand_expression_id, e.entry_id, pin.homograph as hom
+    from lexin_entries e
+    join private.d10_card_main_sense_v1 pin
+      on pin.source = 'lexin' and pin.main_ref = e.entry_id
+     and ((e.cand_expression_id is null and pin.lexeme_id = e.lexeme_id)
+          or (e.cand_expression_id is not null and pin.expression_id = e.cand_expression_id))
+  ), lexin_main as (
+    select f.lexeme_id, f.cand_expression_id, coalesce(p.entry_id, f.entry_id) as entry_id, p.hom as hom
+    from lexin_first f
+    left join lexin_pinned p on p.lexeme_id = f.lexeme_id and p.cand_expression_id is not distinct from f.cand_expression_id
+  ), candidates_main as (
+    -- the main entry first; entries of ANOTHER homograph (Lexin hom-N) are another word and are not shown
+    select c.*, (c.source = 'lexin' and c.source_entry_id::text = m.entry_id) as is_main
+    from candidates c
+    left join lexin_main m on m.lexeme_id = c.lexeme_id and m.cand_expression_id is not distinct from c.cand_expression_id
+    where not (c.source = 'lexin' and c.source_homograph is not null and m.hom is not null
+               and c.source_homograph <> m.hom)
   ), article_ranked as (
     select
       candidates.*,
@@ -109,7 +142,7 @@ AS $function$
           coalesce(candidates.translation_rank, 999),
           candidates.id
       ) as article_rank
-    from candidates
+    from candidates_main candidates
   ), article_winners as (
     select *
     from article_ranked
@@ -147,6 +180,7 @@ AS $function$
             when 'ai_fallback' then 3
             else 9
           end,
+          case when deduplicated.is_main then 0 else 1 end,   -- C-1117-18: the card's main sense first
           coalesce(deduplicated.entry_order, 999999),
           coalesce(deduplicated.sense_rank, 999),
           coalesce(deduplicated.translation_rank, 999),

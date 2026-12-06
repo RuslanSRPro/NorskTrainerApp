@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_snapshot jsonb, p_s_type text, p_s_id uuid, p_t_type text, p_t_id uuid, p_t_article text, p_matched_text text
 CREATE OR REPLACE FUNCTION private.synonym_pair_senses_v1(p_snapshot jsonb, p_s_type text, p_s_id uuid, p_t_type text, p_t_id uuid, p_t_article text, p_matched_text text)

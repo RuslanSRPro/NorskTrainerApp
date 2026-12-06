@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: 
 CREATE OR REPLACE FUNCTION public.d10_expr_category_eval_sample_v1()
@@ -25,7 +25,7 @@ AS $function$
     UNION ALL (SELECT *, subtype FROM base WHERE subtype = 'conversation_phrase' ORDER BY ord LIMIT 8)
     UNION ALL (SELECT *, subtype FROM base WHERE subtype = 'discourse_marker' ORDER BY ord LIMIT 8)
     UNION ALL (SELECT *, subtype FROM base WHERE subtype = 'collocation' ORDER BY ord LIMIT 10)
-    UNION ALL (SELECT *, subtype FROM base WHERE subtype = 'fixed_expression' AND lemma !~ '[\./]' ORDER BY ord LIMIT 10)
+    UNION ALL (SELECT *, subtype FROM base WHERE subtype = 'fixed_expression' AND lemma !~ '[\\./]' ORDER BY ord LIMIT 10)
     UNION ALL (SELECT *, 'suspect:particle_verb' FROM base WHERE subtype = 'particle_verb'
                  AND lemma !~* ' (inn|ut|opp|ned|fram|frem|av|på|an|til|bort|igjen|sammen|over|unna|vekk|tilbake|rundt|innom|gjennom|forbi|etter|med|om)$'
                ORDER BY ord LIMIT 9)

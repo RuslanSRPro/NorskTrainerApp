@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_item_id uuid
 CREATE OR REPLACE FUNCTION public.recalculate_lexeme_processing_item(p_item_id uuid)
@@ -93,8 +93,22 @@ BEGIN
       'pending', v_pending,
       'successful_evidence', v_success
     )
-  WHERE i.id = p_item_id;
-
-  PERFORM recalculate_lexeme_processing_job(v_job_id);
+  WHERE i.id = p_item_id
+    -- D10_recalc_on_change_v1 (12.11.2026): the item row is written only when something changed. The job is
+    -- then recalculated once, by the item trigger (trg_processing_items_recalculate_job); the explicit second
+    -- recalculation that was here is removed (it doubled every recalculation of the job).
+    AND (i.status IS DISTINCT FROM v_status
+      OR i.current_stage IS DISTINCT FROM (CASE WHEN i.current_stage IN ('semantic_audit','admission_gate','surface_probe')
+        THEN i.current_stage ELSE 'source_checks' END)
+      OR (v_status IN ('done', 'partial', 'failed') AND i.finished_at IS NULL)
+      OR (v_status NOT IN ('done', 'partial', 'failed') AND i.finished_at IS NOT NULL)
+      OR (i.result_summary->>'total_source_checks') IS DISTINCT FROM v_total::text
+      OR (i.result_summary->>'done') IS DISTINCT FROM v_done::text
+      OR (i.result_summary->>'not_found') IS DISTINCT FROM v_not_found::text
+      OR (i.result_summary->>'failed') IS DISTINCT FROM v_failed::text
+      OR (i.result_summary->>'retry_scheduled') IS DISTINCT FROM v_retry::text
+      OR (i.result_summary->>'processing') IS DISTINCT FROM v_processing::text
+      OR (i.result_summary->>'pending') IS DISTINCT FROM v_pending::text
+      OR (i.result_summary->>'successful_evidence') IS DISTINCT FROM v_success::text);
 END;
 $function$

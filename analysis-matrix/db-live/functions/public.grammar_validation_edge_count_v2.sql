@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_relation text, p_predicate_id text, p_clause_id text
 CREATE OR REPLACE FUNCTION public.grammar_validation_edge_count_v2(p_analysis jsonb, p_relation text, p_predicate_id text DEFAULT NULL::text, p_clause_id text DEFAULT NULL::text)

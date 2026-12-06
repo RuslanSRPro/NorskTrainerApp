@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_features jsonb, p_required jsonb
 CREATE OR REPLACE FUNCTION public.morph_features_compatible_v1(p_features jsonb, p_required jsonb)

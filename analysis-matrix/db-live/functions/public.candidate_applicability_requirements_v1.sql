@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate_id uuid
 CREATE OR REPLACE FUNCTION public.candidate_applicability_requirements_v1(p_candidate_id uuid)

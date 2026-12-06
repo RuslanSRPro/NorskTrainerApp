@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer, p_entity_type text
 CREATE OR REPLACE FUNCTION public.enqueue_reverification_batch(p_limit integer DEFAULT 20, p_entity_type text DEFAULT 'all'::text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_rule_id uuid, p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.execute_morphological_inflection_rule_v1(p_rule_id uuid, p_lexeme_id uuid)

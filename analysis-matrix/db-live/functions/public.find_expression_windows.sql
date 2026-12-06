@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_max_window integer
 CREATE OR REPLACE FUNCTION public.find_expression_windows(p_text text, p_max_window integer DEFAULT 4)

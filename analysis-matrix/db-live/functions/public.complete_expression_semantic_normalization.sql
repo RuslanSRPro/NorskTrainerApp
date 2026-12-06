@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_enrichment_id uuid, p_semantic_unit_id uuid
 CREATE OR REPLACE FUNCTION public.complete_expression_semantic_normalization(p_enrichment_id uuid, p_semantic_unit_id uuid)

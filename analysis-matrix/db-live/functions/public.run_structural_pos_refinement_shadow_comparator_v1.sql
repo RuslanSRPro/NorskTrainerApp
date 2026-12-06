@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text, p_parent_release_code text, p_corpus_version text
 CREATE OR REPLACE FUNCTION public.run_structural_pos_refinement_shadow_comparator_v1(p_release_code text DEFAULT 'runtime-structural-v1.7'::text, p_parent_release_code text DEFAULT 'runtime-structural-v1.6'::text, p_corpus_version text DEFAULT 'shadow-corpus-v2.0'::text)

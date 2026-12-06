@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: candidate jsonb
 CREATE OR REPLACE FUNCTION private.lexeme360_candidate_is_displayable_v1(candidate jsonb)

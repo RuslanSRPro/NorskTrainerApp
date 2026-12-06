@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: at text, ai uuid, bt text, bi uuid
 CREATE OR REPLACE FUNCTION private.synonym_family_key_v1(at text, ai uuid, bt text, bi uuid)

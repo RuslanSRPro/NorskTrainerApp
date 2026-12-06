@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_relation text, p_predicate_id text
 CREATE OR REPLACE FUNCTION public.interpretation_dependency_by_relation_v2(p_analysis jsonb, p_relation text, p_predicate_id text)

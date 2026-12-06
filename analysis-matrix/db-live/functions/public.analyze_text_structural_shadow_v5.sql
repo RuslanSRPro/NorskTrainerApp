@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_text text, p_release_code text
 CREATE OR REPLACE FUNCTION public.analyze_text_structural_shadow_v5(p_text text, p_release_code text DEFAULT 'runtime-structural-v1.5'::text)

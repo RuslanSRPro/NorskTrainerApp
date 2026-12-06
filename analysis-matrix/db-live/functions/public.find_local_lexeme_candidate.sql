@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_input text
 CREATE OR REPLACE FUNCTION public.find_local_lexeme_candidate(p_input text)

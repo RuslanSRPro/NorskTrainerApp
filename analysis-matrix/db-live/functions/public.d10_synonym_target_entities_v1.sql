@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_target text, p_kind text
 CREATE OR REPLACE FUNCTION public.d10_synonym_target_entities_v1(p_target text, p_kind text)

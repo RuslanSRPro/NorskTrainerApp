@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_rule_id uuid
 CREATE OR REPLACE FUNCTION public.validate_phrase_rule_operator_v2(p_rule_id uuid)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate_id uuid
 CREATE OR REPLACE FUNCTION public.scoped_operator_templates_for_candidate_v1(p_candidate_id uuid)

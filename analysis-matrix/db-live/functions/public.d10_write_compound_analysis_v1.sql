@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_parts text[], p_links text[], p_source text, p_confidence numeric, p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.d10_write_compound_analysis_v1(p_lexeme_id uuid, p_parts text[], p_links text[], p_source text, p_confidence numeric DEFAULT 0.7, p_evidence jsonb DEFAULT '{}'::jsonb)
@@ -38,7 +38,7 @@ BEGIN
   END IF;
 
   FOR i IN 1..v_n LOOP
-    IF btrim(coalesce(p_parts[i], '')) = '' OR p_parts[i] ~ '\s' THEN
+    IF btrim(coalesce(p_parts[i], '')) = '' OR p_parts[i] ~ '\\s' THEN
       RAISE EXCEPTION USING errcode = '22023', message = 'COMPOUND_PARTS_INVALID';
     END IF;
     IF i < v_n AND coalesce(p_links[i], '') NOT IN ('', 's', 'e') THEN

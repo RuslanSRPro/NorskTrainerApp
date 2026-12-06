@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid, p_lemma text
 CREATE OR REPLACE FUNCTION public.d10_verified_compound_parts(p_lexeme_id uuid, p_lemma text)

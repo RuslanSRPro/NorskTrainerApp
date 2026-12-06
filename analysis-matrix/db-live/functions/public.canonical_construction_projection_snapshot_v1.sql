@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_template_code text, p_reference_codes text[], p_pos text
 CREATE OR REPLACE FUNCTION public.canonical_construction_projection_snapshot_v1(p_template_code text, p_reference_codes text[], p_pos text)

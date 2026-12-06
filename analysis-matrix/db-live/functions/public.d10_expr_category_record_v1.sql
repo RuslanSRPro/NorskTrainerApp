@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_results jsonb, p_model text
 CREATE OR REPLACE FUNCTION public.d10_expr_category_record_v1(p_results jsonb, p_model text)
@@ -23,6 +23,9 @@ BEGIN
       UPDATE private.d10_expr_category_queue_v1 SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'pending' END,
         lease_until = NULL, last_error = left(coalesce(r.error, 'no_answer'), 300) WHERE expression_id = r.id;
       v_outcome := 'retry';
+    -- C-1118-05: a category set by the source (NAOB label «ordtak» -> proverb) is not changed by the AI
+    ELSIF e.category_source = 'naob_ordtak' THEN
+      v_outcome := 'source_kept';
     ELSIF r.category = 'unsure' OR NOT private.d10_expr_category_allowed_v1(r.category) THEN
       v_outcome := 'review_unsure';
     ELSIF q.reason = 'missing' THEN

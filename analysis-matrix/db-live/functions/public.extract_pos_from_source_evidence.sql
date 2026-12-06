@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_verification_evidence jsonb, p_lemma text
 CREATE OR REPLACE FUNCTION public.extract_pos_from_source_evidence(p_verification_evidence jsonb, p_lemma text)
@@ -38,7 +38,7 @@ BEGIN
     WHEN 'substantiv' THEN 'noun' WHEN 'adjektiv' THEN 'adjective' ELSE m[2] END)
   INTO v_positions
   FROM regexp_matches(v_preview,
-    '([[:alpha:]æøå][[:alpha:]æøå-]*)[[:space:]]+(verb|substantiv|adjektiv|adverb)\M', 'g') AS m
+    '([[:alpha:]æøå][[:alpha:]æøå-]*)[[:space:]]+(verb|substantiv|adjektiv|adverb)\\M', 'g') AS m
   WHERE m[1] = v_lemma;
   IF cardinality(v_positions) = 1 THEN RETURN v_positions[1]; END IF;
   RETURN NULL;

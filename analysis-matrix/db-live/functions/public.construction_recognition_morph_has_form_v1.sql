@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_morph jsonb, p_form text
 CREATE OR REPLACE FUNCTION public.construction_recognition_morph_has_form_v1(p_morph jsonb, p_form text)

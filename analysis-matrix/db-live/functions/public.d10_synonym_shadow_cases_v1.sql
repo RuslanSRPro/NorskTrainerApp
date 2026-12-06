@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_synonym_shadow_cases_v1(p_limit integer)

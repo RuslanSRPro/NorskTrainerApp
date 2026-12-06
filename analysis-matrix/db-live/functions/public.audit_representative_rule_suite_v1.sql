@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_suite_code text
 CREATE OR REPLACE FUNCTION public.audit_representative_rule_suite_v1(p_suite_code text DEFAULT 'representative-rule-suite-v1'::text)

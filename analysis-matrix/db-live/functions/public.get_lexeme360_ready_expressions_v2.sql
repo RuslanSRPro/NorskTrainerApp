@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.get_lexeme360_ready_expressions_v2(p_lexeme_id uuid)
@@ -20,7 +20,7 @@ AS $function$
   join public.expression_catalog expression
     on expression.id = binding.expression_id
   join public.lexemes target on target.id = expression.lexeme_id
-  where expression.verification_status in (
+  where /* C-1201-05: never the opened card itself */ expression.lexeme_id is distinct from p_lexeme_id and expression.verification_status in (
       'multi_source', 'authoritative', 'usage_verified'
     )
     and private.lexeme360_subtype_is_displayable_v1(

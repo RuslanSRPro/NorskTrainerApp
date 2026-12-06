@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_expected jsonb
 CREATE OR REPLACE FUNCTION public.normalize_runtime_expected_matches_v0_1(p_expected jsonb)

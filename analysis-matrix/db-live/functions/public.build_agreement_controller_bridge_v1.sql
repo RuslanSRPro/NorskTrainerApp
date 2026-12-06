@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sentence jsonb
 CREATE OR REPLACE FUNCTION public.build_agreement_controller_bridge_v1(p_sentence jsonb)

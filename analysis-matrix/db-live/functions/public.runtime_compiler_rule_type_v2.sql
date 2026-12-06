@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pattern_type text, p_manifest jsonb
 CREATE OR REPLACE FUNCTION public.runtime_compiler_rule_type_v2(p_pattern_type text, p_manifest jsonb)

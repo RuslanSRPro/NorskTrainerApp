@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_parent_code text, p_child_code text
 CREATE OR REPLACE FUNCTION public.inherit_runtime_release_materialized_facts_v1(p_parent_code text, p_child_code text)

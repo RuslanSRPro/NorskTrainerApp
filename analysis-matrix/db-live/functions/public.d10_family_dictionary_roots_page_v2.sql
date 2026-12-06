@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_limit integer
 CREATE OR REPLACE FUNCTION public.d10_family_dictionary_roots_page_v2(p_job_id uuid, p_limit integer DEFAULT 2)

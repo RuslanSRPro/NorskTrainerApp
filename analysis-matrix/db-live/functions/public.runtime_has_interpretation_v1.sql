@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_doc jsonb, p_family text, p_value_key text, p_value text
 CREATE OR REPLACE FUNCTION public.runtime_has_interpretation_v1(p_doc jsonb, p_family text, p_value_key text DEFAULT NULL::text, p_value text DEFAULT NULL::text)

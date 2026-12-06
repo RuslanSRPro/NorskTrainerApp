@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_capture_job_content_before_v1(p_job_id uuid)
@@ -24,6 +24,13 @@ begin
         join public.expression_catalog x on x.id = i.expression_id
        where i.job_id = p_job_id and i.expression_id is not null
     ) e
+   where not exists (
+     select 1
+       from private.d10_job_content_before_v1 b
+      where b.job_id = p_job_id
+        and b.entity_table = e.entity_table
+        and b.entity_id = e.entity_id
+   )
   on conflict (job_id, entity_table, entity_id) do nothing;
   get diagnostics v_count = row_count;
   return v_count;

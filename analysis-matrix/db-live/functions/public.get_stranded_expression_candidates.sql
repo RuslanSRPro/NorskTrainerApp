@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_limit integer
 CREATE OR REPLACE FUNCTION public.get_stranded_expression_candidates(p_limit integer DEFAULT 25)

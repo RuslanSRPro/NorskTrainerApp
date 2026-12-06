@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_actual jsonb, p_expected_rule_matches jsonb, p_expected_tokens jsonb, p_expected_dependencies jsonb, p_expected_diagnostics jsonb
 CREATE OR REPLACE FUNCTION public.compare_runtime_golden_v0_1(p_actual jsonb, p_expected_rule_matches jsonb, p_expected_tokens jsonb, p_expected_dependencies jsonb, p_expected_diagnostics jsonb)

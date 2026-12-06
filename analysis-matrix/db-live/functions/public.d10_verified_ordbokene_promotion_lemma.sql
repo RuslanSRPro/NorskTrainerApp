@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_verification_evidence jsonb, p_normalized_lemma text, p_effective_pos text
 CREATE OR REPLACE FUNCTION public.d10_verified_ordbokene_promotion_lemma(p_verification_evidence jsonb, p_normalized_lemma text, p_effective_pos text)

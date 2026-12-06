@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_manifest_code text
 CREATE OR REPLACE FUNCTION public.runtime_compiler_base_code_v1(p_manifest_code text)

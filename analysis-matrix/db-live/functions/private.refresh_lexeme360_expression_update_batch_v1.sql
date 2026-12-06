@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: 
 CREATE OR REPLACE FUNCTION private.refresh_lexeme360_expression_update_batch_v1()
@@ -50,14 +50,8 @@ BEGIN
     SELECT root_lexeme_id FROM affected_roots
     UNION
     SELECT unnest(v_changed_lexeme_ids)
-    UNION
-    SELECT expression.lexeme_id
-    FROM affected_roots root
-    JOIN private.lexeme360_expression_roots_v1 binding
-      ON binding.root_lexeme_id = root.root_lexeme_id
-    JOIN public.expression_catalog expression
-      ON expression.id = binding.expression_id
-    WHERE expression.lexeme_id IS NOT NULL
+    -- D10_lexeme360_queue_narrow_v1 (12.11.2026): the cards of all expressions of these roots are no longer
+    -- queued one by one; the drain brings them in when it calculates the root.
   ), 'expression_update');
 
   RETURN NULL;

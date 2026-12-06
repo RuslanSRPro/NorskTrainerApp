@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_item_id uuid, p_outcome text, p_pos text[], p_evidence jsonb
 CREATE OR REPLACE FUNCTION public.d10_resolve_surface_probe_v1(p_item_id uuid, p_outcome text, p_pos text[] DEFAULT '{}'::text[], p_evidence jsonb DEFAULT '{}'::jsonb)

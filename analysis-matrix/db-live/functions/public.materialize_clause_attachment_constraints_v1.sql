@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_release_code text
 CREATE OR REPLACE FUNCTION public.materialize_clause_attachment_constraints_v1(p_release_code text)
@@ -25,7 +25,7 @@ begin
       'sentence.subordinate.explicative.nominal.function_position.object.split.class_g_question_only')
   loop
     for ex in select jsonb_array_elements_text(coalesce(c.details->'examples','[]'::jsonb)) loop
-      if ex ~ '\s' then v_unmapped:=v_unmapped||jsonb_build_array(jsonb_build_object('source_surface',ex,'candidate_code',c.candidate_code,'reason','multiword_predicate_requires_mwe_resolution')); continue; end if;
+      if ex ~ '\\s' then v_unmapped:=v_unmapped||jsonb_build_array(jsonb_build_object('source_surface',ex,'candidate_code',c.candidate_code,'reason','multiword_predicate_requires_mwe_resolution')); continue; end if;
       select count(*),(min(l.id::text))::uuid into v_match_count,v_lexeme_id from public.lexemes l where l.pos='verb' and lower(l.lemma)=lower(ex);
       if v_match_count<>1 then
         v_unmapped:=v_unmapped||jsonb_build_array(jsonb_build_object('source_surface',ex,'candidate_code',c.candidate_code,'reason',case when exists(select 1 from public.lexeme_form_variants f join public.lexemes l on l.id=f.lexeme_id where l.pos='verb' and f.is_accepted is true and lower(f.value)=lower(ex)) then 'variant_or_cross_standard_bridge_requires_sense_resolution' else 'no_exact_verified_lemma_bridge' end,'exact_lemma_match_count',v_match_count));

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sentence jsonb, p_release_code text
 CREATE OR REPLACE FUNCTION public.build_sentence_model_v2(p_sentence jsonb, p_release_code text DEFAULT 'runtime-structural-v1.15'::text)

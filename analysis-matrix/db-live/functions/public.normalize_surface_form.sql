@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_value text
 CREATE OR REPLACE FUNCTION public.normalize_surface_form(p_value text)
@@ -10,11 +10,11 @@ AS $function$
     regexp_replace(
       regexp_replace(
         lower(trim(coalesce(p_value, ''))),
-        '[\.,!\?;:"“”''«»\(\)\[\]\{\}]',
+        '[\\.,!\\?;:"“”''«»\\(\\)\\[\\]\\{\\}]',
         '',
         'g'
       ),
-      '\s+',
+      '\\s+',
       ' ',
       'g'
     ),

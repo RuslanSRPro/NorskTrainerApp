@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_cursor text, p_limit integer, p_expected_snapshot_token text
 CREATE OR REPLACE FUNCTION public.get_completion_evidence_snapshot_v1(p_job_id uuid, p_cursor text DEFAULT NULL::text, p_limit integer DEFAULT 20, p_expected_snapshot_token text DEFAULT NULL::text)
@@ -6,6 +6,7 @@ CREATE OR REPLACE FUNCTION public.get_completion_evidence_snapshot_v1(p_job_id u
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO ''
+ SET work_mem TO '16MB'
 AS $function$
 declare
   v_job public.lexeme_processing_jobs%rowtype;
@@ -135,14 +136,15 @@ begin
     select 'relation:' || to_jsonb(r)::text, r.updated_at from scoped_relations as r
   )
   select
-    'md5:' || md5(coalesce(string_agg(fr.value, E'\n' order by fr.value), 'empty')),
+    -- D10_snapshot_fingerprint_v2 (12.11.2026): hash rows first, sort the short hashes (no temp-file sort)
+    'md5v2:' || md5(coalesce(string_agg(md5(fr.value), E'\\n' order by md5(fr.value)), 'empty')),
     greatest(v_job.updated_at, max(fr.changed_at))
   into v_snapshot_token, v_captured_at
   from fingerprint_rows as fr;
 
   if p_expected_snapshot_token is not null
      and p_expected_snapshot_token <> v_snapshot_token then
-    raise exception using errcode = '40001', message = 'SNAPSHOT_CHANGED';
+    raise exception using errcode = 'P0001', message = 'SNAPSHOT_CHANGED';
   end if;
 
   with classified_items as (

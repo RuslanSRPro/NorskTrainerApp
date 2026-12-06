@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_function text, p_body jsonb
 CREATE OR REPLACE FUNCTION public.d10_synonym_bm_call_edge_v1(p_function text, p_body jsonb)

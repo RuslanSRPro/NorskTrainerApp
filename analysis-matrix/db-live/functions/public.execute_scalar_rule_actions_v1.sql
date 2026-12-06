@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_actions jsonb
 CREATE OR REPLACE FUNCTION public.execute_scalar_rule_actions_v1(p_actions jsonb)

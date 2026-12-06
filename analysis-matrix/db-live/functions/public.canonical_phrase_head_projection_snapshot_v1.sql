@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_manifest_code text, p_source_candidate_code text, p_inventory_candidate_code text, p_pos text
 CREATE OR REPLACE FUNCTION public.canonical_phrase_head_projection_snapshot_v1(p_manifest_code text, p_source_candidate_code text, p_inventory_candidate_code text, p_pos text)

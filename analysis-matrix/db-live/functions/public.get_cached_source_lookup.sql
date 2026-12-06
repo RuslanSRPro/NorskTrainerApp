@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_source text, p_query text, p_query_type text, p_adapter_version text
 CREATE OR REPLACE FUNCTION public.get_cached_source_lookup(p_source text, p_query text, p_query_type text DEFAULT 'lemma'::text, p_adapter_version text DEFAULT 'legacy'::text)

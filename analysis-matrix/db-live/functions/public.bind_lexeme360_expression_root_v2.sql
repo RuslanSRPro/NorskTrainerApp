@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_expression_id uuid, p_parent_article_id bigint, p_dictionary_code text, p_parent_lemma text
 CREATE OR REPLACE FUNCTION public.bind_lexeme360_expression_root_v2(p_expression_id uuid, p_parent_article_id bigint, p_dictionary_code text, p_parent_lemma text)

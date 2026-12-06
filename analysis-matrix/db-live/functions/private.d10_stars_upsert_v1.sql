@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_type text, p_id uuid, p_evidence jsonb, p_pos text
 CREATE OR REPLACE FUNCTION private.d10_stars_upsert_v1(p_type text, p_id uuid, p_evidence jsonb, p_pos text)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_candidate_id uuid, p_template_code text, p_release_code text
 CREATE OR REPLACE FUNCTION public.assess_scoped_materialization_applicability_v1(p_candidate_id uuid, p_template_code text, p_release_code text DEFAULT 'runtime-structural-v1.33'::text)

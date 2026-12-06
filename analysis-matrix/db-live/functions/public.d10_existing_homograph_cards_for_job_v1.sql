@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid
 CREATE OR REPLACE FUNCTION public.d10_existing_homograph_cards_for_job_v1(p_job_id uuid)
@@ -15,6 +15,8 @@ AS $function$
   WHERE i.job_id = p_job_id AND i.match_type = 'token'
     AND i.current_stage = 'semantic_audit'
     AND (i.result_summary->>'promotion_status' = 'promoted' OR i.status = 'done')
+    -- C-1114-05 (decided 14.11): not for stage-2 items (synonyms / family 360 added in stage 2; depth 1)
+    AND NOT public.d10_item_stage2_v1(i.id)
     AND NOT EXISTS (SELECT 1 FROM private.d10_job_homograph_injections_v1 j
                     WHERE j.job_id = p_job_id AND j.card_lexeme_id = c.id)
     AND NOT EXISTS (SELECT 1 FROM public.lexeme_processing_items o

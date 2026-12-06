@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_pair_id uuid, p_lease_token uuid, p_error text
 CREATE OR REPLACE FUNCTION public.d10_synonym_release_pair_v1(p_pair_id uuid, p_lease_token uuid, p_error text)

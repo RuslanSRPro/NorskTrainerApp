@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.d10_homograph_rank_v1(p_lexeme_id uuid)

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_sense_key text, p_pos text, p_tr jsonb
 CREATE OR REPLACE FUNCTION private.synonym_fit_key_v2(p_sense_key text, p_pos text, p_tr jsonb)

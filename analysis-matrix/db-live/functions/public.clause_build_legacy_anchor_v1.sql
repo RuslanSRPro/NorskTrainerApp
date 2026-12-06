@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_analysis jsonb, p_finite_index integer
 CREATE OR REPLACE FUNCTION public.clause_build_legacy_anchor_v1(p_analysis jsonb, p_finite_index integer)

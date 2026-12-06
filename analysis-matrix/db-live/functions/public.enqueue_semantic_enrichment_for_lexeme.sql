@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.enqueue_semantic_enrichment_for_lexeme(p_lexeme_id uuid)

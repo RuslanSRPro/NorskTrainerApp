@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: subtype text, allow_empty boolean
 CREATE OR REPLACE FUNCTION private.lexeme360_subtype_is_displayable_v1(subtype text, allow_empty boolean DEFAULT true)

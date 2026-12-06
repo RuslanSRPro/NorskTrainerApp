@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_version text
 CREATE OR REPLACE FUNCTION public.d10_synonym_copy_decisions_v1(p_version text)

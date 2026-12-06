@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lexeme_id uuid
 CREATE OR REPLACE FUNCTION public.get_card_help_context_v1(p_lexeme_id uuid)
@@ -10,15 +10,18 @@ AS $function$
 WITH card AS (
   SELECT id FROM public.lexemes WHERE id = p_lexeme_id
   UNION
-  SELECT l.id FROM public.expression_catalog x
+  SELECT l.id
+  FROM public.expression_catalog x
   JOIN public.lexemes l ON l.id = x.lexeme_id
   WHERE x.id = p_lexeme_id
 ),
 job_hits AS (
-  SELECT i.job_id FROM public.lexeme_processing_items i
+  SELECT i.job_id
+  FROM public.lexeme_processing_items i
   WHERE i.lexeme_id IN (SELECT id FROM card)
   UNION
-  SELECT i.job_id FROM public.expression_catalog x
+  SELECT i.job_id
+  FROM public.expression_catalog x
   JOIN public.lexeme_processing_items i ON i.expression_id = x.id
   WHERE x.lexeme_id IN (SELECT id FROM card)
 )
@@ -26,7 +29,8 @@ SELECT jsonb_build_object(
   'analysis', (
     SELECT jsonb_build_object('started_at', j.created_at, 'finished_at', j.finished_at,
       'status', j.status, 'kind', j.input_type)
-    FROM job_hits h JOIN public.lexeme_processing_jobs j ON j.id = h.job_id
+    FROM job_hits h
+    JOIN public.lexeme_processing_jobs j ON j.id = h.job_id
     ORDER BY j.created_at DESC LIMIT 1
   ),
   'expression_source', (
@@ -39,6 +43,31 @@ SELECT jsonb_build_object(
       AND x.expression_subtype IN ('naob_expression', 'ordbokene_sub_article')
     ORDER BY CASE WHEN x.id = p_lexeme_id THEN 0 ELSE 1 END, x.id
     LIMIT 1
+  ),
+  -- C-1117-32 (agreed 18.11.2026): every source that confirmed the expression, as the server rating counts them
+  -- (verification_stars_v1: article / record / learner entry / entry), not only the catalog type above
+  'expression_sources', (
+    SELECT coalesce(jsonb_agg(src.name ORDER BY src.ord), '[]'::jsonb)
+    FROM (
+      SELECT x.id FROM public.expression_catalog x
+      WHERE x.id = p_lexeme_id OR x.lexeme_id IN (SELECT id FROM card)
+      ORDER BY CASE WHEN x.id = p_lexeme_id THEN 0 ELSE 1 END, x.id
+      LIMIT 1
+    ) ex
+    JOIN public.verification_stars_v1 s ON s.entity_id = ex.id
+    CROSS JOIN LATERAL (VALUES
+      (1, 'ordbokene', 'Ordbøkene'), (2, 'naob', 'NAOB'), (3, 'lexin', 'Lexin'),
+      (4, 'wiktionary', 'Wiktionary'), (5, 'sprakradet', 'Språkrådet')) AS src(ord, key, name)
+    WHERE s.rating -> 'sources' ->> src.key IN ('article', 'record', 'learner_entry', 'entry')
+  ),
+  -- C-1119-07 (agreed 19.11.2026): frequency and display level (private.d10_entity_level_v1, C-1119-05)
+  'frequency', (
+    SELECT jsonb_build_object('band', v.band, 'band_frequency', v.band_frequency, 'zipf', v.zipf,
+      'zipf_by_source', v.zipf_by_source, 'sources', v.sources, 'check_needed', v.check_needed,
+      'adjustments', v.adjustments, 'cefr_kelly', v.cefr_kelly, 'homograph_shared', v.homograph_shared,
+      'computed_at', v.computed_at)
+    FROM private.d10_entity_level_of_v1(p_lexeme_id) v
+    WHERE v.id IS NOT NULL
   ),
   'alternatives', '[]'::jsonb
 )

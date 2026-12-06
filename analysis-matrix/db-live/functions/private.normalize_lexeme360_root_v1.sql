@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: value text
 CREATE OR REPLACE FUNCTION private.normalize_lexeme360_root_v1(value text)

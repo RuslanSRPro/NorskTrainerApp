@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_field text, p_value jsonb
 CREATE OR REPLACE FUNCTION public.append_job_summary_field(p_job_id uuid, p_field text, p_value jsonb)

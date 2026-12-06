@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_lemma text
 CREATE OR REPLACE FUNCTION private.d10_expr_category_rule_v1(p_lemma text)
@@ -16,7 +16,7 @@ DECLARE
 BEGIN
   IF nullif(btrim(p_lemma), '') IS NULL THEN RETURN NULL; END IF;
   t := regexp_split_to_array(btrim(regexp_replace(regexp_replace(regexp_replace(lower(btrim(p_lemma)),
-         '\[([^]|]*)\|[^]]*\]', '\1', 'g'), '^å ', ''), '\s+', ' ', 'g')), ' ');
+         '\\[([^]|]*)\\|[^]]*\\]', '\\1', 'g'), '^å ', ''), '\\s+', ' ', 'g')), ' ');
   n := cardinality(t);
   IF n < 2 OR NOT EXISTS (SELECT 1 FROM public.lexemes l WHERE l.lemma = t[1] AND l.pos = 'verb') THEN RETURN NULL; END IF;
   IF t[2] = 'seg' AND n = 3 AND (t[3] = ANY (adv) OR t[3] = ANY (amb)) THEN RETURN 'reflexive_particle_verb'; END IF;

@@ -1,4 +1,4 @@
--- live definition (pg_get_functiondef), overloads: 
+-- live definition (pg_get_functiondef), overloads: 1
 
 -- args: p_job_id uuid, p_lexeme_id uuid, p_result jsonb
 CREATE OR REPLACE FUNCTION public.d10_mark_naob_split_done_v1(p_job_id uuid, p_lexeme_id uuid, p_result jsonb)
