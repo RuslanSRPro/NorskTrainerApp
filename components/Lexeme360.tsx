@@ -1232,6 +1232,7 @@ export function isLexeme360RootPos(pos?: string | null): boolean {
 }
 
 type Props = {
+  renderTrigger?: (onPress: () => void) => React.ReactNode;
   lexemeId: string;
   lemma: string;
   pos?: string;
@@ -1258,6 +1259,7 @@ function Lexeme360Main({
   externalVisible,
   onOpenRequest,
   onCloseRequest,
+  renderTrigger,
 }: Props) {
   const { preferred_user } = useSettingsStore();
   const uiLang = resolveLang(lang, isUaLegacy);
@@ -1346,9 +1348,11 @@ function Lexeme360Main({
 
   return (
     <>
-      <TouchableOpacity style={styles.trigger} onPress={open} activeOpacity={0.7}>
-        <Text style={styles.triggerText}>🧠 360°</Text>
-      </TouchableOpacity>
+      {renderTrigger ? renderTrigger(open) : (
+        <TouchableOpacity style={styles.trigger} onPress={open} activeOpacity={0.7}>
+          <Text style={styles.triggerText}>🧠 360°</Text>
+        </TouchableOpacity>
+      )}
 
       <Modal
         visible={visible}

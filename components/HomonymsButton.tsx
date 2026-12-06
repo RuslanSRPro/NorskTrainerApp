@@ -30,6 +30,7 @@ type Neighbour = {
 };
 
 type Props = {
+  renderTrigger?: (onPress: () => void) => React.ReactNode;
   cardCount?: number;
   cards?: Neighbour[];
   lexemeId?: string | null;
@@ -80,7 +81,7 @@ function translationOf(n: Neighbour, lang: Lang): string {
   return lang === 'ua' ? (ua || en) : (en || ua);
 }
 
-export function HomonymsButton({ lexemeId, lemma, lang, cardCount = 0, cards }: Props) {
+export function HomonymsButton({ lexemeId, lemma, lang, cardCount = 0, cards, renderTrigger }: Props) {
   const { theme: T, themeName } = useTheme();
   const insets = useSafeAreaInsets();
   const dark = themeName === 'dark';
@@ -98,20 +99,22 @@ export function HomonymsButton({ lexemeId, lemma, lang, cardCount = 0, cards }: 
 
   return (
     <>
-      <TouchableOpacity
-        onPress={() => setOpen(true)}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        accessibilityLabel={`${t.a11y}: ${cardCount}`}
-        activeOpacity={0.7}
-        style={styles.icon}
-      >
-        <View style={[styles.circle,{backgroundColor:'transparent',borderColor:T.border,overflow:'hidden'}]}>
-          <GlassOverlay dark={dark} material="button" shape="card" radius={13} />
-          <Text style={[styles.letter,{color:T.accent}]}>A</Text>
-          <Text style={[styles.sup,{color:T.accent}]}>{'¹²'}</Text>
-        </View>
-        <Text style={[styles.count,{color:T.accent}]}>{cardCount}</Text>
-      </TouchableOpacity>
+      {renderTrigger ? renderTrigger(() => setOpen(true)) : (
+        <TouchableOpacity
+          onPress={() => setOpen(true)}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityLabel={`${t.a11y}: ${cardCount}`}
+          activeOpacity={0.7}
+          style={styles.icon}
+        >
+          <View style={[styles.circle,{backgroundColor:'transparent',borderColor:T.border,overflow:'hidden'}]}>
+            <GlassOverlay dark={dark} material="button" shape="card" radius={13} />
+            <Text style={[styles.letter,{color:T.accent}]}>A</Text>
+            <Text style={[styles.sup,{color:T.accent}]}>{'¹²'}</Text>
+          </View>
+          <Text style={[styles.count,{color:T.accent}]}>{cardCount}</Text>
+        </TouchableOpacity>
+      )}
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         {/* D10 16.10.2026: scrolling fix - the popup is a View, not a Pressable; a tap outside closes */}

@@ -2,7 +2,7 @@ import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/so
 import { reviewRefusalDetail } from './review-refusal-detail.ts';
 import { latestExpressionCheck } from './expression-source-check.ts';
 import { attachExampleSourceContext } from './example-source-context.ts';
-import { assertCurrentExampleReview } from './example-target.ts';
+import { assertCurrentExampleReview, highlightScopeEvidence } from './example-target.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
@@ -54,6 +54,7 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
     if(!remaining.length)return accepted;
     const repairs = await generateHighlightRepairs(remaining.map(i => ({
       ref: i.ref, lemma: i.lemma, pos: i.pos, context: JSON.parse(i.context),
+      highlight_scope: highlightScopeEvidence(i),
       example_nb: i.answer?.example_nb, example_translation_ua: i.answer?.example_translation_ua,
     })));
     const proposed: ReviewInput[] = [];

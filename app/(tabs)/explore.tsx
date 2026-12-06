@@ -642,40 +642,9 @@ cardInner: {
   minHeight: cardHeight,
 },
 
-    metaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 18,
-      gap: 10,
-    },
-    metaLeft: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      flex: 1,
-    },
-    tools: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-
-    tagGlass: {},
-    tagInner: {
-      paddingHorizontal: 13,
-      paddingVertical: 7,
-    },
-    tagText: {
-      fontSize: fonts.meta,
-      fontWeight: '800',
-      color: accent,
-    },
-    tagTextMuted: {
-      fontSize: fonts.meta,
-      fontWeight: '800',
-      color: mutedColor,
-    },
+    metaRow: { marginBottom: 16 },
+    metaTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    metaCaption: { color: mutedColor, fontWeight: '400' },
 
     image: {
       width: '100%',

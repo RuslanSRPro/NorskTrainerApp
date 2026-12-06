@@ -70,7 +70,7 @@ async function capturePrompt(mod: any, inputs: any[]) {
 }
 test('review prompt: article-only batch has no extra rule', async () => {
   const inputs = [{ ref: 0, lemma: 'bok', pos: 'noun', context: actx, missing: ['translation_ua'], answer: { translation_ua: ['книга'] } }];
-  assert.doesNotMatch(await capturePrompt(g, inputs), /no_article/);
+  assert.doesNotMatch(await capturePrompt(g, inputs), /Some inputs have context\.basis "no_article"/);
 });
 test('review prompt: no-article batch gets the source rule', async () => {
   const p = await capturePrompt(g, [{ ref: 0, lemma: 'kjæreste', pos: 'noun', context: ctx, missing: ['translation_ua'], answer }]);

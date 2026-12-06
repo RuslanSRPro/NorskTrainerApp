@@ -167,6 +167,14 @@ export function exampleTargetEvidence(input: Parameters<typeof exampleTarget>[0]
   return { version:EXAMPLE_TARGET_VERSION, identity:targetIdentity(input.context),status:t.status,reason:t.reason,
     morphology_status:t.morphology.status,pattern:t.pattern,highlight_error:targetHighlightError(input) };
 }
+
+export function highlightScopeEvidence(input: Parameters<typeof exampleTarget>[0]) {
+  const pattern = examplePattern(input.lemma, input.pos === 'expression');
+  return {
+    explicit_slots: pattern.flatMap((part, index) => part.kind === 'slot' ? [{index,forms:part.forms}] : []),
+    complement_policy: 'Only explicit_slots authorize highlighting an object or complement. An empty list means none.',
+  };
+}
 export function assertCurrentExampleReview(context: string, answer: any, review: any): void {
   const input={lemma:JSON.parse(context).lemma,pos:JSON.parse(context).pos,context,missing:['example'],answer};
   const error=exampleTargetError(input);

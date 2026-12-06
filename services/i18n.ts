@@ -19,7 +19,7 @@ type TranslationKey =
   | 'usage_evidence_desc' | 'component_match_desc' | 'ai_candidate_desc'
   // 360°
   | 'lexeme_360' | 'grammar' | 'base_verb' | 'particle_verbs'
-  | 'expressions' | 'idioms' | 'synonyms' | 'collocations'
+  | 'expressions' | 'idioms' | 'homonyms' | 'synonyms' | 'collocations'
   | 'no_connections' | 'no_network_yet' | 'connections_found'
   // Reading
   | 'reading_mode' | 'text_analysis' | 'word_analysis'
@@ -58,7 +58,7 @@ const UA: Translations = {
   ai_candidate_desc: 'Авторитетного підтвердження не знайдено. Лише AI-аналіз.',
   lexeme_360: '360°', grammar: 'Граматика', base_verb: 'Базове дієслово',
   particle_verbs: 'Дієслова з часткою', expressions: 'Вирази',
-  idioms: 'Ідіоми', synonyms: 'Синоніми', collocations: 'Колокації',
+  idioms: 'Ідіоми', homonyms: 'Омоніми', synonyms: 'Синоніми', collocations: 'Колокації',
   no_connections: "Зв'язки не знайдено", no_network_yet: 'Лексична мережа ще не побудована.',
   connections_found: "зв'язків знайдено",
   reading_mode: 'Аналіз тексту', text_analysis: 'Аналіз тексту',
@@ -102,7 +102,7 @@ const EN: Translations = {
   ai_candidate_desc: 'No authoritative confirmation found. Based on AI analysis only.',
   lexeme_360: '360°', grammar: 'Grammar', base_verb: 'Base verb',
   particle_verbs: 'Particle verbs', expressions: 'Expressions',
-  idioms: 'Idioms', synonyms: 'Synonyms', collocations: 'Collocations',
+  idioms: 'Idioms', homonyms: 'Homonyms', synonyms: 'Synonyms', collocations: 'Collocations',
   no_connections: 'No connections found', no_network_yet: 'The lexical network has not been built yet.',
   connections_found: 'connections found',
   reading_mode: 'Reading Mode', text_analysis: 'Text Analysis',
@@ -146,7 +146,7 @@ const NO: Translations = {
   ai_candidate_desc: 'Ingen autoritativ bekreftelse funnet. Kun AI-analyse.',
   lexeme_360: '360°', grammar: 'Grammatikk', base_verb: 'Grunnverb',
   particle_verbs: 'Partikelverb', expressions: 'Uttrykk',
-  idioms: 'Idiomer', synonyms: 'Synonymer', collocations: 'Kollokasjoner',
+  idioms: 'Idiomer', homonyms: 'Homonymer', synonyms: 'Synonymer', collocations: 'Kollokasjoner',
   no_connections: 'Ingen forbindelser funnet', no_network_yet: 'Det leksikalske nettverket er ikke bygget ennå.',
   connections_found: 'forbindelser funnet',
   reading_mode: 'Lesetekst', text_analysis: 'Tekstanalyse',

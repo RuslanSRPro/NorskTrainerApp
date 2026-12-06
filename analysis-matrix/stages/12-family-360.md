@@ -43,3 +43,4 @@ hete: привязки NAOB перемешаны (см. 06). Проверка: �
 - 2026-11-24 C-1123-21 (M134): search by a Russian word. Проверка: d10-read-preview 16/16 + 5/5; device confirmed 24.11 after eas update.
 - 2026-12-01 C-1201-05 (M203): Opened card is not a member of its own 360 family. Проверка: local PostgreSQL 16 test: anchors + semantics + rerun no-op. [запись добавлена 01.12 по матрице]
 - 2026-12-02 C-1201-18 (M236): иконка 360 и для прилагательного (`isLexeme360RootPos`).
+- 2026-12-06 C-1206-01 (M256): открытие 360 из выражения — отмена устаревшего кадра прокрутки, scrollToOffset. Проверка: 3 теста; iOS cf3a527d; на телефоне ожидается.

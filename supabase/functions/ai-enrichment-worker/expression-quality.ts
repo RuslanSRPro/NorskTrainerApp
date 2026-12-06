@@ -35,7 +35,7 @@ export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
   return targets.length > 0 && targets.every(target => source.has(target));
 }
 export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
-export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v3';
+export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v4';
 export const NO_DEFINITION_STATUS = 'ai_reviewed_no_definition';
 export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for this expression (no_definition). ' +
   'Use only its well-known, standard meaning as a fixed Norwegian expression; if unsure, return empty fields.';

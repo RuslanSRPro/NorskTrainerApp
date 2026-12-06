@@ -9,7 +9,7 @@ import { GlassOverlay } from '@/components/ui/glass/GlassOverlay';
 // "for review" with the reason. Results are read with get-job-status when
 // the entry is opened (nothing is written).
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getJobProblemItems, getJobStatus } from '@/services/api';
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job window
@@ -102,7 +102,7 @@ type JobView = { state: 'done' | 'done_review' | 'stopped' | 'running' | 'error'
 
 async function readJob(jobId: string): Promise<JobView> {
   try {
-    const r: any = await getJobStatus(jobId);
+    const r: any = await getJobStatus(jobId, false);
     const status = String(r?.status || '');
     const allReview = Array.isArray(r?.review_items) ? r.review_items : [];
     // C-1201-08: final items do not make a job "for review"; they stay behind the checkbox
@@ -134,7 +134,7 @@ async function readJob(jobId: string): Promise<JobView> {
     const reserves: string[] = [];
     if (state !== 'running') {
       try {
-        const rows = await getJobProblemItems(jobId);
+        const rows = Array.isArray(r?.problem_items) ? r.problem_items : await getJobProblemItems(jobId);
         const byReason = new Map<string, Set<string>>();
         const byReasonFinal = new Map<string, Set<string>>();
         for (const row of rows) {
@@ -179,6 +179,10 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
   const [list, setList] = useState<HistoryEntry[]>([]);
   const [current, setCurrent] = useState<HistoryEntry | null>(null);
   const [jobs, setJobs] = useState<Record<string, JobView | 'loading'>>({});
+  const jobsRef = useRef(jobs);
+  const inFlight = useRef(new Set<string>());
+  const retryAfter = useRef(new Map<string, number>());
+  jobsRef.current = jobs;
   // C-1201-08 (decided 01.12.2026): final (hopeless) problems are hidden, off by default; one checkbox for the history
   const [showFinal, setShowFinal] = useState(false);
 
@@ -192,17 +196,41 @@ export function AnalysisHistory({ lang, theme: T, reasonText, posText, iconOnly 
   // read when its parent answers (one level, no recursion)
   function loadJobs(entry: HistoryEntry, quiet = false) {
     const ids = [entry.jobId, ...entry.children.map((c) => c.jobId)].filter(Boolean) as string[];
-    if (!quiet) setJobs((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, 'loading' as const])) }));
-    for (const id of ids) void readJob(id).then((view) => {
-      setJobs((prev) => ({ ...prev, [id]: view }));
-      for (const child of view.childJobs) {
-        void readJob(child.id).then((cv) => setJobs((prev) => ({ ...prev, [child.id]: { ...cv, childJobs: [] } })));
+    async function load(id: string, children = true) {
+      const previous = jobsRef.current[id];
+      if (inFlight.current.has(id)) return;
+      if (quiet && previous && previous !== 'loading' && previous.state !== 'running' && previous.state !== 'error') return;
+      if (quiet && Date.now() < (retryAfter.current.get(id) ?? 0)) return;
+      inFlight.current.add(id);
+      try {
+        const view = await readJob(id);
+        if (view.state === 'error') {
+          retryAfter.current.set(id, Date.now() + 30000);
+          if (previous && previous !== 'loading') return;
+        } else retryAfter.current.delete(id);
+        const result = children ? view : { ...view, childJobs: [] };
+        jobsRef.current = { ...jobsRef.current, [id]: result };
+        setJobs(jobsRef.current);
+        if (children) for (const child of view.childJobs) void load(child.id, false);
+      } finally {
+        inFlight.current.delete(id);
       }
+    }
+    const knownChildren = ids.flatMap(id => {
+      const view = jobsRef.current[id];
+      return view && view !== 'loading' ? view.childJobs.map(child => child.id) : [];
     });
+    for (const id of new Set([...ids, ...knownChildren])) void load(id, ids.includes(id));
   }
 
   // auto refresh every 10 s while a job of the open entry is still processing
-  const anyRunning = Object.values(jobs).some((v) => v !== 'loading' && v.state === 'running');
+  const selectedIds = current ? [current.jobId, ...current.children.map(c => c.jobId)].filter(Boolean) as string[] : [];
+  const visibleIds = selectedIds.flatMap(id => {
+    const view = jobs[id];
+    return [id, ...(view && view !== 'loading' ? view.childJobs.map(c => c.id) : [])];
+  });
+  const anyRunning = visibleIds.some(id => jobs[id] && jobs[id] !== 'loading' &&
+    (jobs[id].state === 'running' || jobs[id].state === 'error'));
   useEffect(() => {
     if (!open || !current || !anyRunning) return;
     const timer = setInterval(() => loadJobs(current, true), 10000);

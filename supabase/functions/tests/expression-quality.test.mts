@@ -61,7 +61,8 @@ test('shared reviewer separates accepted and rejected expressions in one batch',
     const body = JSON.parse(String(request?.body));
     assert.match(body.contents[0].parts[0].text, /whole expressions/);
     return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([
-      { ref: 0, lemma: row.lemma, pos: row.pos, supported: true, translation_supported: true, example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, reason: 'Matches definition' },
+      { ref: 0, lemma: row.lemma, pos: row.pos, supported: true, translation_supported: true, example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, reason: 'Matches definition',
+        uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,same_selected_sense:true,quality_reason:'' },
       { ref: 1, lemma: row.lemma, pos: row.pos, supported: false, translation_supported: false, example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, reason: 'Literal translation changes meaning' }
     ]) }] } }] }), { status: 200 });
   };

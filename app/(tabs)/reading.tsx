@@ -116,14 +116,14 @@ const READING_TEXT = {
   ua: {
     reading_title:"📖 Аналіз тексту",reading_subtitle:"PWA аналіз і AI аналіз працюють окремо, але обидва використовують локальну базу для підсвітки.",
     word_analysis_title:"🔎 Аналіз слова",word_input_placeholder:"Введи слово будь-якою мовою...",searching:"Пошук...",check:"Перевірити",clear:"Очистити",
-    word_preview_title:"🆕 Preview слова",add_preview_database:"➕ Додати preview у базу",adding:"Додавання...",text_analysis_title:"🧾 Аналіз тексту",
+    to_learning_short:"В навчання",to_database_short:"У базу",text_analysis_title:"🧾 Аналіз тексту",
     pwa_analyzing:"PWA аналіз...",pwa_analysis:"🧾 Аналіз як у PWA",ai_analyzing:"AI аналіз...",ai_analysis:"✨ AI аналіз",
     total:"Усього",learned:"Вивчені",in_base:"Є в базі",not_in_base:"Немає в базі",learned_legend:"Вивчено",in_database:"Є в базі",
     not_in_database_candidate:"Немає в базі / кандидат",function_word_legend:"Службове слово (не для вивчення)",homonym_legend:"Омонім / друге значення",homonyms_section:"🟣 Омоніми та інші значення",ai_candidates:"✨ AI кандидати",pwa_candidates:"🧾 PWA кандидати",
     select_new:"Вибрати нові",clear_all:"Зняти всі",already_in_learning:"вже в навчанні",in_database_short:"є в базі",not_in_database_short:"немає в базі",
     expression:"вираз",open_card:"📖 Відкрити картку",already_in_base_by_analyzer:"✅ Уже є в базі за аналізом",nothing_found:"Нічого не знайдено.",
     text_methodology:"📊 Методологія тексту",sentences:"🧾 Речення",word_map:"🧩 Розмітка слів",not_in_base_section:"🔴 Не в базі",no_new_words_found:"Нових слів не знайдено.",
-    word_preview_modal:"Preview слова",stop_audio:"Зупинити звук",close:"Закрити",forms:"Форми",pronounce:"Озвучити",add_to_learning:"➕ Додати до навчання",
+    stop_audio:"Зупинити звук",close:"Закрити",forms:"Форми",pronounce:"Озвучити",add_to_learning:"➕ Додати до навчання",
     in_learning:"У навчанні",sentence:"Речення",translate_explain:"✨ Перекласти й пояснити",translation:"Переклад",literal_meaning:"Дослівно",
     grammar:"Граматика",expressions:"Вирази",ai_explanation:"AI пояснення",ai_explanation_hint:"Натисни кнопку AI, щоб отримати переклад і пояснення.",
     pronounce_sentence:"Озвучити речення",enter_word_to_check:"Введи слово для перевірки.",word_found:"Слово знайдено.",
@@ -149,14 +149,14 @@ const READING_TEXT = {
   en: {
     reading_title:"📖 Reading Mode",reading_subtitle:"PWA analysis and AI analysis work independently, but both use the local base for highlighting.",
     word_analysis_title:"🔎 Word Analysis",word_input_placeholder:"Enter word in any language...",searching:"Searching...",check:"Check",clear:"Clear",
-    word_preview_title:"🆕 Word Preview",add_preview_database:"➕ Add preview to database",adding:"Adding...",text_analysis_title:"🧾 Text Analysis",
+    to_learning_short:"To training",to_database_short:"To database",text_analysis_title:"🧾 Text Analysis",
     pwa_analyzing:"PWA analyzing...",pwa_analysis:"🧾 PWA-style analysis",ai_analyzing:"AI analyzing...",ai_analysis:"✨ AI analysis",
     total:"Total",learned:"Learned",in_base:"In base",not_in_base:"Not in base",learned_legend:"Learned",in_database:"In database",
     not_in_database_candidate:"Not in database / candidate",function_word_legend:"Function word (not for learning)",homonym_legend:"Homonym / other meaning",homonyms_section:"🟣 Homonyms and other meanings",ai_candidates:"✨ AI candidates",pwa_candidates:"🧾 PWA candidates",
     select_new:"Select new",clear_all:"Clear all",already_in_learning:"already in learning",in_database_short:"in database",not_in_database_short:"not in database",
     expression:"expression",open_card:"📖 Open card",already_in_base_by_analyzer:"✅ Already in base by analyzer",nothing_found:"Nothing found.",
     text_methodology:"📊 Text Methodology",sentences:"🧾 Sentences",word_map:"🧩 Word map",not_in_base_section:"🔴 Not in database",no_new_words_found:"No new words found.",
-    word_preview_modal:"Word preview",stop_audio:"Stop audio",close:"Close",forms:"Forms",pronounce:"Pronounce",add_to_learning:"➕ Add to learning",
+    stop_audio:"Stop audio",close:"Close",forms:"Forms",pronounce:"Pronounce",add_to_learning:"➕ Add to learning",
     in_learning:"In learning",sentence:"Sentence",translate_explain:"✨ Translate & explain",translation:"Translation",literal_meaning:"Literal meaning",
     grammar:"Grammar",expressions:"Expressions",ai_explanation:"AI explanation",ai_explanation_hint:"Press AI button to get translation and explanation.",
     pronounce_sentence:"Pronounce sentence",enter_word_to_check:"Enter a word to check.",word_found:"Word found.",
@@ -182,14 +182,14 @@ const READING_TEXT = {
   no: {
     reading_title:"📖 Lesemodus",reading_subtitle:"PWA-analyse og AI-analyse fungerer separat, men begge bruker den lokale databasen til markering.",
     word_analysis_title:"🔎 Ordanalyse",word_input_placeholder:"Skriv inn et ord på valgfritt språk...",searching:"Søker...",check:"Sjekk",clear:"Tøm",
-    word_preview_title:"🆕 Forhåndsvisning av ord",add_preview_database:"➕ Legg forhåndsvisning til i databasen",adding:"Legger til...",text_analysis_title:"🧾 Tekstanalyse",
+    to_learning_short:"Til trening",to_database_short:"Til databasen",text_analysis_title:"🧾 Tekstanalyse",
     pwa_analyzing:"PWA analyserer...",pwa_analysis:"🧾 PWA-lignende analyse",ai_analyzing:"AI analyserer...",ai_analysis:"✨ AI-analyse",
     total:"Totalt",learned:"Lært",in_base:"I basen",not_in_base:"Ikke i basen",learned_legend:"Lært",in_database:"I databasen",
     not_in_database_candidate:"Ikke i databasen / kandidat",function_word_legend:"Funksjonsord (ikke for læring)",homonym_legend:"Homonym / annen betydning",homonyms_section:"🟣 Homonymer og andre betydninger",ai_candidates:"✨ AI-kandidater",pwa_candidates:"🧾 PWA-kandidater",
     select_new:"Velg nye",clear_all:"Fjern alle",already_in_learning:"allerede i læring",in_database_short:"i databasen",not_in_database_short:"ikke i databasen",
     expression:"uttrykk",open_card:"📖 Åpne kort",already_in_base_by_analyzer:"✅ Allerede i basen ifølge analysen",nothing_found:"Ingenting funnet.",
     text_methodology:"📊 Tekstmetodikk",sentences:"🧾 Setninger",word_map:"🧩 Ordkart",not_in_base_section:"🔴 Ikke i databasen",no_new_words_found:"Ingen nye ord funnet.",
-    word_preview_modal:"Forhåndsvisning av ord",stop_audio:"Stopp lyd",close:"Lukk",forms:"Former",pronounce:"Uttal",add_to_learning:"➕ Legg til i læring",
+    stop_audio:"Stopp lyd",close:"Lukk",forms:"Former",pronounce:"Uttal",add_to_learning:"➕ Legg til i læring",
     in_learning:"I læring",sentence:"Setning",translate_explain:"✨ Oversett og forklar",translation:"Oversettelse",literal_meaning:"Bokstavelig betydning",
     grammar:"Grammatikk",expressions:"Uttrykk",ai_explanation:"AI-forklaring",ai_explanation_hint:"Trykk på AI-knappen for å få oversettelse og forklaring.",
     pronounce_sentence:"Uttal setningen",enter_word_to_check:"Skriv inn et ord for å sjekke.",word_found:"Ordet ble funnet.",
@@ -516,10 +516,11 @@ export default function ReadingScreen() {
   const [analyzerCandidates,setAnalyzerCandidates]=useState<AnalyzerCandidate[]>([]);
   const [analyzerMessage,setAnalyzerMessage]=useState("");
   const [selectedWord,setSelectedWord]=useState<any>(null);
+  const [previewWord,setPreviewWord]=useState<any>(null);
   const [searchCardScale,setSearchCardScale]=useState(1);
   const [searchCardViewport,setSearchCardViewport]=useState(0);
   const [searchCardContent,setSearchCardContent]=useState(0);
-  useEffect(()=>{setSearchCardScale(1);setSearchCardContent(0);},[selectedWord?.id,window.width,window.height,window.fontScale]);
+  useEffect(()=>{setSearchCardScale(1);setSearchCardContent(0);},[selectedWord?.id,previewWord,lang,window.width,window.height,window.fontScale]);
   useEffect(()=>{
     if(searchCardViewport>0&&searchCardContent>searchCardViewport+3){
       setSearchCardScale(current=>Math.max(0.78,current*Math.min(0.94,searchCardViewport/searchCardContent)));
@@ -540,7 +541,6 @@ export default function ReadingScreen() {
   const [show360,setShow360]=useState(false);
   const [word360,setWord360]=useState<{id:string;lemma:string;pos?:string}|null>(null);
   const [addingGlobalWord,setAddingGlobalWord]=useState(false);
-  const [previewWord,setPreviewWord]=useState<any>(null);
 
   // ДОБАВЛЕНО (05.08.2026): прогресс фоновой обработки job'а
   const [jobId,setJobId]=useState<string|null>(null);
@@ -1364,6 +1364,21 @@ export default function ReadingScreen() {
   // ─── theme-derived colours ────────────────────────────────────────────────
   const T = theme; // shorthand
   const F = fonts;
+  const cardWord = previewWord ?? selectedWord;
+  const cardLemma = previewWord
+    ? previewWord.word || previewWord.lemma || wordQuery
+    : selectedWord?.lemma || selectedWord?.word || "";
+  const cardKey = previewWord ? `preview:${cardLemma}:${previewWord.variantIndex ?? 0}` : selectedWord?.id;
+  const cardForms = cardWord ? getFormLabels(cardWord) : [];
+  const previewNotes = previewWord?.notes_ua || previewWord?.notes;
+  const cardDetailText = [s.exText, {
+    color: T.textSecondary, fontSize: searchCardFonts.base, lineHeight: Math.ceil(searchCardFonts.base * 1.35),
+  }];
+  function closeWordCard() {
+    stopSpeech();
+    if (previewWord) setPreviewWord(null);
+    else setSelectedWord(null);
+  }
 
   return (
     <>
@@ -1436,18 +1451,6 @@ export default function ReadingScreen() {
             ):null}
           </View>
           <TextInput style={[s.textArea,{height:Math.max(120,Math.min(240,window.height*0.25)),backgroundColor:themeName === "dark" ? "rgba(15,23,42,0.34)" : "rgba(255,255,255,0.28)",borderColor:themeName === "dark" ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.58)",color:T.textPrimary}]} value={text} onChangeText={(value)=>{setText(value);setWordMatches([]);setWordSearchMessage("");setPreviewWord(null);}} placeholder="Jeg har hatt det travelt i det siste..." placeholderTextColor={T.textMuted} multiline textAlignVertical="top"/>
-          {previewWord?(<View style={[s.previewBox,{backgroundColor:T.cardAlt}]}>
-            <Text style={[s.sectionTitle,{color:T.textPrimary,fontSize:F.base+3}]}>{tr("word_preview_title")}</Text>
-            <Text style={[s.modalWord,{color:isIrregularMorphology(previewWord)?T.danger:T.textPrimary,fontSize:F.word}]}>{previewWord.word}</Text>
-            <Text style={[s.modalTrans,{color:T.accent,fontSize:F.translation}]}>{bothTranslations(previewWord,lang)}</Text>
-            <Text style={[s.modalCat,{color:T.textMuted,fontSize:F.meta}]}>{categoryLabel(previewWord.type||previewWord.category||"",previewWord,lang as any)}{previewWord.gender?` · ${previewWord.gender}`:""}</Text>
-            {previewWord.previewSource?<Text style={[s.modalCat,{color:T.textMuted,fontSize:F.meta}]}>{previewSourceLabel(previewWord,lang)}</Text>:null}
-            <View style={s.formsBox}>{getFormLabels(previewWord).map(({label,value})=>(<View key={label} style={s.formRow}><Text style={[s.formLabel,{color:T.textMuted}]}>{label}</Text><Text style={[s.formVal,{color:T.textPrimary}]}>{value}</Text></View>))}</View>
-            {previewWord.example?(<View style={[s.exBox,{backgroundColor:T.cardInner}]}><HighlightedExample textStyle={[s.exText,{color:T.textSecondary}]} text={previewWord.example} phrase={previewWord.lemma||previewWord.word||""} evidence={previewWord.example_evidence}/>{previewWord.example_translation_uk?<HighlightedExample textStyle={[s.exText,{color:T.textSecondary}]} text={previewWord.example_translation_uk} phrase={previewWord.ua||previewWord.translation_ua||""} evidence={previewWord.example_evidence} language="uk"/>:null}</View>):null}
-            <Pressable style={[s.addBtn,{backgroundColor:T.accentBg},addingGlobalWord&&s.disabled]} disabled={addingGlobalWord} onPress={addWordToGlobalBase}>
-              <Text style={[s.addBtnText,{color:T.accent}]}>{addingGlobalWord?tr("adding"):tr("add_preview_database")}</Text>
-            </Pressable>
-          </View>):null}
           {wordSearchMessage?(<View style={[s.msgBox,{backgroundColor:T.accentBg}]}><Text style={[s.msgText,{color:T.textPrimary,fontSize:F.base}]}>{wordSearchMessage}</Text></View>):null}
           {wordMatches.length>0?(<View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>
             <Text style={[s.formLabel,{color:T.textMuted,marginBottom:8}]}>{CHOOSE_POS_UI[lang]}</Text>
@@ -1584,101 +1587,100 @@ export default function ReadingScreen() {
 
       {/* ── Modal helper */}
       {[
-        {visible:!!previewWord,onClose:()=>{stopSpeech();setPreviewWord(null);},content:(
-          <>
-            <Text style={[s.modalLabel,{color:T.textMuted,fontSize:F.meta}]}>{tr("word_preview_modal")}</Text>
-            <CompoundWordText value={formatDisplayLemma(previewWord?.word||previewWord?.lemma||wordQuery,previewWord)} word={previewWord} style={[s.modalWord,{fontSize:F.word}]} mainColor={previewWord?.isCompound||previewWord?.is_compound||isIrregularMorphology(previewWord)?T.danger:T.textPrimary} componentColor={T.textPrimary} separatorColor={T.danger} plainColor={T.textPrimary} />
-            <Text style={[s.modalTrans,{color:T.accent,fontSize:F.translation}]}>{bothTranslations(previewWord,lang)}</Text>
-            <Text style={[s.modalCat,{color:T.textMuted,fontSize:F.meta}]}>{previewWord?.type||previewWord?.category||""}{previewWord?.gender?` · ${previewWord.gender}`:""}</Text>
-            {previewWord?.previewSource?<Text style={[s.modalCat,{color:T.textMuted,fontSize:F.meta}]}>{previewSourceLabel(previewWord,lang)}</Text>:null}
-            <TrainingFormsList
-              forms={getFormLabels(previewWord||{})}
-              word={previewWord}
-              title={tr("forms")}
-              alternativeLabel={lang==="ua"?"Альтернативні":lang==="no"?"Alternative former":"Alternatives"}
-              isDark={themeName==="dark"}
-              textColor={isIrregularMorphology(previewWord)&&!(previewWord?.isCompound||previewWord?.is_compound) ? T.danger : T.textPrimary}
-              mutedColor={T.textMuted}
-              fonts={F}
-            />
-            {previewWord?.example?<View style={[s.exBox,{backgroundColor:T.cardAlt}]}><HighlightedExample textStyle={[s.exText,{color:T.textSecondary}]} text={previewWord.example} phrase={previewWord.lemma||previewWord.word||""} evidence={previewWord.example_evidence}/>{previewWord.example_translation_uk?<HighlightedExample textStyle={[s.exText,{color:T.textSecondary}]} text={previewWord.example_translation_uk} phrase={previewWord.ua||previewWord.translation_ua||""} evidence={previewWord.example_evidence} language="uk"/>:null}</View>:null}
-            {previewWord?.notes_ua||previewWord?.notes?<View style={[s.exBox,{backgroundColor:T.cardAlt}]}><Text style={[s.exText,{color:T.textSecondary}]}>{previewWord.notes_ua||previewWord.notes}</Text></View>:null}
-            <Pressable style={[s.addBtn,{backgroundColor:T.accentBg},addingGlobalWord&&s.disabled]} disabled={addingGlobalWord} onPress={addWordToGlobalBase}><Text style={[s.addBtnText,{color:T.accent}]}>{addingGlobalWord?tr("adding"):tr("add_preview_database")}</Text></Pressable>
-            <Pressable style={[s.stopBtn,{backgroundColor:T.cardAlt}]} onPress={stopSpeech}><Text style={[s.stopBtnText,{color:T.textSecondary}]}>⏹ {tr("stop_audio")}</Text></Pressable>
-            <Pressable style={[s.closeBtn,{backgroundColor:T.accent}]} onPress={()=>{stopSpeech();setPreviewWord(null);}}><Text style={s.closeBtnText}>{tr("close")}</Text></Pressable>
-          </>
-        )},
-        {visible:!!selectedWord,onClose:()=>{stopSpeech();setSelectedWord(null);},compact:true,footer:(
-          <ReadingWordActions dark={themeName==="dark"} color={T.textPrimary} accent={T.accent}
-            learned={!!selectedWord?.learned} busy={addingWord} lang={lang}
+        {visible:!!cardWord,onClose:closeWordCard,compact:true,footer:(
+          <ReadingWordActions
+            dark={themeName==="dark"} color={T.textPrimary} accent={T.accent} lang={lang}
+            learned={!previewWord && !!selectedWord?.learned}
+            busy={previewWord ? addingGlobalWord : addingWord}
+            addLabel={tr(previewWord ? "to_database_short" : "to_learning_short")}
             speakLabel={tr("pronounce")} stopLabel={tr("stop_audio")} closeLabel={tr("close")}
-            onSpeak={()=>speakNorwegian(selectedWord?.lemma||selectedWord?.word||"")}
-            onStop={stopSpeech} onAdd={addCurrentWordToLearning}
-            onClose={()=>{stopSpeech();setSelectedWord(null);}} />
+            onSpeak={()=>speakNorwegian(cardWord?.lemma || cardLemma)}
+            onStop={stopSpeech} onAdd={previewWord ? addWordToGlobalBase : addCurrentWordToLearning}
+            onClose={closeWordCard} />
         ),content:(
           <>
-            <CompoundWordText value={formatDisplayLemma(selectedWord?.lemma||selectedWord?.word,selectedWord)} word={selectedWord} style={[s.modalWord,{fontSize:searchCardFonts.word,lineHeight:Math.ceil(searchCardFonts.word*1.15)}]} mainColor={selectedWord?.isCompound||selectedWord?.is_compound||isIrregularMorphology(selectedWord)?T.danger:T.textPrimary} componentColor={T.textPrimary} separatorColor={T.danger} plainColor={T.textPrimary} />
-            <Text style={[s.modalTrans,{color:T.accent,fontSize:searchCardFonts.translation,lineHeight:Math.ceil(searchCardFonts.translation*1.25)}]}>{bothTranslations(selectedWord,lang)}</Text>
+            <CompoundWordText value={formatDisplayLemma(cardLemma,cardWord)} word={cardWord} style={[s.modalWord,{fontSize:searchCardFonts.word,lineHeight:Math.ceil(searchCardFonts.word*1.15)}]} mainColor={cardWord?.isCompound||cardWord?.is_compound||isIrregularMorphology(cardWord)?T.danger:T.textPrimary} componentColor={T.textPrimary} separatorColor={T.danger} plainColor={T.textPrimary} />
+            <Text style={[s.modalTrans,{color:T.accent,fontSize:searchCardFonts.translation,lineHeight:Math.ceil(searchCardFonts.translation*1.25)}]}>{bothTranslations(cardWord,lang)}</Text>
             <View style={s.modalMetaRow}>
               <View style={{flexDirection:"row",alignItems:"center",gap:6,flexShrink:1,flexWrap:"wrap",minWidth:0}}>
-                <Text style={[s.modalCat,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>{categoryLabel(selectedWord?.category||selectedWord?.type||"",selectedWord,lang as any)}</Text>
-                {selectedWord?.id?<LevelBadge entityId={selectedWord.id} lang={lang}/>:null}
+                <Text style={[s.modalCat,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>{categoryLabel(cardWord?.category||cardWord?.type||"",cardWord,lang)}{previewWord?.gender ? ` · ${previewWord.gender}` : ""}</Text>
+                {!previewWord && cardWord?.id?<LevelBadge entityId={cardWord.id} lang={lang}/>:null}
               </View>
 
-              {/* ФИКС: три компактні іконки в одному ряду — синоніми, 360°,
-                  верифікація (крайня права) — той самий порядок і стиль,
-                  що й у режимі тренування. VerificationBadge size="sm"
-                  прибирає текстовий лейбл поруч із лампочкою (раніше
-                  size="md" показував "Знайдено в словнику" текстом). */}
-              <View style={s.modalToolsRow}>
-                <SynonymsBadge
-                  synonyms={selectedWord?.synonyms}
-                  lemma={selectedWord?.lemma||selectedWord?.word}
-                  size="sm"
-                  lang={lang}
-                  lexemeId={selectedWord?.id}
-                  onSelectSynonym={(id:string)=>{void openRelatedLexeme(id);}}
-                />
-
-                {selectedWord?.id &&
-        selectedWord?.lexeme360_available === true &&
-        Number(selectedWord?.lexeme360_display_relation_count ?? 0) > 0 ? (
-                  <Lexeme360
-                    lexemeId={selectedWord.id}
-                    lemma={selectedWord.lemma||selectedWord.word}
-                    pos={selectedWord.pos||selectedWord.category||selectedWord.type}
-                    lang={lang}
-                    onSelectWord={(id:string)=>{void openRelatedLexeme(id);}}
-                  />
-                ) : null}
-
-                {selectedWord?.verification_tier||selectedWord?.verification_evidence ? (
-                  <VerificationBadge
-                    tier={selectedWord.verification_tier}
-                    sourceVerified={selectedWord.source_verified}
-                    evidence={selectedWord.verification_evidence}
-                    lemma={selectedWord.lemma||selectedWord.word}
+              {!previewWord && selectedWord ? (
+                <View style={s.modalToolsRow}>
+                  <SynonymsBadge
+                    synonyms={selectedWord?.synonyms}
+                    lemma={selectedWord?.lemma||selectedWord?.word}
                     size="sm"
                     lang={lang}
-                    entityId={selectedWord.id}
+                    lexemeId={selectedWord?.id}
+                    onSelectSynonym={(id:string)=>{void openRelatedLexeme(id);}}
                   />
+
+                  {selectedWord?.id &&
+                    selectedWord.lexeme360_available === true &&
+                    Number(selectedWord.lexeme360_display_relation_count ?? 0) > 0 ? (
+                    <Lexeme360
+                      lexemeId={selectedWord.id}
+                      lemma={selectedWord.lemma||selectedWord.word}
+                      pos={selectedWord.pos||selectedWord.category||selectedWord.type}
+                      lang={lang}
+                      onSelectWord={(id:string)=>{void openRelatedLexeme(id);}}
+                    />
+                  ) : null}
+
+                  {selectedWord?.verification_tier||selectedWord?.verification_evidence ? (
+                    <VerificationBadge
+                      tier={selectedWord.verification_tier}
+                      sourceVerified={selectedWord.source_verified}
+                      evidence={selectedWord.verification_evidence}
+                      lemma={selectedWord.lemma||selectedWord.word}
+                      size="sm"
+                      lang={lang}
+                      entityId={selectedWord.id}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+            {previewWord?.previewSource ? (
+              <Text style={[s.exText,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>
+                {previewSourceLabel(previewWord,lang)}
+              </Text>
+            ) : null}
+            {cardWord?.example ? (
+              <View style={s.searchDetailBox}>
+                <GlassOverlay dark={themeName==="dark"} material="card" shape="card" radius={14} />
+                <HighlightedExample textStyle={cardDetailText} text={cardWord.example}
+                  evidence={cardWord.example_evidence} phrase={cardWord.lemma||cardWord.word||""} compact={false} />
+                {cardWord.example_translation_uk ? (
+                  <HighlightedExample textStyle={cardDetailText} text={cardWord.example_translation_uk}
+                    evidence={cardWord.example_evidence} language="uk" phrase={cardWord.ua||cardWord.translation_ua||""} compact={false} />
                 ) : null}
               </View>
-            </View>
-            {selectedWord?.example?<View style={[s.exBox,{backgroundColor:"transparent",overflow:"hidden",marginTop:8,padding:10}]}><GlassOverlay dark={themeName==="dark"} material="card" shape="card" radius={14} /><HighlightedExample textStyle={[s.exText,{color:T.textSecondary,fontSize:searchCardFonts.base,lineHeight:Math.ceil(searchCardFonts.base*1.35)}]} text={selectedWord.example} evidence={selectedWord.example_evidence} phrase={selectedWord.lemma||selectedWord.word||""} compact={false}/>{selectedWord.example_translation_uk?<HighlightedExample textStyle={[s.exText,{color:T.textSecondary,fontSize:searchCardFonts.base,lineHeight:Math.ceil(searchCardFonts.base*1.35)}]} text={selectedWord.example_translation_uk} evidence={selectedWord.example_evidence} language="uk" phrase={selectedWord.ua||selectedWord.translation_ua||""} compact={false}/>:null}</View>:null}
-            {getFormLabels(selectedWord||{}).length>0?(
+            ) : null}
+            {cardForms.length>0?(
               <TrainingFormsList
-                forms={getFormLabels(selectedWord||{})}
-                word={selectedWord}
+                forms={cardForms}
+                word={cardWord}
                 title={tr("forms")}
                 alternativeLabel={lang==="ua"?"Альтернативні":lang==="no"?"Alternative former":"Alternatives"}
                 isDark={themeName==="dark"}
-                textColor={isIrregularMorphology(selectedWord)&&!(selectedWord?.isCompound||selectedWord?.is_compound) ? T.danger : T.textPrimary}
+                textColor={isIrregularMorphology(cardWord)&&!(cardWord?.isCompound||cardWord?.is_compound) ? T.danger : T.textPrimary}
                 mutedColor={T.textMuted}
                 fonts={searchCardFonts} density="dense"
               />
             ):null}
 
+            {previewNotes ? (
+              <View style={s.searchDetailBox}>
+                <GlassOverlay dark={themeName==="dark"} material="card" shape="card" radius={14} />
+                <Text style={cardDetailText}>
+                  {previewNotes}
+                </Text>
+              </View>
+            ) : null}
           </>
         )},
         {visible:!!selectedSentence,onClose:()=>{stopSpeech();setSelectedSentence(null);setSentenceAI(null);setSentenceUsage(null);setSentenceError("");},content:(
@@ -1766,7 +1768,7 @@ export default function ReadingScreen() {
           <View style={[s.modalOverlay,compact&&{paddingHorizontal:16,paddingTop:insets.top+8,paddingBottom:insets.bottom+8}]}>
             <View style={[s.modalCard,compact&&{height:Math.min(780,window.height-insets.top-insets.bottom-32),maxHeight:undefined}]}>
             <GlassOverlay dark={themeName === "dark"} material="overlay" shape="sheet" radius={28} />
-              <ScrollView style={[s.modalScroll,compact&&{flex:1,minHeight:0}]}
+              <ScrollView key={compact ? cardKey : undefined} style={[s.modalScroll,compact&&{flex:1,minHeight:0}]}
                 onLayout={compact?event=>setSearchCardViewport(event.nativeEvent.layout.height):undefined}
                 onContentSizeChange={compact?(_width,height)=>setSearchCardContent(height):undefined}
                 contentContainerStyle={[s.modalScrollContent,compact&&{padding:16,paddingBottom:8}]}
@@ -1937,7 +1939,7 @@ const s=StyleSheet.create({
   pwaBtn:{borderRadius:16,paddingVertical:16},pwaBtnText:{textAlign:"center",fontSize:16,fontWeight:"900"},
   aiBtn:{backgroundColor:"#F5E8FF",borderRadius:16,paddingVertical:16},aiBtnText:{color:"#7E22CE",textAlign:"center",fontSize:16,fontWeight:"900"},
   disabled:{opacity:0.55},
-  previewBox:{marginTop:16,borderRadius:20,padding:16},
+  searchDetailBox:{backgroundColor:"transparent",overflow:"hidden",marginTop:8,padding:10,borderRadius:14},
   msgBox:{marginTop:14,borderRadius:16,padding:14},msgText:{fontWeight:"800",lineHeight:22},
   addBtn:{marginTop:14,borderRadius:16,paddingVertical:16},addBtnText:{textAlign:"center",fontWeight:"900"},
   statsGrid:{flexDirection:"row",flexWrap:"wrap",gap:12,marginBottom:18},
@@ -1975,8 +1977,7 @@ const s=StyleSheet.create({
   placeholderText:{fontSize:15,fontWeight:"700",lineHeight:22},bulletText:{fontSize:15,fontWeight:"700",lineHeight:22,marginBottom:4},
   usageText:{marginTop:12,fontSize:13,fontWeight:"800",textAlign:"center"},
   exBox:{marginTop:14,borderRadius:14,padding:14},exText:{fontWeight:"700",lineHeight:24},
-  formsBox:{marginTop:14,gap:6},formsTitle:{fontSize:13,fontWeight:"900",textTransform:"uppercase",letterSpacing:0.5,marginBottom:6},
-  formRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:3},formLabel:{width:90,fontSize:12,fontWeight:"700"},formVal:{flex:1,fontSize:16,fontWeight:"800"},
+  formLabel:{width:90,fontSize:12,fontWeight:"700"},
   speakBtn:{marginTop:18,borderRadius:16,paddingVertical:16},speakBtnText:{textAlign:"center",fontSize:16,fontWeight:"900"},
   stopBtn:{marginTop:14,borderRadius:16,paddingVertical:16},stopBtnText:{textAlign:"center",fontSize:16,fontWeight:"900"},
   closeBtn:{marginTop:14,borderRadius:16,paddingVertical:16},closeBtnText:{color:"#fff",textAlign:"center",fontSize:16,fontWeight:"900"},

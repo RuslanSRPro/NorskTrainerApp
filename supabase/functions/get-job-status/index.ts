@@ -16,6 +16,7 @@ const UUID_PATTERN =
 interface StatusRequest {
   job_id?: unknown;
   include_chain_progress?: unknown;
+  include_items?: unknown;
 }
 
 interface JobRow {
@@ -51,11 +52,13 @@ function json(body: unknown, status = 200): Response {
 async function readRequest(request: Request): Promise<{
   jobId: string;
   includeChainProgress: boolean;
+  includeItems: boolean;
 }> {
   if (request.method === "GET") {
     const url = new URL(request.url);
     return {
       jobId: (url.searchParams.get("job_id") ?? "").trim(),
+      includeItems: url.searchParams.get("include_items") !== "false",
       includeChainProgress:
         url.searchParams.get("include_chain_progress") === "true",
     };
@@ -71,6 +74,7 @@ async function readRequest(request: Request): Promise<{
   return {
     jobId: typeof input.job_id === "string" ? input.job_id.trim() : "",
     includeChainProgress: input.include_chain_progress === true,
+    includeItems: input.include_items !== false,
   };
 }
 
@@ -317,7 +321,7 @@ Deno.serve(
     { auth: "user" },
     async (request, context) => {
       try {
-        const { jobId, includeChainProgress } = await readRequest(request);
+        const { jobId, includeChainProgress, includeItems } = await readRequest(request);
         if (!UUID_PATTERN.test(jobId)) throw new Error("JOB_ID_REQUIRED");
 
         const userId = context.userClaims?.id?.trim() ?? "";
@@ -559,6 +563,7 @@ Deno.serve(
         // job history: the problems of get_job_problem_items_v1 are added
         // (gate items keep their admission code, the window knows those texts).
         const exampleReserves: Array<Record<string, unknown>> = [];
+        let problemItems: unknown[] | undefined;
         const jobSummary = (job.summary ?? {}) as Record<string, unknown>;
         const executionCompleted = String(job.status ?? "").toLowerCase() === "completed" ||
           jobSummary.execution_completed === true;
@@ -574,6 +579,7 @@ Deno.serve(
           if (problemError) {
             console.warn("get-job-status problem items", { message: problemError.message });
           } else {
+            problemItems = problemRows ?? [];
             const seen = new Set(reviewItems.map((item) =>
               `${String(item.word ?? "").toLowerCase()}|${String(item.code ?? "")}`));
             for (const row of (problemRows ?? []) as Array<Record<string, unknown>>) {
@@ -623,7 +629,8 @@ Deno.serve(
           },
         };
 
-        if (completion.learner_ready) {
+        if (problemItems) response.problem_items = problemItems;
+        if (completion.learner_ready && includeItems) {
           response.items = await loadLearnerItems(admin, jobId);
         }
         return json(response);

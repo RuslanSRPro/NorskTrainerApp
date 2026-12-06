@@ -1718,6 +1718,7 @@ export async function previewWordFromSources(query: string, from?: 'uk' | 'en' |
     form_alternatives: forms?.form_alternatives ?? {},
     accepted_articles: forms?.accepted_articles ?? article?.accepted_articles ?? [],
     has_form_alternatives: forms?.has_form_alternatives ?? false,
+    forms_read_model: forms?.forms_read_model ?? null,
     regularity_marker: forms?.regularity_marker ?? 'unknown',
     notes: (article?.definitions ?? []).join('\n'),
     previewSource: {
@@ -1781,6 +1782,7 @@ function previewFromCard(card: any, index: number, data: any): any {
     form_alternatives: forms?.form_alternatives ?? {},
     accepted_articles: forms?.accepted_articles ?? card.accepted_articles ?? [],
     has_form_alternatives: forms?.has_form_alternatives ?? false,
+    forms_read_model: forms?.forms_read_model ?? null,
     regularity_marker: forms?.regularity_marker ?? 'unknown',
     notes: (card.definitions ?? []).join('\n'),
     definitionShort: String(card.definitions?.[0] ?? '').slice(0, 60),
@@ -1841,6 +1843,7 @@ interface JobStatusContractResponse {
 async function invokeJobStatus(
   jobId: string,
   includeChainProgress = false,
+  includeItems = true,
 ): Promise<JobStatusContractResponse> {
   const { data, error } = await supabase.functions.invoke(
     'get-job-status',
@@ -1848,6 +1851,7 @@ async function invokeJobStatus(
       body: {
         job_id: jobId,
         include_chain_progress: includeChainProgress,
+        include_items: includeItems,
       },
     },
   );
@@ -1886,8 +1890,9 @@ export async function getJobChainProgress(jobId: string): Promise<Array<{
 // result is learner-ready.
 export async function getJobStatus(
   jobId: string,
+  includeItems = true,
 ): Promise<JobStatusContractResponse> {
-  return invokeJobStatus(jobId);
+  return invokeJobStatus(jobId, false, includeItems);
 }
 
 // D10 10.11.2026 (D10_job_problems_v1): problem words of a job with the reason

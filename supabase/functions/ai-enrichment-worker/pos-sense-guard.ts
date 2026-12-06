@@ -1,5 +1,6 @@
-import { exampleTarget, exampleTargetError, exampleTargetEvidence, targetHighlightError, EXAMPLE_TARGET_RULE } from './example-target.ts';
+import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, targetHighlightError, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
+import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights, highlightReview } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
@@ -873,7 +874,7 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
   return decisions;
 }
 
-export const REVIEW_POLICY_VERSION = 'd10_review_source_example_v1';
+export const REVIEW_POLICY_VERSION = 'd10_review_source_example_v2';
 
 export async function reviewGenerated(inputs: ReviewInput[],
   onAccepted?: (ref: number, evidence: Record<string, unknown>) => void,
@@ -898,7 +899,8 @@ export async function reviewGenerated(inputs: ReviewInput[],
         example_highlights_uk: Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk.slice(0, 8) : null,
       } } : {}) });
   }
-  const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input), unchanged_form_check: unchangedFormCheck(input) }));
+  const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input),
+    highlight_scope:highlightScopeEvidence(input), unchanged_form_check: unchangedFormCheck(input) }));
   if (!eligible.length) return reviewDecisions(inputs, []);
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
@@ -951,6 +953,9 @@ example_supported false, and say which sense the example shows. Do not judge the
 `
     : '';
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
+${TRANSLATION_QUALITY_RULE}
+highlight_scope.explicit_slots lists every explicit object/complement placeholder of the input lemma.
+An empty list means that extra complements and subordinate clauses are outside the highlighted target in both languages.
 For proposed examples, verify example_highlights_nb and example_highlights_uk independently:
 each array contains exact fragments of the corresponding sentence realizing the target word or
 expression in that sentence. Inflected words and pronoun slots are valid. Discontinuous expressions
@@ -1031,7 +1036,8 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
-      language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' } }) } }), 'word_review');
+      language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
+      ...translationQualityProperties('openai') }) } }), 'word_review');
     parsed = result?.items;
   } else {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -1046,7 +1052,9 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
                 pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
                 example_supported: { type: 'BOOLEAN' }, language_pair_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
-              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'language_pair_supported', 'supported', 'reason'],
+                ...translationQualityProperties('gemini'),
+              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'language_pair_supported', 'supported', 'reason',
+                ...Object.keys(translationQualityProperties('gemini'))],
             },
           },
         } }),
@@ -1068,11 +1076,20 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     }
   }
   if (!Array.isArray(parsed)) throw new Error('AI_REVIEW_SCHEMA_INVALID: expected verdict array');
-  const decisions = reviewDecisions(inputs, parsed);
+  const verdicts = parsed.map((row: any) => {
+    const input = inputs.find(input => input.ref === row?.ref);
+    if (!input) return row;
+    const quality = translationQualityResult(input, row);
+    return { ...row, translation_quality: quality, translation_supported: row.translation_supported === true && quality.uk && quality.en,
+      language_pair_supported: row.language_pair_supported !== false && quality.pair,
+      supported: row.supported === true && quality.uk && quality.en,
+      reason: [row.reason, quality.reason].filter(Boolean).join(' ') };
+  });
+  const decisions = reviewDecisions(inputs, verdicts);
   for (const input of inputs) {
     if (sourceSenseError(input) !== null) continue;
     if (decisions.get(input.ref) !== null) {
-      const matches = parsed.filter((x: any) => x?.ref === input.ref);
+      const matches = verdicts.filter((x: any) => x?.ref === input.ref);
       const row = matches.length === 1 ? matches[0] : null;
       // C-1116-11: the model approved, the form check rejected the example
       const formReason = row?.translation_supported === true ? exampleFormError(input) : null;
@@ -1093,12 +1110,14 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
         form_supported: typeof row?.form_supported === 'boolean' ? row.form_supported : null,
         language_pair_supported: typeof row?.language_pair_supported === 'boolean' ? row.language_pair_supported : null,
         highlights_supported: typeof row?.highlights_supported === 'boolean' ? row.highlights_supported : null,
+        translation_quality: row?.translation_quality ?? null,
         example_target: exampleTargetEvidence(input) });
     }
     if (decisions.get(input.ref) === null) {
-      const row = parsed.find((x: any) => x.ref === input.ref);
+      const row = verdicts.find((x: any) => x.ref === input.ref);
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
         provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: acceptedReviewReason(row.reason),
+        translation_quality: row.translation_quality,
         ...(JSON.parse(input.context).kept_english_translation || JSON.parse(input.context).kept_ukrainian_translation
           ? { language_pair_supported: row.language_pair_supported === true } : {}),
         example_target:exampleTargetEvidence(input),

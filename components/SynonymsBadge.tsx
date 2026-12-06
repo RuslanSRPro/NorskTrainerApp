@@ -40,6 +40,7 @@ export type SynonymEntry = {
 };
 
 type Props = {
+  renderTrigger?: (onPress: () => void) => React.ReactNode;
   synonyms?: SynonymEntry[] | null;
   lemma?: string;
   size?: 'sm' | 'md';
@@ -113,6 +114,7 @@ function SynonymsBadgeContent({
   lang = 'ua',
   lexemeId,
   onSelectSynonym,
+  renderTrigger,
 }: Props) {
   const [modalVisible, setModalVisible] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -200,28 +202,30 @@ function SynonymsBadgeContent({
 
   return (
     <>
-      <TouchableOpacity
-        onPress={openModal}
-        style={styles.badge}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        accessibilityLabel={`${tr('accessibilityPrefix', safeLang)}. ${tr('accessibilitySuffix', safeLang)}`}
-        activeOpacity={0.7}
-      >
-        <View
-          style={[
-            styles.iconCircle,
-            {
-              width: iconSize,
-              height: iconSize,
-              borderRadius: iconSize / 2,
-              backgroundColor: `${ACCENT}26`,
-              borderColor: `${ACCENT}55`,
-            },
-          ]}
+      {renderTrigger ? renderTrigger(openModal) : (
+        <TouchableOpacity
+          onPress={openModal}
+          style={styles.badge}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityLabel={`${tr('accessibilityPrefix', safeLang)}. ${tr('accessibilitySuffix', safeLang)}`}
+          activeOpacity={0.7}
         >
-          <Ionicons name="swap-horizontal" size={Math.round(iconSize * 0.6)} color={ACCENT} />
-        </View>
-      </TouchableOpacity>
+          <View
+            style={[
+              styles.iconCircle,
+              {
+                width: iconSize,
+                height: iconSize,
+                borderRadius: iconSize / 2,
+                backgroundColor: `${ACCENT}26`,
+                borderColor: `${ACCENT}55`,
+              },
+            ]}
+          >
+            <Ionicons name="swap-horizontal" size={Math.round(iconSize * 0.6)} color={ACCENT} />
+          </View>
+        </TouchableOpacity>
+      )}
 
       <Modal
         visible={modalVisible}
