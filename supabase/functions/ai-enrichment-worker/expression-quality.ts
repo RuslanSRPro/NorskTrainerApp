@@ -1,38 +1,28 @@
 import { expressionUsageEvidence } from '../_shared/expression-source-usage.ts';
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
+import { unitSpellings } from '../_shared/expression-variants.ts';
 // C-1201-07: approximate path of an expression without whole-unit confirmation
 import { UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
 // Expand explicit slash alternatives within a token, never infer synonyms or other senses.
+// C-1206-05 (D70 revised, X2): one reading of the notation for every identity comparison - unitSpellings (shared, the
+// same rule as the database identity): optional parts in parentheses (also a separate word «gå (under) seil»),
+// alternatives [a|b] and a/b. Unchanged: EVERY spelling of the card must be among the spellings of the source (directed:
+// the card «holde til gode (med)» needs a source with both). A notation over the limit is no match, with its reason.
+export function naobExpressionMatch(form: unknown, lemma: unknown): { match: boolean; reason?: string } {
+  const source = unitSpellings(form);
+  const target = unitSpellings(lemma);
+  if (!target.spellings.length || !source.spellings.length) return { match: false, reason: 'empty' };
+  if (!target.complete || !source.complete) return { match: false, reason: 'variant_limit' };
+  const have = new Set(source.spellings);
+  return target.spellings.every((t) => have.has(t)) ? { match: true } : { match: false };
+}
+
 export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
-  // C-1122-02: both the source and the card can contain explicit alternatives.
-  // Every card variant must be covered: sharing just one component/variant is not proof.
-  const expand = (text: unknown): string[] => {
-    const value = norm(text).replace(/^å\s+/, '');
-    if (!value) return [];
-    let variants = [''];
-    for (const token of value.split(' ')) {
-      // C-1203-02: NAOB writes optional letters inside a word as like(så) = like / likeså. Only a parenthesis attached to
-      // the word and closing it is expanded; a separate optional word «gode (med)» stays as written, and the rule that
-      // every card variant must be covered is unchanged (the expansion is applied to both sides).
-      // C-1204-03: the optional letters can also open or sit inside the word: (i)mellom = mellom / imellom,
-      // (strids)luren = luren / stridsluren (queries 957/958: stryke (i)gjennom, gå (i)mellom, blåse i (strids)luren
-      // were refused). A whole word in parentheses «(med)» still stays as written.
-      const choices = token.split('/').flatMap(c => {
-        const m = /^([^()]*)\(([^()]+)\)([^()]*)$/.exec(c);
-        return m && (m[1] + m[3]) ? [m[1] + m[3], m[1] + m[2] + m[3]] : [c];
-      });
-      if (choices.some(x => !x) || variants.length * choices.length > 32) return [];
-      variants = variants.flatMap(prefix => choices.map(choice => (prefix + ' ' + choice).trim()));
-    }
-    return variants;
-  };
-  const source = new Set(expand(form));
-  const targets = expand(lemma);
-  return targets.length > 0 && targets.every(target => source.has(target));
+  return naobExpressionMatch(form, lemma).match;
 }
 export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
 export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v4';
@@ -64,10 +54,10 @@ export function sourceConfirmed(evidence: any, source: string): boolean {
 // C-1117-03: 12 (was 6) - a cut becomes rare; when it happens the card is listed in the problem report
 export const EXPRESSION_SENSES_MAX = 12;
 
-export function expressionSourceSenses(evidence: any, lemma: string): Array<{ ref: string; source: string;
-  definition: string; examples: string[]; record: Record<string, unknown> }> & { total?: number } {
+type OwnSense = { ref: string; source: string; definition: string; examples: string[]; record: Record<string, unknown>; has_uk?: boolean };
+export function expressionSourceSenses(evidence: any, lemma: string): Array<OwnSense> & { total?: number; hints?: OwnSense[] } {
   const key = lexinLemmaKey(lemma);
-  const out: Array<{ ref: string; source: string; definition: string; examples: string[]; record: Record<string, unknown> }> & { total?: number } = [];
+  const out: Array<OwnSense> & { total?: number } = [];
   for (const source of ['Lexin', 'Wiktionary']) {
     if (!sourceConfirmed(evidence, source)) continue;
     const senses = evidence?.[source]?.evidence?.senses;
@@ -82,19 +72,30 @@ export function expressionSourceSenses(evidence: any, lemma: string): Array<{ re
       if (s.kind === 'idiom' && s.address && lexinLemmaKey(s.address.idiom_text) === key) {
         const parent = String(s.address.parent_entry_id);
         out.push({ ref: `lexin-idiom:${parent}:${addressCode(`${s.address.idiom_text}|${s.address.gloss}`)}`, source, definition, examples: [],
+          has_uk: Boolean(String(s?.translation_uk ?? '').trim()),
           record: { provider: source, kind: 'idiom', parent_entry_id: parent, idiom_text: s.address.idiom_text,
             gloss: s.address.gloss, position: s.address.position ?? null } });
       } else if (s.kind === 'entry' && lexinLemmaKey(s.lemma) === key) {
         const ref = source === 'Lexin' ? `lexin:${s.sense_id ?? s.entry_id}` : `wiktionary:${s.pos ?? 'x'}:${s.sense_no}`;
         out.push({ ref, source, definition, examples: Array.isArray(s.examples) ? s.examples.slice(0, 3) : [],
+          has_uk: Boolean(String(s?.translation_uk ?? '').trim()),
           record: { provider: source, kind: 'entry', entry_id: String(s.entry_id), sense_id: s.sense_id ?? null,
             sense_no: s.sense_no ?? null } });
       }
     }
   }
+  // C-1206-05 (X1, decided 06.12.2026): ONE basis - the records of the first tier that has any: Lexin with a Ukrainian
+  // translation -> Wiktionary -> Lexin without one (the order of the word rule R7). The other records are hints (kept
+  // with their source and address, returned in .hints): they add no sense and never a second translation.
+  const lexinUk = out.filter((s) => s.source === 'Lexin' && s.has_uk);
+  const wikt = out.filter((s) => s.source === 'Wiktionary');
+  const lexinNoUk = out.filter((s) => s.source === 'Lexin' && !s.has_uk);
+  const basis = lexinUk.length ? lexinUk : wikt.length ? wikt : lexinNoUk;
+  const hints = out.filter((s) => !basis.includes(s));
   // C-1117-02: the list is limited for the request size; the rest is reported, never silently dropped
-  const limited = out.slice(0, EXPRESSION_SENSES_MAX) as typeof out;
-  limited.total = out.length;
+  const limited = basis.slice(0, EXPRESSION_SENSES_MAX) as typeof out & { hints?: typeof out };
+  limited.total = basis.length;
+  limited.hints = hints.slice(0, EXPRESSION_SENSES_MAX);
   return limited;
 }
 
@@ -247,6 +248,25 @@ export function expressionContext(row: any): string {
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' });
     }
   }
+  // C-1206-05 (X1, decided 06.12.2026): ONE basis among the explanations - the first dictionary in the order Ordbøkene ->
+  // NAOB that explains exactly this unit (the records above are already bound: whole unit, own article / form, no «se …»).
+  // The explanations of the other dictionary stay in the context as hints with their source and address: they add no
+  // sense, never allow a second translation and, on a contradiction, do not override the basis.
+  const basisProvider = records[0]?.provider ?? null;
+  const hintRecords = records.filter((r) => r.provider !== basisProvider);
+  if (hintRecords.length) {
+    const basisRecords = records.filter((r) => r.provider === basisProvider);
+    records.splice(0, records.length, ...basisRecords);
+    definitions.splice(0, definitions.length, ...basisRecords.map((r) => r.definition));
+    const keep = sources.filter((x) => x.provider === basisProvider);
+    sources.splice(0, sources.length, ...keep);
+  }
+  const hintFields = hintRecords.length ? {
+    hint_definitions: hintRecords.slice(0, EXPRESSION_SENSES_MAX).map((r) => ({ provider: r.provider, definition: r.definition,
+      address: r.address })),
+  } : {};
+  const HINT_RULE = 'context.hint_definitions are explanations of OTHER dictionaries: use them only to understand the basis; ' +
+    'they are not senses of their own, give no second translation, and where they contradict the basis, follow the basis.';
   // C-1116-20 (G2): no Ordbokene / NAOB explanation, but Lexin / Wiktionary give the expression its own senses:
   // those are its definitions (an ordinary translation, not "≈"). Several senses: the AI names the one(s) it used
   // (sense_refs); two translations only when both senses fit and nothing distinguishes them.
@@ -257,6 +277,7 @@ export function expressionContext(row: any): string {
       examples: [...new Set(own.flatMap((s) => s.examples))].slice(0, 4),
       sources: own.map((s) => s.record),
       senses: own.map((s) => ({ ref: s.ref, source: s.source, definition: s.definition, examples: s.examples, address: s.record })),
+      ...(own.hints?.length ? { hint_definitions: own.hints.map((s) => ({ provider: s.source, definition: s.definition, address: s.record })) } : {}),
       ...(own.length > 1 ? { sense_choice_required: true } : {}),
       ...((own.total ?? own.length) > own.length ? { senses_truncated: { offered: own.length, total: own.total } } : {}),
       translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
@@ -264,6 +285,7 @@ export function expressionContext(row: any): string {
         ...(own.length > 1 ? ['The expression has several attested senses: give ONE translation per language for the sense that ' +
           'fits; give TWO (one per sense, the same order in Ukrainian and English) only when both senses are standard uses ' +
           'and nothing distinguishes them.'] : []),
+        ...(own.hints?.length ? [HINT_RULE] : []),
         'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
   const usage=definitions.length?[]:expressionUsageEvidence(evidence,row.lemma);
@@ -351,17 +373,19 @@ export function expressionContext(row: any): string {
   const senses = definitionSenses(records);
   if (senses.length >= 2) {
     return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
-      pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples, sources, senses,
+      pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples, sources, senses, ...hintFields,
       sense_choice_required: true,
       translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
         'Each translation renders ONE of context.senses; name it in sense_refs, in the same order as the translations.',
         'The expression has several explanations: the main sense is the first one; give TWO translations (one per sense, the ' +
           'same order in Ukrainian and English) only when the second is another standard use clearly different from the first.',
+        ...(hintRecords.length ? [HINT_RULE] : []),
         'The example and its Ukrainian translation must illustrate the same sense as the first equivalent.'] });
   }
   return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
     pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples,
-    sources, translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
+    sources, ...hintFields, translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
+      ...(hintRecords.length ? [HINT_RULE] : []),
       'The example and its Ukrainian translation must illustrate the same sense as the equivalent.'] });
 }
 

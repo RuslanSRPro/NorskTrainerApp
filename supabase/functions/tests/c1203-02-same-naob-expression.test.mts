@@ -14,10 +14,12 @@ test('the coverage rule stays: one variant in the source does not cover two card
   assert.equal(same('det er like godt å hoppe i det', 'det er [like|likeså] godt å hoppe i det'), false);
   assert.equal(same('gi/ta seg god tid', '[gi|ta] seg god tid'), true);
 });
-test('a separate optional word in parentheses is not expanded', () => {
+// C-1206-05 (D70 revised 06.12.2026): a separate optional word is expanded too (as the database identity does); the
+// coverage stays directed - the source must cover every spelling of the card
+test('a separate optional word in parentheses: expanded, directed coverage', () => {
   assert.equal(same('holde til gode (med)', 'holde til gode (med)'), true);
   assert.equal(same('holde til gode', 'holde til gode (med)'), false);
-  assert.equal(same('holde til gode (med)', 'holde til gode'), false);
+  assert.equal(same('holde til gode (med)', 'holde til gode'), true);
 });
 test('the leading å, case and brackets behave as before; the card with its own like(så) matches the same source', () => {
   assert.equal(same('å holde til gode (med)', 'holde til gode (med)'), true);

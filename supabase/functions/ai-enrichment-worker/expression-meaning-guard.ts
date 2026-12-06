@@ -6,7 +6,7 @@
 // The signal is deterministic: the Norwegian example (or a highlighted part of it) contains an expression from
 // usage_in_expressions. An expression that is only the lemma with a reflexive pronoun ("bare seg") is the word's own
 // reflexive use, not another unit, and does not trigger the check (bare verb: «hun kunne ikke bare seg for å le»).
-import { expandExpressionVariants } from '../_shared/expression-variants.ts';
+import { unitSpellings } from '../_shared/expression-variants.ts';
 
 export const EXPRESSION_MEANING_AS_WORD = 'AI_EXPRESSION_MEANING_AS_WORD';
 export const EXPRESSION_MEANING_AS_WORD_REASON = 'The example uses a fixed expression of the article (usage_in_expressions) ' +
@@ -37,7 +37,8 @@ export function reusedExpression(source: any, answer: any, lemma: string): strin
   for (const u of usage) {
     const expression = String(u?.expression ?? '').trim();
     if (!expression || ownReflexiveUse(expression, lemma)) continue;
-    for (const spelling of expandExpressionVariants(expression)) {
+    // C-1206-05: the same spellings as the card identity (unitSpellings)
+    for (const spelling of unitSpellings(expression).spellings) {
       const words = normalizedWords(spelling);
       if (words.split(' ').length < 2) continue;
       if (texts.some((t) => t.includes(` ${words} `))) return expression;

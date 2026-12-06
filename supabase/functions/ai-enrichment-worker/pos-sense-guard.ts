@@ -415,7 +415,14 @@ export function answerSenseRefs(answer: any): string[] {
 // named senses, both of the basis, the second without a restrictive usage label; the review checks that they differ.
 export function twoTranslationsAllowed(source: any, answer: any): boolean {
   if (source?.basis === 'expression') {
-    return Array.isArray(source?.senses) && source.senses.length >= 2 && answerSenseRefs(answer).length >= 2;
+    // C-1206-05 (X1): two senses of the basis are not by themselves a permission - the two named senses must be
+    // different senses OF THE BASIS (a hint dictionary has none) and the second must not carry a restrictive label
+    const senses: any[] = Array.isArray(source?.senses) ? source.senses : [];
+    const refs = answerSenseRefs(answer);
+    if (senses.length < 2 || refs.length < 2 || refs[0] === refs[1]) return false;
+    const first = senses.find((x) => x?.ref === refs[0]);
+    const second = senses.find((x) => x?.ref === refs[1]);
+    return !!first && !!second && !senseBlocked({ ref: String(second.ref), usage: second.usage ?? null });
   }
   const refs = answerSenseRefs(answer);
   if (refs.length < 2 || refs[0] === refs[1] || !secondTranslationPossible(source)) return false;
@@ -427,7 +434,9 @@ export function twoTranslationsAllowed(source: any, answer: any): boolean {
 // C-1117-06: whether the card's own basis offers a second sense at all (then the AI may return two per language).
 // Several NAOB articles of one part of speech are separate articles, not one basis.
 export function secondTranslationPossible(source: any): boolean {
-  if (source?.basis === 'expression') return Array.isArray(source?.senses) && source.senses.length >= 2;
+  // C-1206-05 (X1): an expression needs two senses of its basis without a restrictive label
+  if (source?.basis === 'expression') return (Array.isArray(source?.senses) ? source.senses : [])
+    .filter((x: any) => !senseBlocked({ ref: String(x?.ref ?? ''), usage: x?.usage ?? null })).length >= 2;
   const basis = basisSenses(source);
   return basis.senses.length >= 2 && !(basis.kind === 'unordered' && source?.basis_source === 'NAOB');
 }

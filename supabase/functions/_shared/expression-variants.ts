@@ -129,3 +129,46 @@ export function variantWordRanges(text: string, range: { start: number; end: num
   }
   return out;
 }
+
+// C-1206-05 (decided 06.12.2026, D70 revised): THE spellings of a unit for identity comparisons - the same rule as the
+// database identity (private.d10_identity_variant_info_v2), so the NAOB explanation filter, the meaning guard and the
+// card identity read the notation alike. Supported notation (checked on the real entries, query 984):
+//   - optional part in parentheses, attached letters «like(så)», «(i)mellom», «noe(n)», nested «(noe(n))»;
+//   - optional separate word(s) «gå (under) seil», «(det er) godt», «(for noen)»;
+//   - alternatives «[a|b]», and «a/b» inside a several-word unit, also inside parentheses «(ha/få)».
+// An explanation in parentheses cannot make a false match: it only adds the unit without it (the real unit) and an
+// unattested spelling with it. Not supported (kept as written, reported in `unsupported`): a comma or digits inside
+// parentheses. More than 24 spellings: `complete = false` (the caller treats it as no match, with the reason).
+export type UnitSpellings = { spellings: string[]; complete: boolean; unsupported: string[] };
+export const MAX_UNIT_SPELLINGS = 24;
+
+export function unitSpellings(lemma: unknown): UnitSpellings {
+  const start = String(lemma ?? '').normalize('NFC').trim().replace(/^å\s+/i, '').toLowerCase()
+    .replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+  const unsupported = [...start.matchAll(/\(([^()]*)\)/g)].map((m) => m[1]).filter((t) => /[,\d]/.test(t));
+  const todo = [start];
+  const done: string[] = [];
+  let complete = true;
+  while (todo.length && done.length < MAX_UNIT_SPELLINGS) {
+    const s = todo.shift()!;
+    const o = s.match(/\([^()]*\)/);
+    const a = s.match(/\[[^\[\]]*\]/);
+    const sl = /\S\s+\S/.test(s) ? s.match(/[\p{L}\p{N}_]+(?:\/[\p{L}\p{N}_]+)+/u) : null;
+    const first = [o, a, sl].filter((m): m is RegExpMatchArray => m != null)
+      .sort((x, y) => (x.index ?? 0) - (y.index ?? 0))[0];
+    if (!first) {
+      const clean = s.replace(/\s+/g, ' ').trim();
+      if (clean && !done.includes(clean)) done.push(clean);
+    } else {
+      const at = first.index ?? 0;
+      const before = s.slice(0, at);
+      const after = s.slice(at + first[0].length);
+      const branches = first === o ? [first[0].slice(1, -1), '']
+        : first === a ? first[0].slice(1, -1).split('|') : first[0].split('/');
+      for (const b of branches) todo.push(before + b.trim() + after);
+    }
+    if (todo.length > 96) { todo.length = 96; complete = false; }
+  }
+  if (todo.length) complete = false;
+  return { spellings: done, complete, unsupported };
+}
