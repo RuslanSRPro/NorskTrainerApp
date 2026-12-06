@@ -541,17 +541,43 @@ async function checkNAOBWordByIndex(query: string, pos?: string | null): Promise
     confirmed, undetermined, other, anomalies, failed);
 }
 
+// C-1206-03: the older HTML path reads up to 6 pages (own page, search, quoted search per variant). A page that failed
+// (any error except HTTP 404 = no such page) may be the one that holds the entry: an answer weaker than an exact /
+// registered match is then an unfinished check, not "not found" and not only a component / search-page signal.
 async function checkNAOBHtml(
   query: string,
   variants: string[],
   pos?: string | null,
+): Promise<PosScopedLookup> {
+  const errors: string[] = [];
+  const result = await checkNAOBHtmlPages(query, variants, pos, errors);
+  const failed = errors.filter((e) => !/HTTP 404\b/.test(e));
+  const strong = ['registered_entry', 'structured_entry_match', 'exact_expression_match'];
+  if (!failed.length || result.quality === 'not_checked' || strong.includes(result.quality)) return result;
+  const preview = (result.raw_preview ?? null) as Record<string, unknown> | null;
+  if (preview && typeof preview === 'object' && preview.check_incomplete === true) return result;
+  return {
+    ...result, found: false, quality: 'not_checked', registered_entry: false, whole_unit_match: false,
+    component_match: false, usage_match: false,
+    evidence_label: `NAOB HTML: ${failed.length} page(s) not read; check incomplete (${result.evidence_label})`,
+    raw_preview: { check_incomplete: true, incomplete_reason: 'naob_page_failed', failed: failed.slice(0, 4),
+      partial_answer: result.quality },
+    error: failed.slice(0, 4).join(' | '),
+    authoritative_relations: [],
+  };
+}
+
+async function checkNAOBHtmlPages(
+  query: string,
+  variants: string[],
+  pos: string | null | undefined,
+  errors: string[],
 ): Promise<PosScopedLookup> {
   // C-1115-06: a single word goes by NAOB's index and article first
   const byIndex = await checkNAOBWordByIndex(query, pos);
   if (byIndex) return byIndex;
 
   const urls: string[] = [];
-  const errors: string[] = [];
   const responses: Array<{ url: string; text: string }> = [];
 
   for (const variant of variants) {

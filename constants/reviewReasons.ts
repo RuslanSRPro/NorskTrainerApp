@@ -18,6 +18,10 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   CONFIRMED_ARTICLE_POS_CONFLICT: { ua: 'словник вказує іншу частину мови', en: 'the dictionary gives another part of speech', no: 'ordboka oppgir en annen ordklasse' },
   NO_CONFIRMED_WHOLE_UNIT_REGISTRATION: { ua: 'не знайдено як ціле слово чи вираз', en: 'not found as a whole word or expression', no: 'ikke funnet som helt ord eller uttrykk' },
   unknown_pos_requires_review: { ua: 'невідома частина мови', en: 'unknown part of speech', no: 'ukjent ordklasse' },
+  // C-1206-03: a source did not answer after its attempts (not "not found"); re-run from «Проблемні слова»
+  SOURCE_CHECK_INCOMPLETE: { ua: 'джерело не відповіло після повторних спроб — запустіть ще раз з «Проблемні слова»', en: 'a source did not answer after retries - run again from “Problem words”', no: 'en kilde svarte ikke etter nye forsøk - kjør på nytt fra «Problemord»' },
+  check_incomplete: { ua: 'джерело не відповіло після повторних спроб — запустіть ще раз з «Проблемні слова»', en: 'a source did not answer after retries - run again from “Problem words”', no: 'en kilde svarte ikke etter nye forsøk - kjør på nytt fra «Problemord»' },
+  card_not_found: { ua: 'картку не знайдено в жодному джерелі (сіра)', en: 'card not found in any source (grey)', no: 'kortet ikke funnet i noen kilde (grått)' },
   FAMILY_EXPRESSION_NOT_VERIFIED: { ua: 'вираз сімейства не підтверджено словником (сіра картка)', en: 'family expression not confirmed by a dictionary (grey card)', no: 'familieuttrykk ikke bekreftet av ordbok (grått kort)' },
   TRANSLATION_REVIEW: { ua: 'переклад потребує перевірки', en: 'translation needs review', no: 'oversettelsen må sjekkes' },
   // reasons of get_job_problem_items_v1
@@ -93,6 +97,11 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
     } catch { return null; }
   }
   if (String(reason) === 'enrichment_error') return d;
+  // C-1206-03: which sources did not answer («SOURCE_CHECK_INCOMPLETE: NAOB, Lexin» -> «NAOB, Lexin»)
+  if (String(reason) === 'check_incomplete') {
+    const m = d.match(/^SOURCE_CHECK_INCOMPLETE:\s*(.+)$/);
+    return m ? m[1].trim() || null : null;
+  }
   // C-1117-27: what the AI named, the previous choice, the allowed senses and the default (the part in braces)
   if (String(reason) === 'ai_main_sense_undetermined') {
     const m = d.match(/\{([^}]*)\}/);

@@ -242,12 +242,11 @@ export async function checkLexinLive(
     const idiomHit = registeredIdiom();
     if (idiomHit) return attach(idiomHit);
   }
-  if (posFallback) return attach(posFallback);
-
-  if (
-    errors.length > 0 &&
-    errors.every((e) => e.includes('HTTP') || e.includes('abort'))
-  ) {
+  // C-1206-03: one of the two Lexin dictionaries not read (any error: HTTP, timeout, network, parse) and no exact hit in
+  // the other -> the check is unfinished, never "no match" and never only the weaker fallback (usage signal / entry of
+  // another part of speech): the unread dictionary may hold the entry. Before: "no match" unless every error said
+  // HTTP / abort, and the fallback was returned even with an unread dictionary.
+  if (errors.length > 0) {
     return {
       source: 'Lexin',
       checked: true,
@@ -262,6 +261,7 @@ export async function checkLexinLive(
       error: errors.slice(0, 3).join(' | '),
     };
   }
+  if (posFallback) return attach(posFallback);
 
   return makeLookup(
     'Lexin',

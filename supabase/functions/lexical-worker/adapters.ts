@@ -114,9 +114,50 @@ export async function lookupSource(
   }
 }
 
-function normalizeSourceLookupResult(
+// C-1206-03 (decided 06.12.2026): a check the source did not finish (quality not_checked, raw_preview.check_incomplete:
+// NAOB pages / article not opened, Språkrådet page not recognized, a Wiktionary domain or a Lexin dictionary not read)
+// is a FAILED check: update_lexeme_source_check_status retries it (3 attempts, Ordbøkene server errors 4); after the
+// attempts it stays failed and the promotion reports the unit as SOURCE_CHECK_INCOMPLETE (problem list, re-run from
+// there). Before: stored as 'partial' like a complete "not found", never retried, and read as absence in the source.
+export function sourceCheckIncomplete(result: PosScopedLookup): string | null {
+  const preview = result.raw_preview as Record<string, unknown> | null | undefined;
+  if (preview && typeof preview === 'object' && preview.check_incomplete === true) {
+    return String(preview.incomplete_reason ?? 'check_incomplete');
+  }
+  return result.quality === 'not_checked' ? 'not_checked' : null;
+}
+
+export function normalizeSourceLookupResult(
   result: PosScopedLookup,
 ): LookupResult {
+  const incomplete = result.quality === 'error' ? null : sourceCheckIncomplete(result);
+  if (incomplete) {
+    return {
+      status: 'failed',
+      quality: 'error',
+      found: false,
+      registered_entry: false,
+      whole_unit_match: false,
+      component_match: false,
+      usage_match: false,
+      urls: result.urls,
+      authoritative_relations: [],
+      evidence: {
+        source: result.source,
+        original_quality: result.quality,
+        evidence_label: result.evidence_label,
+        note: result.note,
+        raw_preview: result.raw_preview,
+        check_incomplete: true,
+        incomplete_reason: incomplete,
+        requested_pos: result.pos_scope?.requested_pos ?? null,
+        found_pos: result.pos_scope?.found_pos ?? [],
+        pos_match: result.pos_scope?.pos_match ?? 'not_applicable',
+        pos_basis: result.pos_scope?.pos_basis ?? null,
+      },
+      error: `CHECK_INCOMPLETE:${incomplete}` + (result.error ? `: ${String(result.error).slice(0, 300)}` : ''),
+    };
+  }
   return {
     status:
       result.quality === 'error'

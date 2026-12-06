@@ -3130,3 +3130,13 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
 - Хвосты: задач status=needs_manual_review 580 (11.06–11.11), pending 2 (15–16.10); у супервизора не на done 171
   (170 needs_manual_review, e6363505 на enrichment с 10.11). Отказов обогащения в задачах с 05.12 нет.
 - Все фоновые cron активны, включая d10-synonym-bm-tick (обход bm должен стоять на паузе); есть ли пауза внутри — проверяется 972.
+
+## 06.12.2026 — C-1206-03: сбой источника ≠ «нет в источнике» (M259, D73), подготовлено, не выложено
+- Было: незавершённый ответ адаптера (`not_checked` / `check_incomplete`) сохранялся `partial` без повторов; упавший домен
+  Wiktionary / словарь Lexin / страница NAOB читались как «не найдено»; продвижение ставило NO_CONFIRMED и другие отказы без
+  проверки полноты (новые слова, все выражения). Стало: повтор, затем SOURCE_CHECK_INCOMPLETE (задача завершается, карточка
+  не трогается, единица в «Проблемні слова» → «Джерело не відповіло»). Почему: решение пользователя 06.12.
+- Файлы: миграция `20261206190000_d10_c1206_03_source_check_incomplete_v1.sql`; lexical-worker/adapters.ts; адаптеры naob,
+  lexin, wiktionary; _shared/d10-review-decisions.ts; constants/reviewReasons.ts; components/AnalysisHistory.tsx;
+  services/api.ts; app/(tabs)/reading.tsx; тест c1206-03. Подробно: decisions/C-1206-03-source-check-incomplete.md.
+- Снимок db-live обновлён 06.12 (994 функции / 1001 перегрузка, 11 cron, 608 индексов, 77 триггеров).

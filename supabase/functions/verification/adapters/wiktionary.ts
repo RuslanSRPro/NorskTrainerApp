@@ -125,6 +125,24 @@ export async function checkWiktionaryLive(
   const winner = noRank >= enRank ? no : en;
   const loser = noRank >= enRank ? en : no;
 
+  // C-1206-03: a domain page not read (any error except "no such page", which checkWiktionaryDomain answers itself) and
+  // no registered / exact answer from the other domain -> the check is unfinished, not "not found" and not only the
+  // weaker signal: the unread domain may hold the entry. Before: the failed domain counted as an empty answer.
+  const failedDomains = [noResult, enResult].filter((r) => r.status === 'rejected')
+    .map((r) => String((r as PromiseRejectedResult).reason?.message ?? (r as PromiseRejectedResult).reason).slice(0, 200));
+  if (failedDomains.length && (!winner || !['registered_entry', 'exact_expression_match'].includes(winner.quality))) {
+    return {
+      source: 'Wiktionary', checked: false, found: false, quality: 'not_checked',
+      registered_entry: false, whole_unit_match: false, component_match: false, usage_match: false,
+      urls: [...(no?.urls ?? []), ...(en?.urls ?? [])],
+      evidence_label: 'Wiktionary: a domain page could not be read; check incomplete',
+      raw_preview: { check_incomplete: true, incomplete_reason: 'wiktionary_domain_failed', failed: failedDomains },
+      error: failedDomains.join(' | '),
+      authoritative_relations: [],
+      pos_scope: posScope(pos, [], null),
+    } as PosScopedLookup;
+  }
+
   if (
     !winner ||
     winner.quality === 'not_found' ||

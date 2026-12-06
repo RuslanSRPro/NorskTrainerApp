@@ -24,6 +24,7 @@ import {
   isCyrillicWord, searchLexemesByTranslationInSupabase, getProblemCardsCountFromSupabase, getProblemCardsCountsFromSupabase,
   cyrillicLanguage, norwegianLemmasFromRussian,
   previewWordFromSources, getSynonymProblemsFromSupabase, markSynonymsRerunByAnalysis, type SynonymProblem,
+  getSourceIncompleteUnitsFromSupabase, type SourceIncompleteUnit,
 } from "@/services/api";
 import { speakNorwegian, stopSpeech } from "@/services/speech";
 import { useSettingsStore } from "@/store/settingsStore";
@@ -267,6 +268,10 @@ const PROBLEM_UI:Record<string,Record<AppLanguage,string>>={
   syn_rerun:{ua:"Відправити синоніми ще раз",en:"Send synonyms again",no:"Send synonymer på nytt"},
   // C-1201-09: an ordinary analysis of the chosen synonyms (no child job)
   syn_started:{ua:"Запущено аналіз вибраних синонімів — див. «Останні аналізи».",en:"Analysis of the chosen synonyms started — see “Recent analyses”.",no:"Analyse av valgte synonymer startet — se «Siste analyser»."},
+  // C-1206-03: a source did not answer after its attempts (not "not found") - re-run from here
+  src_title:{ua:"Джерело не відповіло — перевірку не завершено",en:"A source did not answer — check not finished",no:"En kilde svarte ikke — kontrollen ikke fullført"},
+  src_rerun:{ua:"Перевірити ще раз",en:"Check again",no:"Kontroller på nytt"},
+  src_card_kept:{ua:"картку залишено як була",en:"card kept as it was",no:"kortet beholdt som før"},
   syn_waiting:{ua:"Синоніми поставлено в чергу: денний ліміт задач вичерпано, підуть після наступної задачі.",en:"Synonyms queued: the daily job limit is reached, they go after the next job.",no:"Synonymer i kø: dagens jobbgrense er nådd, de går etter neste jobb."},
 };
 // D10 25.10.2026 (agreed): reverse search, a note when the word was found as
@@ -568,6 +573,9 @@ export default function ReadingScreen() {
   const visibleJobReviewItems=showFinalJob?jobReviewItems:jobReviewItems.filter((item:any)=>item?.final!==true);
   const [synProblems,setSynProblems]=useState<SynonymProblem[]>([]);
   const [synSelected,setSynSelected]=useState<Set<string>>(new Set());
+  // C-1206-03: units whose sources did not answer (own list, re-run as an ordinary analysis)
+  const [srcProblems,setSrcProblems]=useState<SourceIncompleteUnit[]>([]);
+  const [srcSelected,setSrcSelected]=useState<Set<string>>(new Set());
   const [jobChainRows,setJobChainRows]=useState<JobChainRow[]>([]);
   // C-1114-10: progress of the two-stage job (get-job-status progress.stage_progress)
   const [jobStage,setJobStage]=useState<any>(null);
@@ -642,6 +650,9 @@ export default function ReadingScreen() {
     // D10 28.10.2026: NAOB synonyms without a card (own list, own re-run)
     try{setSynProblems(await getSynonymProblemsFromSupabase(300));}
     catch(e:any){console.warn('[synonym problems] load failed',e?.message||e);}
+    // C-1206-03: a missing function (migration not applied yet) leaves the list empty
+    try{setSrcProblems(await getSourceIncompleteUnitsFromSupabase(300));}
+    catch(e:any){console.warn('[source incomplete] load failed',e?.message||e);}
     setProblemPageBusy(false);
   }
   async function loadMoreProblemCards(){
@@ -674,6 +685,22 @@ export default function ReadingScreen() {
       setSynSelected(new Set());
       setProblemMessage(PROBLEM_UI.syn_started[lang]);
       void loadProblemCards();
+    }catch(err:any){setProblemMessage(errorText(err,lang));}
+    finally{setProblemBusy(false);}
+  }
+  // C-1206-03: the chosen units are analysed again (Audit, word list: one unit per line); a complete answer removes
+  // them from the list on the server
+  async function rerunSourceIncomplete(){
+    const words=Array.from(new Set(srcProblems.filter((p)=>srcSelected.has(`${p.unit_kind}:${p.unit_text}:${p.pos??""}`))
+      .map((p)=>String(p.unit_text||"").trim()).filter(Boolean)));
+    if(!words.length)return;
+    setProblemBusy(true);setProblemMessage("");
+    try{
+      const result=await saveSelectedWordsToDatabase(words);
+      if(!result?.job?.id)throw new Error(String(result?.message||"analyze-text: no job created"));
+      startJobTracking(String(result.job.id));
+      historyIdRef.current=recordAnalysis({jobId:String(result.job.id),kind:"word",mode:"audit",preview:words.join(", ")});
+      setSrcSelected(new Set());setProblemMessage(PROBLEM_UI.rerun_started[lang]);
     }catch(err:any){setProblemMessage(errorText(err,lang));}
     finally{setProblemBusy(false);}
   }
@@ -1386,11 +1413,11 @@ export default function ReadingScreen() {
         <View style={{paddingTop:insets.top+8,paddingHorizontal:18,paddingBottom:10,gap:10}}>
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
             <Text style={[s.title,{flex:1,marginBottom:0,color:T.textPrimary,fontSize:20}]}>{tr("reading_title")}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${PROBLEM_UI.button[lang]}: ${(problemCount ?? problemCards.length) + synProblems.length}`}
+            <Pressable accessibilityRole="button" accessibilityLabel={`${PROBLEM_UI.button[lang]}: ${(problemCount ?? problemCards.length) + synProblems.length + srcProblems.length}`}
               onPress={()=>{setProblemMessage("");setShowProblems(true);void loadProblemCards();}}
               style={({pressed})=>[s.toolbarIcon,{opacity:pressed?0.6:1,transform:[{scale:pressed?0.94:1}]}]}>
               <GlassOverlay dark={themeName==="dark"} material="button" shape="card" radius={22}/>
-              <Ionicons name="warning-outline" size={23} color={problemCards.length||synProblems.length?T.danger:T.textPrimary}/>
+              <Ionicons name="warning-outline" size={23} color={problemCards.length||synProblems.length||srcProblems.length?T.danger:T.textPrimary}/>
             </Pressable>
             <AnalysisHistory iconOnly dark={themeName==="dark"} lang={lang as any} theme={T} reasonText={(code:any)=>reviewReasonText(code,lang)} posText={(pos:any)=>posUi(pos,lang)} onOpenProgress={openJobFromHistory}/>
           </View>
@@ -1710,7 +1737,7 @@ export default function ReadingScreen() {
                 <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{finalToggleLabel(problemFinalCount,showFinalProblems,lang as any)}</Text>
                 <Text style={[s.exText,{color:T.textSecondary}]}>{FINAL_TOGGLE_HINT[lang as 'ua'|'en'|'no']}</Text>
               </Pressable>):null}
-            {problemCards.length===0&&synProblems.length===0?<Text style={[s.exText,{color:T.textSecondary}]}>{PROBLEM_UI.none[lang]}</Text>:null}
+            {problemCards.length===0&&synProblems.length===0&&srcProblems.length===0?<Text style={[s.exText,{color:T.textSecondary}]}>{PROBLEM_UI.none[lang]}</Text>:null}
             {problemCards.filter((c:any)=>!c.legacy).map((c:any)=>{const id=String(c.lexeme_id);const on=problemSelected.has(id);return(
               <Pressable key={id} style={[s.clearBtn,{backgroundColor:on?T.accentBg:T.card,borderColor:T.border,borderWidth:1,marginTop:6}]}
                 onPress={()=>setProblemSelected(prev=>{const n=new Set(prev);if(n.has(id))n.delete(id);else n.add(id);return n;})}>
@@ -1748,6 +1775,22 @@ export default function ReadingScreen() {
                 </Pressable>
                 <Pressable style={[s.btn,{backgroundColor:T.accent,flex:1},(problemBusy||synSelected.size===0)&&s.disabled]} disabled={problemBusy||synSelected.size===0} onPress={rerunSynonymProblems}>
                   <Text style={s.btnText}>{PROBLEM_UI.syn_rerun[lang]} ({synSelected.size})</Text>
+                </Pressable>
+              </View>
+            </View>):null}
+            {srcProblems.length>0?(<View style={{marginTop:12}}>
+              <Text style={[s.modalLabel,{color:T.textMuted,fontSize:F.meta}]}>📡 {PROBLEM_UI.src_title[lang]} ({srcProblems.length})</Text>
+              {srcProblems.map((p)=>{const key=`${p.unit_kind}:${p.unit_text}:${p.pos??""}`;const on=srcSelected.has(key);const src=(p.sources||[]).filter(Boolean);return(
+                <Pressable key={key} style={[s.clearBtn,{backgroundColor:on?T.accentBg:T.card,borderColor:T.border,borderWidth:1,marginTop:6}]}
+                  onPress={()=>setSrcSelected(prev=>{const n=new Set(prev);if(n.has(key))n.delete(key);else n.add(key);return n;})}>
+                  <Text style={[s.clearBtnText,{color:T.textPrimary}]}>{on?"☑ ":"☐ "}{p.unit_text}{p.unit_kind==="expression"?` (${posUi("expression",lang)})`:p.pos?` (${posUi(p.pos,lang)})`:""}{src.length?` — ${src.join(", ")}`:""}{p.lexeme_id?` · ${PROBLEM_UI.src_card_kept[lang]}`:""}</Text>
+                </Pressable>);})}
+              <View style={s.actionsRow}>
+                <Pressable style={[s.smallCtrl,{backgroundColor:T.cardAlt,marginBottom:0}]} onPress={()=>setSrcSelected(new Set(srcProblems.map((p)=>`${p.unit_kind}:${p.unit_text}:${p.pos??""}`)))}>
+                  <Text style={{color:T.textPrimary}}>{PROBLEM_UI.select_all[lang]}</Text>
+                </Pressable>
+                <Pressable style={[s.btn,{backgroundColor:T.accent,flex:1},(problemBusy||srcSelected.size===0)&&s.disabled]} disabled={problemBusy||srcSelected.size===0} onPress={rerunSourceIncomplete}>
+                  <Text style={s.btnText}>{PROBLEM_UI.src_rerun[lang]} ({srcSelected.size})</Text>
                 </Pressable>
               </View>
             </View>):null}

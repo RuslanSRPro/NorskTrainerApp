@@ -1949,6 +1949,18 @@ export async function getProblemCardsCountFromSupabase(group: 'main' | 'sentence
   return Number(data ?? 0);
 }
 
+// C-1206-03 (decided 06.12.2026): words / expressions whose latest analysis ended with a source that did not answer
+// after its attempts (SOURCE_CHECK_INCOMPLETE; never read as "not in the source"). Re-run = an ordinary analysis.
+export type SourceIncompleteUnit = {
+  unit_text: string; unit_kind: 'word' | 'expression' | string; pos: string | null; lexeme_id: string | null;
+  sources: string[] | null; last_job_id: string | null; updated_at: string | null;
+};
+export async function getSourceIncompleteUnitsFromSupabase(limit = 300): Promise<SourceIncompleteUnit[]> {
+  const { data, error } = await supabase.rpc('d10_source_incomplete_units_v1', { p_limit: limit, p_offset: 0 });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as SourceIncompleteUnit[];
+}
+
 // D10 28.10.2026 (D10_synonym_expressions_v1): NAOB synonyms that did not get
 // a card (not dispatched, or the child job ended without a card / catalog
 // entry). One row per synonym text; candidate_ids are used for the re-run.

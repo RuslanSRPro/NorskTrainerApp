@@ -16,6 +16,10 @@ export const GATE_REVIEW_CODES: ReadonlySet<string> = new Set([
   // D10 10.11.2026 (D10_job_problems_v1): a family expression the dictionaries did not verify stays a grey
   // candidate - a decision about that expression, not a failure of the job (gå / ta jobs ended "needs review").
   'FAMILY_EXPRESSION_NOT_VERIFIED',
+  // C-1206-03 (decided 06.12.2026): a source did not answer after its attempts - not a decision about the unit (never
+  // "not in the source") and not a failure of the job: the job completes, the unit is listed per word (problem list,
+  // «Проблемні слова» → «Джерело не відповіло», re-run from there).
+  'SOURCE_CHECK_INCOMPLETE',
 ]);
 
 // Enrichment: the card exists but a step cannot fill it. The first five are
