@@ -18,6 +18,8 @@ import { continueAfterStep, waitInsideTickMs } from '../_shared/d10-supervisor-t
 import { clearInfraWait, INFRA_WAIT_LIMIT_MS, INFRA_WAIT_SINCE_KEY, INFRA_WAIT_STEP_KEY, INFRA_WAIT_UNTIL_KEY,
   isInfraFailure, isInfraText, planInfraWait } from '../_shared/d10-supervisor-infra-wait.ts';
 import { familyReportFlags } from '../_shared/d10-supervisor-report-flags.ts';
+// C-1206-06: complete reads of a big job (pages by key, ID lists in chunks)
+import { readAllByKey, readAllIn } from '../_shared/paged-read.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -296,16 +298,25 @@ type ReviewEntry = { kind: 'gate' | 'translation' | 'orchestrator'; item_id?: st
 
 async function gateReviewSplit(jobId: string, admissionBlocked: number):
   Promise<{ blocking: number; review: ReviewEntry[]; readError?: string }> {
-  const { data, error } = await supabase.from('lexeme_processing_items')
-    .select('id, status, current_stage, normalized_lemma, pos, lexeme_id, expression_id, result_summary')
-    // D10 28.10.2026 (agreed): rows WITH an expression_id are read too. An
-    // expression from the Lexeme360 network gets a catalog entry
-    // (expression_id) but no card; with NO_CONFIRMED_WHOLE_UNIT_REGISTRATION it
-    // is a review word, not a blocker (dra omsorg for, sette på gata). Before
-    // it was not read here and was counted as an unexplained blocker.
-    .eq('job_id', jobId).eq('current_stage', 'admission_gate')
-    .is('lexeme_id', null).limit(2000);
-  if (error) return { blocking: admissionBlocked, review: [], readError: safeStringify(error) };
+  // D10 28.10.2026 (agreed): rows WITH an expression_id are read too. An
+  // expression from the Lexeme360 network gets a catalog entry
+  // (expression_id) but no card; with NO_CONFIRMED_WHOLE_UNIT_REGISTRATION it
+  // is a review word, not a blocker (dra omsorg for, sette på gata). Before
+  // it was not read here and was counted as an unexplained blocker.
+  // C-1206-06: all such items by key (was `.limit(2000)`, which PostgREST cuts to 1000 without an error)
+  let data: any[];
+  try {
+    data = await readAllByKey((after, size) => {
+      let q = supabase.from('lexeme_processing_items')
+        .select('id, status, current_stage, normalized_lemma, pos, lexeme_id, expression_id, result_summary')
+        .eq('job_id', jobId).eq('current_stage', 'admission_gate')
+        .is('lexeme_id', null).order('id').limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+  } catch (error) {
+    return { blocking: admissionBlocked, review: [], readError: safeStringify(error instanceof Error ? error.message : error) };
+  }
   const review: ReviewEntry[] = [];
   let blocking = 0;
   let functionWords = 0;
@@ -332,15 +343,36 @@ async function gateReviewSplit(jobId: string, admissionBlocked: number):
 
 // Lexemes of the job that carry the "for review" mark (translation).
 async function markedReviewEntries(jobId: string): Promise<ReviewEntry[]> {
-  const { data: rows, error } = await supabase.from('lexeme_processing_items')
-    .select('lexeme_id').eq('job_id', jobId).not('lexeme_id', 'is', null).limit(2000);
-  if (error) return [];
-  const ids = [...new Set(((rows ?? []) as any[]).map((r) => String(r.lexeme_id)))];
+  // C-1206-06: all cards of the job (was `.limit(2000)` = 1000), the marks in chunks; a read error is listed in the
+  // report (REVIEW_MARKS_READ_FAILED) instead of an empty list that looked like "no marks"
+  const failed = [{ kind: 'orchestrator' as const, word: null, pos: null, code: 'REVIEW_MARKS_READ_FAILED' }];
+  let rows: any[];
+  try {
+    rows = await readAllByKey((after, size) => {
+      let q = supabase.from('lexeme_processing_items').select('id, lexeme_id')
+        .eq('job_id', jobId).not('lexeme_id', 'is', null).order('id').limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+  } catch { return failed; }
+  const ids = [...new Set(rows.map((r) => String(r.lexeme_id)))];
   if (!ids.length) return [];
-  const { data: marked, error: markedError } = await supabase.rpc('d10_ai_review_marked_v1', { p_lexeme_ids: ids });
-  if (markedError || !Array.isArray(marked) || !marked.length) return [];
-  const { data: lexemes } = await supabase.from('lexemes').select('id, lemma, pos').in('id', marked.map(String));
-  return ((lexemes ?? []) as any[]).map((l) => ({ kind: 'translation' as const, lexeme_id: String(l.id),
+  const marked: string[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data, error: markedError } = await supabase.rpc('d10_ai_review_marked_v1', { p_lexeme_ids: ids.slice(i, i + 500) });
+    if (markedError || !Array.isArray(data)) return failed;
+    marked.push(...data.map(String));
+  }
+  if (!marked.length) return [];
+  let lexemes: any[];
+  try {
+    lexemes = await readAllIn(marked, (chunk, after, size) => {
+      let q = supabase.from('lexemes').select('id, lemma, pos').in('id', chunk).order('id').limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+  } catch { return failed; }
+  return lexemes.map((l) => ({ kind: 'translation' as const, lexeme_id: String(l.id),
     word: l.lemma ?? null, pos: l.pos ?? null, code: 'TRANSLATION_REVIEW' }));
 }
 
@@ -361,13 +393,38 @@ function missingOfficialForms(offsets: Record<string, number>): string[] {
 // D10 12.11.2026 (D10_job_continuity_v2, point 5): the problem-card cache of the
 // job's cards is refreshed at once (only these cards, never the whole list).
 // A failure is only logged; the 5-minute cron step catches up.
+// C-1206-06: v2 in bounded portions with a continuation (the cards in id order); was v1 with LIMIT 1000 cards - the
+// cards above it were neither swept for duplicates nor refreshed. Every portion is safe to repeat; a failed portion is
+// retried once, then the rest is left to the cron step / night refresh (logged). v1 stays as the fallback when v2 is
+// not there yet (migration not applied).
 async function refreshJobProblemCards(jobId: string): Promise<void> {
-  try {
-    const { error } = await supabase.rpc('d10_problem_cards_refresh_job_v1', { p_job_id: jobId });
-    if (error) console.warn('[problem-cards] job refresh failed', jobId, safeStringify(error));
-  } catch (e) {
-    console.warn('[problem-cards] job refresh threw', jobId, e instanceof Error ? e.message : String(e));
+  let after: string | null = null;
+  for (let portion = 0; portion < 200; portion++) {
+    let res: any = null;
+    let err: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, error } = await supabase.rpc('d10_problem_cards_refresh_job_v2', { p_job_id: jobId, p_after: after, p_limit: 300 });
+        if (error) { err = error; if (portion === 0 && /d10_problem_cards_refresh_job_v2/.test(String(error.message ?? ''))) break; continue; }
+        res = data; err = null; break;
+      } catch (e) { err = e; }
+    }
+    if (err && portion === 0 && /d10_problem_cards_refresh_job_v2/.test(String((err as any)?.message ?? ''))) {
+      try {
+        const { error } = await supabase.rpc('d10_problem_cards_refresh_job_v1', { p_job_id: jobId });
+        if (error) console.warn('[problem-cards] job refresh (v1) failed', jobId, safeStringify(error));
+      } catch (e) { console.warn('[problem-cards] job refresh (v1) threw', jobId, e instanceof Error ? e.message : String(e)); }
+      return;
+    }
+    if (err || !res?.ok) {
+      console.warn('[problem-cards] job refresh portion failed; the cron step catches up', jobId, after, safeStringify(err ?? res));
+      return;
+    }
+    if (res.sweep && res.sweep !== 'ok') console.warn('[problem-cards] identity sweep portion', jobId, after, res.sweep);
+    if (res.done === true || !res.next_after) return;
+    after = String(res.next_after);
   }
+  console.warn('[problem-cards] job refresh stopped after 200 portions', jobId);
 }
 
 // D10 12.11.2026 (D10_job_continuity_v2): a job that ran to the end is
@@ -470,9 +527,18 @@ async function orchestratorReviewEntries(jobId: string, offsets: Record<string, 
   }
   if (offsets[ORCHESTRATOR_EXHAUSTED_STAGE2_KEY] === 1 || (offsets[STAGE2_KEY] === 1 && offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1)) {
     const stage2Started = Number(offsets[STAGE2_STARTED_KEY] ?? 0);
-    const { data, error } = await supabase.from('lexeme_processing_items')
-      .select('lexeme_id, normalized_lemma, pos, created_at, result_summary')
-      .eq('job_id', jobId).not('lexeme_id', 'is', null).limit(2000);
+    // C-1206-06: all cards of the job by key (was `.limit(2000)` = 1000)
+    let data: any[] | null = null;
+    let error: unknown = null;
+    try {
+      data = await readAllByKey((after, size) => {
+        let q = supabase.from('lexeme_processing_items')
+          .select('id, lexeme_id, normalized_lemma, pos, created_at, result_summary')
+          .eq('job_id', jobId).not('lexeme_id', 'is', null).order('id').limit(size);
+        if (after) q = q.gt('id', after);
+        return q;
+      }, (r: any) => r.id);
+    } catch (e) { error = e; }
     if (error) {
       entries.push({ kind: 'orchestrator', word: null, pos: null, code: 'FAMILY_ROOT_LIST_READ_FAILED' });
     } else {
@@ -2155,12 +2221,24 @@ function compactResult(result: Record<string, unknown>): Record<string, unknown>
 // earliest next_retry_at of retry_scheduled checks; null = none (or the read failed -> no in-tick wait).
 // Item ids first, then the checks (no embedded join over the whole history, C-1122-15).
 async function nearestSourceRetryMs(jobId: string): Promise<number | null> {
-  const { data: items, error: itemsError } = await supabase.from('lexeme_processing_items').select('id').eq('job_id', jobId).limit(1000);
-  if (itemsError || !items?.length) return null;
-  const { data: checks, error: checksError } = await supabase.from('lexeme_source_checks')
-    .select('status, next_retry_at').in('item_id', items.map((r: any) => r.id))
-    .in('status', ['pending', 'retry_scheduled']).limit(1000);
-  if (checksError || !checks?.length) return null;
+  // C-1206-06: all items by key, their unfinished checks in chunks (was 1000 IDs in one URL: the request failed on a
+  // big job and the in-tick wait was silently lost)
+  let checks: any[];
+  try {
+    const items = await readAllByKey((after, size) => {
+      let q = supabase.from('lexeme_processing_items').select('id').eq('job_id', jobId).order('id').limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+    if (!items.length) return null;
+    checks = await readAllIn(items.map((r: any) => r.id), (chunk, after, size) => {
+      let q = supabase.from('lexeme_source_checks').select('id, status, next_retry_at')
+        .in('item_id', chunk).in('status', ['pending', 'retry_scheduled']).order('id').limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+  } catch { return null; }
+  if (!checks.length) return null;
   let nearest: number | null = null;
   for (const c of checks as any[]) {
     const at = c.status === 'pending' || !c.next_retry_at ? Date.now() : Date.parse(String(c.next_retry_at));

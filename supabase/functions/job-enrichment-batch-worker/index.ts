@@ -9,6 +9,8 @@ import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 // C-1123-30: a grey card whose part of speech the fresh check did not confirm is not sent to the AI translation
 import { isPosUnconfirmedItem, POS_UNCONFIRMED_SKIPPED } from '../_shared/d10-pos-unconfirmed.ts';
 import { SAME_CARD_OTHER_ITEM, splitSameCardItems } from '../_shared/d10-same-card-items.ts';
+// C-1206-06: complete reads of a big job
+import { readAllByKey } from '../_shared/paged-read.ts';
 
 // ============================================================================
 // job-enrichment-batch-worker (v3)
@@ -1303,16 +1305,22 @@ async function enqueueLexinExampleTranslation(jobId: string, offset: number, lim
 // цепочки. См. подробный комментарий в шапке файла.
 // ----------------------------------------------------------------------------
 async function enqueueTranslationReorderEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
-  const { data: promotedItems, error } = await supabase
-    .from('lexeme_processing_items')
-    .select('id, lexeme_id, match_type')
-    .eq('job_id', jobId)
-    .eq('current_stage', 'semantic_audit')
-    .not('lexeme_id', 'is', null)
-    .eq('match_type', 'token')
-    .order('id', { ascending: true });
-
-  if (error) return { ...EMPTY_RESULT, failed: 1, retryable: 1, errors: [{ stage: 'load_items', error: safeStringify(error) }] };
+  // C-1206-06: ALL token words of the job by key (was one request without pages: cut at 1000 rows, the words above it
+  // never got a residue entry and the chain counted as complete). A read error is a retryable failure, never "done".
+  let promotedItems: any[];
+  try {
+    promotedItems = await readAllByKey((after, size) => {
+      let q = supabase.from('lexeme_processing_items')
+        .select('id, lexeme_id, match_type')
+        .eq('job_id', jobId).eq('current_stage', 'semantic_audit')
+        .not('lexeme_id', 'is', null).eq('match_type', 'token')
+        .order('id', { ascending: true }).limit(size);
+      if (after) q = q.gt('id', after);
+      return q;
+    }, (r: any) => r.id);
+  } catch (error) {
+    return { ...EMPTY_RESULT, failed: 1, retryable: 1, errors: [{ stage: 'load_items', error: safeStringify(error instanceof Error ? error.message : error) }] };
+  }
 
   const rawItems = (promotedItems ?? []).filter((item) => item.lexeme_id);
   const items=[...new Map(rawItems.map((item:any)=>[item.lexeme_id,item])).values()] as any[];

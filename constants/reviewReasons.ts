@@ -21,6 +21,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   // C-1206-03: a source did not answer after its attempts (not "not found"); re-run from «Проблемні слова»
   SOURCE_CHECK_INCOMPLETE: { ua: 'джерело не відповіло після повторних спроб — запустіть ще раз з «Проблемні слова»', en: 'a source did not answer after retries - run again from “Problem words”', no: 'en kilde svarte ikke etter nye forsøk - kjør på nytt fra «Problemord»' },
   check_incomplete: { ua: 'джерело не відповіло після повторних спроб — запустіть ще раз з «Проблемні слова»', en: 'a source did not answer after retries - run again from “Problem words”', no: 'en kilde svarte ikke etter nye forsøk - kjør på nytt fra «Problemord»' },
+  // C-1206-06: the report could not read the AI review marks (the list may be incomplete; open the job again)
+  REVIEW_MARKS_READ_FAILED: { ua: 'не вдалося прочитати позначки перевірки ШІ — звіт може бути неповним', en: 'AI review marks could not be read - the report may be incomplete', no: 'KI-kontrollmerker kunne ikke leses - rapporten kan være ufullstendig' },
   card_not_found: { ua: 'картку не знайдено в жодному джерелі (сіра)', en: 'card not found in any source (grey)', no: 'kortet ikke funnet i noen kilde (grått)' },
   FAMILY_EXPRESSION_NOT_VERIFIED: { ua: 'вираз сімейства не підтверджено словником (сіра картка)', en: 'family expression not confirmed by a dictionary (grey card)', no: 'familieuttrykk ikke bekreftet av ordbok (grått kort)' },
   TRANSLATION_REVIEW: { ua: 'переклад потребує перевірки', en: 'translation needs review', no: 'oversettelsen må sjekkes' },

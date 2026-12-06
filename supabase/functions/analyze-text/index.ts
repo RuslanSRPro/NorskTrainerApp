@@ -40,6 +40,7 @@ import {
 import { collectSkipIds, skippedWords, splitSkipped } from '../_shared/d10-analysis-skip.ts';
 // C-1206-04 (D74): the job composition in one transaction; temporary errors of the intake retried
 import { buildIntakeRows, requestKeyOf } from './intake-rows.ts';
+import { readAllIn } from '../_shared/paged-read.ts';
 import { withRetryBudget, withTransientRetry } from '../_shared/transient-retry.ts';
 
 declare const EdgeRuntime: {
@@ -1111,10 +1112,17 @@ serve(withSupabase({ auth: 'user' }, (req, context) => withRetryBudget(10_000, a
       .filter((id): id is string => Boolean(id));
 
     if (resolvedLexemeIds.length > 0) {
-      const { data: lexemeData } = await supabase
-        .from('lexemes')
-        .select('id, cefr_level, frequency_rank, frequency_ipm')
-        .in('id', resolvedLexemeIds);
+      // C-1206-06: a long text - IDs in chunks (was one URL; on failure the levels were silently missing)
+      const lexemeData = await readAllIn(resolvedLexemeIds, (chunk, after, size) => {
+        let q = supabase.from('lexemes').select('id, cefr_level, frequency_rank, frequency_ipm')
+          .in('id', chunk).order('id').limit(size);
+        if (after) q = q.gt('id', after);
+        return q;
+      }, (l: any) => l.id).catch((e) => {
+        // display levels only (as before: a failed read left them empty) - logged, the analysis goes on
+        console.warn('[levels] read failed', e instanceof Error ? e.message : String(e));
+        return [] as any[];
+      });
 
       if (lexemeData?.length) {
         const lexemeMap = new Map(

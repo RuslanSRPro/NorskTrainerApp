@@ -30,6 +30,8 @@
 //   This module does NOT write to database.
 
 import { normalizeExpression } from '../_shared/nlp/normalize.ts';
+// C-1206-06: a long text - the ID list in chunks, every chunk read completely
+import { readAllIn } from '../_shared/paged-read.ts';
 import type { PlannedItem, SurfaceResolution } from './grammar-parser.ts';
 
 type SupabaseLike = {
@@ -119,19 +121,21 @@ export async function resolveExpressions(
     };
   }
 
-  const { data, error } = await supabase
-    .from('expression_catalog')
-    .select(`
-      id,
-      lemma,
-      root_lemma,
-      lexeme_id,
-      verification_status,
-      expression_subtype
-    `)
-    .in('id', expressionIds);
-
-  if (error) throw error;
+  const data = await readAllIn(expressionIds, (chunk, after, size) => {
+    let q = supabase
+      .from('expression_catalog')
+      .select(`
+        id,
+        lemma,
+        root_lemma,
+        lexeme_id,
+        verification_status,
+        expression_subtype
+      `)
+      .in('id', chunk).order('id').limit(size);
+    if (after) q = q.gt('id', after);
+    return q;
+  }, (r: any) => r.id);
 
   const byId = new Map<string, ExpressionCatalogRow>();
 

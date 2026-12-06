@@ -2,6 +2,8 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // C-1117-22: ranks of a group without ties
 import { groupRanks, hasRankTies } from './ranks.ts';
+// C-1206-06: complete reads
+import { readAllIn } from '../_shared/paged-read.ts';
 
 const WORKER_NAME = 'translation-aspect-reorder-worker';
 const RUN_ID = 'aspect-reorder-v2-batched-2026-08-20';
@@ -87,16 +89,33 @@ serve(async (req) => {
     .not('translation_rank', 'is', null)
     .is('aspect_reorder_run', null); // РµС‰С‘ РЅРµ РѕР±СЂР°Р±РѕС‚Р°РЅРѕ СЌС‚РёРј РІРѕСЂРєРµСЂРѕРј
 
-  if (body.lexemeIds?.length) {
-    query = query.in('lexeme_id', body.lexemeIds);
-  } else if (body.expressionIds?.length) {
-    query = query.in('expression_id', body.expressionIds);
+  // C-1206-06: rows of the given cards / expressions read completely - one card can have dozens of Lexin variants
+  // (brenne: 23), so 30 cards may pass 1000 rows; IDs in chunks, rows by key. The global sweep (no IDs) is unchanged.
+  let rows: any[] | null;
+  if (body.lexemeIds?.length || body.expressionIds?.length) {
+    const column = body.lexemeIds?.length ? 'lexeme_id' : 'expression_id';
+    const ids = (body.lexemeIds?.length ? body.lexemeIds : body.expressionIds) as string[];
+    try {
+      rows = await readAllIn(ids, (chunk, after, size) => {
+        let q = supabase
+          .from('entity_translations')
+          .select('id, lexeme_id, expression_id, language_code, translation, translation_type, translation_rank, source_entry_id, sense_rank')
+          .in('language_code', ['uk', 'en'])
+          .in('translation_type', ['primary', 'expression_primary'])
+          .not('translation_rank', 'is', null)
+          .is('aspect_reorder_run', null)
+          .in(column, chunk).order('id').limit(size);
+        if (after) q = q.gt('id', after);
+        return q;
+      }, (r: any) => r.id);
+    } catch (e) {
+      return jsonResponse({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+    }
   } else {
-    query = query.limit(body.batchSize ?? 200);
+    const { data, error } = await query.limit(body.batchSize ?? 200);
+    if (error) return jsonResponse({ ok: false, error: error.message }, 500);
+    rows = data;
   }
-
-  const { data: rows, error } = await query;
-  if (error) return jsonResponse({ ok: false, error: error.message }, 500);
   if (!rows || rows.length === 0) {
     return jsonResponse({ ok: true, processed_groups: 0, message: 'No candidate rows' });
   }

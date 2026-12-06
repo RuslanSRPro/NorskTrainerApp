@@ -29,6 +29,8 @@
 // the same expression a second time.
 
 import { normalizeExpression } from '../_shared/nlp/normalize.ts';
+// C-1206-06: a long text - the lemma list in chunks, every chunk read completely
+import { readAllIn } from '../_shared/paged-read.ts';
 import type { PlannedItem } from './grammar-parser.ts';
 
 type SupabaseLike = {
@@ -108,20 +110,22 @@ export async function resolveCandidatesAgainstCatalog(
     return { matched: 0, unmatched: orphans.length };
   }
 
-  const { data, error } = await supabase
-    .from('expression_catalog')
-    .select(`
-      id,
-      lemma,
-      root_lemma,
-      lexeme_id,
-      verification_status,
-      verification,
-      expression_subtype
-    `)
-    .in('lemma', lemmaKeys);
-
-  if (error) throw error;
+  const data = await readAllIn(lemmaKeys, (chunk, after, size) => {
+    let q = supabase
+      .from('expression_catalog')
+      .select(`
+        id,
+        lemma,
+        root_lemma,
+        lexeme_id,
+        verification_status,
+        verification,
+        expression_subtype
+      `)
+      .in('lemma', chunk).order('id').limit(size);
+    if (after) q = q.gt('id', after);
+    return q;
+  }, (r: any) => r.id, 50);
 
   // Pick the best row per normalized lemma key, in case of duplicates
   // (should not normally happen, but be defensive rather than let

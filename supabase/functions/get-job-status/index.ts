@@ -9,6 +9,8 @@ import type {
   ExecutionState,
 } from "../_shared/completion-contract/v1/contract.ts";
 import { ownsJob, supervisorStillRunning } from "../_shared/job-status-policy.ts";
+// C-1206-06: complete reads of a big job (pages by key, ID lists in chunks)
+import { readAllByKey, readAllIn } from "../_shared/paged-read.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -150,22 +152,40 @@ async function loadLearnerItems(
   admin: any,
   jobId: string,
 ): Promise<unknown[]> {
-  const { data: items, error: itemsError } = await admin
-    .from("lexeme_processing_items")
-    .select(`
-      id, raw_input, normalized_input, normalized_lemma,
-      surface_form, pos, match_type, expression_id, lexeme_id,
-      status, current_stage, result_summary
-    `)
-    .eq("job_id", jobId)
-    .order("created_at", { ascending: true });
-  if (itemsError) throw new Error(`ITEMS_READ_FAILED:${itemsError.message}`);
+  // C-1206-06: read once, when the finished job is learner-ready (not on every poll); all items by key (was one request,
+  // cut at 1000 rows), then shown in creation order as before
+  let items: any[];
+  try {
+    items = await readAllByKey((after, size) => {
+      let q = admin.from("lexeme_processing_items")
+        .select(`
+          id, raw_input, normalized_input, normalized_lemma,
+          surface_form, pos, match_type, expression_id, lexeme_id,
+          status, current_stage, result_summary, created_at
+        `)
+        .eq("job_id", jobId).order("id", { ascending: true }).limit(size);
+      if (after) q = q.gt("id", after);
+      return q;
+    }, (r: any) => r.id);
+  } catch (e) {
+    throw new Error(`ITEMS_READ_FAILED:${e instanceof Error ? e.message : String(e)}`);
+  }
+  items.sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
+  items = items.map(({ created_at: _c, ...rest }: any) => rest);
 
   const expressionIds = [...new Set((items ?? []).map((item: any) => item.expression_id).filter(Boolean))];
   const mirrors = new Map<string, string>();
   if (expressionIds.length) {
-    const {data, error} = await admin.from("expression_catalog").select("id,lexeme_id").in("id", expressionIds);
-    if (error) throw new Error(`EXPRESSION_IDENTITIES_READ_FAILED:${error.message}`);
+    let data: any[];
+    try {
+      data = await readAllIn(expressionIds as string[], (chunk, after, size) => {
+        let q = admin.from("expression_catalog").select("id,lexeme_id").in("id", chunk).order("id").limit(size);
+        if (after) q = q.gt("id", after);
+        return q;
+      }, (r: any) => r.id);
+    } catch (e) {
+      throw new Error(`EXPRESSION_IDENTITIES_READ_FAILED:${e instanceof Error ? e.message : String(e)}`);
+    }
     for (const row of data ?? []) if (row.lexeme_id) mirrors.set(row.id, row.lexeme_id);
   }
   const displayLexemeId = (item: any): string | null =>
@@ -179,12 +199,16 @@ async function loadLearnerItems(
   const translationMap = new Map<string, { uk: string; en: string }>();
 
   if (lexemeIds.length > 0) {
-    const { data: lexemes, error: lexemeError } = await admin
-      .from("lexemes")
-      .select("id, lemma, pos, cefr_level, frequency_rank, frequency_ipm")
-      .in("id", lexemeIds);
-    if (lexemeError) {
-      throw new Error(`LEXEMES_READ_FAILED:${lexemeError.message}`);
+    let lexemes: any[];
+    try {
+      lexemes = await readAllIn(lexemeIds, (chunk, after, size) => {
+        let q = admin.from("lexemes").select("id, lemma, pos, cefr_level, frequency_rank, frequency_ipm")
+          .in("id", chunk).order("id").limit(size);
+        if (after) q = q.gt("id", after);
+        return q;
+      }, (r: any) => r.id);
+    } catch (e) {
+      throw new Error(`LEXEMES_READ_FAILED:${e instanceof Error ? e.message : String(e)}`);
     }
     for (const lexeme of lexemes ?? []) lexemeMap.set(lexeme.id, lexeme);
 
@@ -513,11 +537,18 @@ Deno.serve(
           (item as { item_id: string }).item_id);
         let candidateReviews: ReviewItem[] = [];
         if (unresolvedIds.length > 0) {
-          const { data, error } = await admin.from("lexeme_processing_items")
-            .select("id,normalized_lemma,pos,current_stage,status,lexeme_id,expression_id,result_summary")
-            .eq("job_id", jobId).in("id", unresolvedIds);
-          if (error) throw new Error(`REPORT_REVIEW_READ_FAILED:${error.message}`);
-          candidateReviews = data ?? [];
+          // C-1206-06: the unresolved items of a big job in chunks (was one URL with all IDs)
+          try {
+            candidateReviews = await readAllIn(unresolvedIds, (chunk, after, size) => {
+              let q = admin.from("lexeme_processing_items")
+                .select("id,normalized_lemma,pos,current_stage,status,lexeme_id,expression_id,result_summary")
+                .eq("job_id", jobId).in("id", chunk).order("id").limit(size);
+              if (after) q = q.gt("id", after);
+              return q;
+            }, (r: any) => r.id);
+          } catch (e) {
+            throw new Error(`REPORT_REVIEW_READ_FAILED:${e instanceof Error ? e.message : String(e)}`);
+          }
         }
         const auditReport = buildAuditReport(completion, candidateReviews, content);
 
@@ -548,9 +579,16 @@ Deno.serve(
         const markedIds = (completion.review_marked_entities ?? [])
           .filter((key: string) => key.startsWith("lexeme:")).map((key: string) => key.slice("lexeme:".length));
         if (markedIds.length > 0) {
-          const { data: marked, error: markedError } = await admin.from("lexemes")
-            .select("id,lemma,pos").in("id", markedIds);
-          if (markedError) throw new Error(`REVIEW_LEXEMES_READ_FAILED:${markedError.message}`);
+          let marked: any[];
+          try {
+            marked = await readAllIn(markedIds, (chunk, after, size) => {
+              let q = admin.from("lexemes").select("id,lemma,pos").in("id", chunk).order("id").limit(size);
+              if (after) q = q.gt("id", after);
+              return q;
+            }, (r: any) => r.id);
+          } catch (e) {
+            throw new Error(`REVIEW_LEXEMES_READ_FAILED:${e instanceof Error ? e.message : String(e)}`);
+          }
           for (const l of (marked ?? []) as Array<Record<string, unknown>>) {
             reviewItems.push({ kind: "translation", lexeme_id: l.id, word: l.lemma ?? null,
               pos: l.pos ?? null, code: "TRANSLATION_REVIEW" });
