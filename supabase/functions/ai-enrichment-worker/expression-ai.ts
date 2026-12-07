@@ -6,8 +6,11 @@ import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
+import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from './review-protocol.ts';   // C-1206-07
 export const EXPRESSION_POLICY = EXPRESSION_SEMANTIC_REVIEW_VERSION;
 const model = 'gpt-6-luna';
+// C-1206-07: the generation request record names the model that generated the expression (attempt > 0)
+export const EXPRESSION_GENERATION_MODEL = model;
 async function call(prompt: string, schema: Record<string, unknown>, name: string): Promise<any> {
   const key = Deno.env.get('OPENAI_API_KEY');
   if (!key) throw new Error('EXPRESSION_REVIEW_OPENAI_KEY_REQUIRED');
@@ -127,7 +130,9 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
       const quality = translationQualityResult(input, verdict);
       return { ...verdict, meaning_uk: verdict.meaning_uk === true && quality.uk,
         meaning_en: verdict.meaning_en === true && quality.en,
-        translation_reason: [verdict.translation_reason, quality.reason].filter(Boolean).join(' ') };
+        translation_reason: [verdict.translation_reason, quality.reason].filter(Boolean).join(' '),
+        // C-1206-07: the code quality rule result travels with the verdict, so the refusal names it
+        translation_quality: quality };
     });
     const v = matches[0];
     // C-1119-02: the decision itself is expressionReviewDecision (below), so it is tested without the AI call
@@ -135,7 +140,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
     const ok = decision === null;
     decisions.set(input.ref, decision);
     const evidence = { version: QUALITY_VERSION, status: ok ? 'accepted' : 'rejected', provider: 'openai', model,
-      effort: 'low', policy_version: EXPRESSION_POLICY, reason: exampleTargetError(input) ?? v?.reason ?? 'missing_or_mismatched_verdict',
+      effort: 'low', policy_version: EXPRESSION_POLICY, reason: expressionRefusalReason(matches, input, decision),
       checks: v ?? null, example_target:exampleTargetEvidence(input),
       highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : v?.highlights,
         { code_error: targetHighlightError(input), model_verdict: v?.highlights, model_reason: v?.example_reason || v?.reason }),
@@ -186,7 +191,27 @@ ${noDefinitionNote(inputs)}${unconfirmedGenerationRule(inputs)}${JSON.stringify(
 }
 
 // C-1116-05 / C-1119-02: null = accepted; otherwise the refusal code of one expression's review verdict(s).
+// C-1206-07: the main reason of an expression review outcome - the check that decided, never an empty model reason:
+// a protocol error of the answer, the code example-target check, the code translation-quality rule (with the failed
+// criteria), then the model's own reason; an accepted review keeps the model reason (or the fixed accepted text).
+export function expressionRefusalReason(matches: any[], input: { lemma: string; missing?: unknown; context?: string;
+  pos?: string | null; answer?: any }, decision: string | null): string {
+  const v = matches[0];
+  if (decision === AI_REVIEW_PROTOCOL_ERROR) return protocolReason(reviewProtocolError(matches, input) ?? 'verdict_unreadable');
+  const target = input.context && input.answer && Array.isArray(input.missing) ? exampleTargetError(input as ReviewInput) : null;
+  const quality = typeof v?.translation_quality?.reason === 'string' ? v.translation_quality.reason : '';
+  const parts = [target, quality, typeof v?.reason === 'string' ? v.reason.trim() : '',
+    decision !== null && typeof v?.translation_reason === 'string' && !quality ? v.translation_reason.trim() : '',
+    decision !== null && typeof v?.example_reason === 'string' ? v.example_reason.trim() : '']
+    .filter((x, i, all) => Boolean(x) && all.indexOf(x) === i);
+  if (parts.length) return parts.join(' — ');
+  return decision === null ? 'Accepted: every requested check passed; the reviewer gave no reason.'
+    : `${decision}: the reviewer gave no reason`;
+}
+
 export function expressionReviewDecision(matches: any[], input: { lemma: string; missing?: unknown; context?: string; pos?: string | null; answer?: any }): string | null {
+  // C-1206-07: an answer that is not ONE verdict about THIS expression is a protocol error, not a semantic refusal
+  if (reviewProtocolError(matches, input) !== null) return AI_REVIEW_PROTOCOL_ERROR;
   const v = matches[0];
   // C-1122-03: absent unrequested equivalents/examples are not review failures.
   // Calls without a missing contract retain the strict legacy checks.

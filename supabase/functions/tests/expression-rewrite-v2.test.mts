@@ -20,7 +20,8 @@ test('each quality dimension must be true; identity and missing verdict fail clo
   for(const bad of ['meaning_uk','natural_uk','uk_scope_supported','uk_well_formed','same_selected_sense','lemma','missing']){
    const verdict={...good,...(bad==='lemma'?{lemma:'wrong'}:bad==='missing'?{}:{[bad]:false})};
    globalThis.fetch=async()=>new Response(JSON.stringify({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({items:bad==='missing'?[]:[verdict]})}]}]}));
-   assert.equal((await reviewExpressions([input])).get(0),'AI_POS_SENSE_REVIEW_REJECTED');
+   // C-1206-07: another lemma / no verdict fail closed as a protocol error; a failed quality dimension stays semantic
+   assert.equal((await reviewExpressions([input])).get(0),bad==='lemma'||bad==='missing'?'AI_REVIEW_PROTOCOL_ERROR':'AI_POS_SENSE_REVIEW_REJECTED');
   }
  }finally{globalThis.fetch=originalFetch;(globalThis as any).Deno=originalDeno;}
 });

@@ -33,7 +33,8 @@ test('Ordbokene requires exact verified subarticle ID', () => {
   assert.ok(!JSON.stringify(c).includes('gå imellom'));
 });
 test('missing verdict and rejected review cannot approve data', () => {
-  assert.equal(reviewDecisions([input], []).get(0), 'AI_POS_SENSE_REVIEW_REJECTED');
+  // C-1206-07: a missing verdict still fails closed, as a protocol error of the review answer
+  assert.equal(reviewDecisions([input], []).get(0), 'AI_REVIEW_PROTOCOL_ERROR');
   assert.throws(() => expressionEvidence(context, { ...review, status: 'rejected' }, row.id,
     { language_code: 'uk', translation: 'стриматися' }), /REVIEW_REQUIRED/);
 });

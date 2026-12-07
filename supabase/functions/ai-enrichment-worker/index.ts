@@ -11,7 +11,11 @@ import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-
 import { needsNaobReferenceGlosses, naobExpressionReferences, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
-import { reviewExpressions, generateExpressions } from './expression-ai.ts';
+import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
+// C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
+import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
+import { OPENAI_WORD_MODEL } from './openai-json.ts';
+import { AI_REVIEW_PROTOCOL_ERROR } from './review-protocol.ts';
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
 import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
@@ -1488,6 +1492,8 @@ type EntityCandidate = {
   qualityDiagnostic?: Record<string, unknown>;
   // D10 10.11.2026: reason of the first review rejection of a word, kept for its retry
   retryReason?: string;
+  // C-1206-07: every generation request of this card in this call, as sent (one per attempt)
+  generationRequests?: GenerationRequestRecord[];
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
   g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any }>; reason: string; code?: string };
   // C-1116-09: true while the kept translation is written again (its example is made right after, not removed)
@@ -2382,6 +2388,19 @@ async function processCandidatesBatch(
         ? { previous_rejection: p.candidate.retryReason ?? rejectionReason(p.candidate.qualityDiagnostic) } : {}),
     }));
 
+    // C-1206-07: record what is sent, before the call (attempt 0: Gemini for all; a retry: OpenAI, expressions with
+    // the expression generator). previous_rejection of an expression is added below exactly as it is sent.
+    for (const item of batchInput) {
+      const c = chunk[item.ref].candidate;
+      const expressionRetry = attempt > 0 && c.kind === 'expression';
+      const sent = expressionRetry ? { ...item, previous_rejection: item.previous_rejection ?? c.qualityDiagnostic ?? null } : item;
+      c.generationRequests = [...(c.generationRequests ?? []), generationRequestRecord({ attempt,
+        provider: attempt > 0 ? 'openai' : 'gemini',
+        model: expressionRetry ? EXPRESSION_GENERATION_MODEL : attempt > 0 ? OPENAI_WORD_MODEL
+          : Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.5-flash-lite',
+        policyVersion: QUALITY_VERSION, request: sent })];
+    }
+
     let byRef: Map<number, BatchOutputItem>;
 
     try {
@@ -2615,7 +2634,9 @@ async function processCandidatesBatch(
             ...(qd.sense_diagnostic ? { sense_diagnostic: qd.sense_diagnostic } : {}), review_checks: qd.checks ?? null,
             approved_example: p.acceptedExample ?? null,
             proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
-              example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}) });
+              example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}),
+          // C-1206-07: what was really sent to the generator (kept in the journal evidence, not in the error text)
+          generation_requests: p.candidate.generationRequests ?? [] });
         // D10 15.10.2026: rejected after the retry -> the word is marked
         // "for review" (it does not stop the job; see migration 20261015150000).
         if (p.candidate.kind === 'lexeme' && typeof rejection === 'string' && REVIEW_RETRY_REASONS.has(rejection)) {
@@ -2625,7 +2646,9 @@ async function processCandidatesBatch(
               // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
               proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
                 example_nb: qd?.approved_proposal?.answer?.example_nb ?? null, example_uk: qd?.approved_proposal?.answer?.example_translation_ua ?? null },
-              ...(labelBlock ? { label_block: labelBlock } : {}) },
+              ...(labelBlock ? { label_block: labelBlock } : {}),
+              // C-1206-07: the requests really sent to the generator
+              generation_requests: p.candidate.generationRequests ?? [] },
           });
           if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
         }
@@ -3225,6 +3248,9 @@ const REVIEW_RETRY_REASONS = new Set([
   'AI_MAIN_SENSE_UNDETERMINED',
   // C-1201-05: the example reused an expression of the article - one more try with the rule, then a refusal
   'AI_EXPRESSION_MEANING_AS_WORD',
+  // C-1206-07: a review answer that is not one verdict about this item - the same single retry as before (it was
+  // AI_POS_SENSE_REVIEW_REJECTED), no extra cycle; then the problem list (ai_review_protocol_error)
+  AI_REVIEW_PROTOCOL_ERROR,
 ]);
 
 // D10 11.11.2026: rejections caused only by the example (translation-only pass after the retry)

@@ -1,4 +1,4 @@
-import { aiReviewOutcome } from '../_shared/ai-review-outcome.ts';
+import { aiReviewOutcome, boundedErrorText, withoutGenerationRequests } from '../_shared/ai-review-outcome.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred, onSourceDeferred, isSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -401,7 +401,8 @@ async function runChunked<T>(
     const { error } = await supabase.rpc('d10_record_enrichment_outcome_v1', {
       p_job_id: tracking.jobId, p_chain: tracking.chain, p_item_id: id,
       p_status: status, p_outcome_code: code,
-      p_error: detail == null ? null : safeStringify(detail).slice(0, 2000),
+      // C-1206-07: a cut error text says so; the generation request goes to the evidence, not into the text
+      p_error: detail == null ? null : boundedErrorText(safeStringify(withoutGenerationRequests(detail))),
       p_evidence: aiReviewOutcome(detail), p_retry_after_seconds: retryDelay,
     });
     if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
@@ -502,12 +503,14 @@ async function writeBatchOutcome(
   jobId: string, chain: Chain, itemId: string,
   status: 'done'|'no_data'|'retry'|'failed', code: string, detail?: unknown,
   retryAfterSeconds?: number,
+  // C-1206-07: the error objects as answered (with the generation requests) for the evidence; detail is their text
+  evidenceDetail?: unknown,
 ) {
   const { error } = await supabase.rpc('d10_record_enrichment_outcome_v1', {
     p_job_id: jobId, p_chain: chain, p_item_id: itemId, p_status: status,
     p_outcome_code: code,
-    p_error: detail == null ? null : safeStringify(detail).slice(0, 2000),
-    p_evidence: aiReviewOutcome(detail), p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
+    p_error: detail == null ? null : boundedErrorText(safeStringify(withoutGenerationRequests(detail))),
+    p_evidence: aiReviewOutcome(evidenceDetail ?? detail), p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
   });
   if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
 }
@@ -634,11 +637,13 @@ async function runAggregateResidue<T extends { id: string }>(params: {
   const rawErrors=Array.isArray(result.data?.errors) ? result.data.errors
     : Array.isArray(result.data?.results) ? result.data.results.filter((r:any)=>
       r?.action==='failed'||r?.ok===false||r?.persisted===false) : [];
-  const errorText=rawErrors.map((e:any)=>safeStringify(e));
+  // C-1206-07: matched and stored without the generation requests (they stay in rawErrors for the evidence)
+  const errorText=rawErrors.map((e:any)=>safeStringify(withoutGenerationRequests(e)));
   let successful=0,failed=0,retryable=0,permanent=0;
   for(const item of claimed){
     const identity=params.identity(item);
     const matching=errorText.filter((text:string)=>text.includes(identity)||text.includes(item.id));
+    const matchingRaw=rawErrors.filter((_e:any,i:number)=>errorText[i].includes(identity)||errorText[i].includes(item.id));
     const sourceNoData=matching.length>0 && matching.every((text:string)=>
       text.toLowerCase().includes('no_source_article')||text.toLowerCase().includes('no results'));
     // D10 15.10.2026 (agreed): an AI translation rejected by the review model
@@ -657,12 +662,13 @@ async function runAggregateResidue<T extends { id: string }>(params: {
     if(outcome.status==='no_data'){
       successful++;
       await writeBatchOutcome(params.jobId,params.chain,item.id,'no_data',
-        reviewRejected&&!sourceNoData?'ai_review_rejected':outcome.code,matching);
+        reviewRejected&&!sourceNoData?'ai_review_rejected':outcome.code,matching,undefined,matchingRaw);
     }else if(outcome.status==='retry'||outcome.status==='failed'){
       failed++;
       if(outcome.status==='retry')retryable++;else permanent++;
       const delay=retry?retryDelaySeconds({...result,data:itemDetail}):5;
-      await writeBatchOutcome(params.jobId,params.chain,item.id,outcome.status,outcome.code,itemDetail,delay);
+      await writeBatchOutcome(params.jobId,params.chain,item.id,outcome.status,outcome.code,itemDetail,delay,
+        matching.length?matchingRaw:undefined);
     }else{
       successful++;
       // C-1114-13: the AI chains record what AI really did for the item (ai_written = translations written,

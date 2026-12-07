@@ -20,6 +20,10 @@ export const GATE_REVIEW_CODES: ReadonlySet<string> = new Set([
   // "not in the source") and not a failure of the job: the job completes, the unit is listed per word (problem list,
   // «Проблемні слова» → «Джерело не відповіло», re-run from there).
   'SOURCE_CHECK_INCOMPLETE',
+  // C-1206-07 (decided 06.12.2026): a source-confirmed expression item that has no catalog row after the binding step
+  // cannot take the expression route; it is listed per word (expression_route_missing) instead of being promoted as a
+  // word card past every chain - the other items of the job go on.
+  'EXPRESSION_ROUTE_MISSING',
 ]);
 
 // Enrichment: the card exists but a step cannot fill it. The first five are
@@ -55,6 +59,10 @@ export const ENRICHMENT_REVIEW_CODES: readonly string[] = [
   // C-1201-05: the meaning of an expression of the article given as the word's meaning (code check) - a decision
   // about one card, never a failure of the job
   'AI_EXPRESSION_MEANING_AS_WORD',
+  // C-1206-07: the review answer was not ONE verdict about this item (no verdict, two verdicts, another lemma / part of
+  // speech, no reason) - a protocol error of the model answer, listed per card after its single retry; never a job
+  // failure, never evidence of a bad translation (retire-policy.ts does not count it as a review verdict)
+  'AI_REVIEW_PROTOCOL_ERROR',
 ];
 
 export const ENRICHMENT_REVIEW_PATTERN = new RegExp(ENRICHMENT_REVIEW_CODES.join('|'));

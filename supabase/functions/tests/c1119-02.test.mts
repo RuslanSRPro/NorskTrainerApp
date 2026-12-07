@@ -35,9 +35,10 @@ test('no example requested -> a failed translation is a full refusal', () => {
   const v = { ...all, natural_uk: false, highlights: false };
   assert.equal(expressionReviewDecision([v], { lemma, missing: ['translation_ua'] }), 'AI_POS_SENSE_REVIEW_REJECTED');
 });
-test('two or no verdicts -> refused', () => {
-  assert.equal(expressionReviewDecision([], input), 'AI_POS_SENSE_REVIEW_REJECTED');
-  assert.equal(expressionReviewDecision([all, all], input), 'AI_POS_SENSE_REVIEW_REJECTED');
+// C-1206-07 (decided 06.12.2026): still refused, but as a protocol error of the review answer, not a semantic refusal
+test('two or no verdicts -> refused as a protocol error', () => {
+  assert.equal(expressionReviewDecision([], input), 'AI_REVIEW_PROTOCOL_ERROR');
+  assert.equal(expressionReviewDecision([all, all], input), 'AI_REVIEW_PROTOCOL_ERROR');
 });
 
 const rule: any = { pairs: [{ preferred: 'boken', others: ['boka'] }], indefinite: { noun: 'bok', articles: ['en', 'ei'] } };

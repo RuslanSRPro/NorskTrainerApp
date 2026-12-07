@@ -3171,3 +3171,16 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
   `_shared/paged-read.ts` (страницы по ключу, ID пачками), `d10_problem_cards_refresh_job_v2` (порции с продолжением).
   Почему: п. 5 списка 06.12 и правило пользователя «размер — порции, не полнота». Перечень и доказательства:
   decisions/C-1206-06-size-inventory.md. Группы 2–3 — исследуемые риски.
+
+## 07.12.2026 — C-1206-07: диагностика отказов ИИ и защита маршрута выражения (M263, D77), подготовлено, не выложено
+- Было: ошибка протокола ответа проверки (нет / два вердикта, чужая лемма) и отказ правилом качества кода записывались как
+  `AI_POS_SENSE_REVIEW_REJECTED` с пустой причиной (fare feil 22.11); переданное генератору не сохранялось (hakke i stykker
+  26.11); пункт-выражение без записи каталога мог продвинуться как слово мимо цепочек (dra inn, holde seg inne — до 02.12).
+  Стало: `AI_REVIEW_PROTOCOL_ERROR` с деталью (тот же один повтор, потом «Проблемні»), причина качества в основной
+  диагностике, `generation_requests` с явной обрезкой, продвижение v15 с проблемой `EXPRESSION_ROUTE_MISSING`.
+  Почему: разбор групп 2–3 (988–994), тесты-воспроизведения, решение пользователя 06.12 с четырьмя уточнениями.
+- Файлы: ai-enrichment-worker (expression-ai.ts, pos-sense-guard.ts, index.ts, retire-policy.ts, review-protocol.ts,
+  generation-request.ts), _shared (ai-review-outcome.ts, d10-review-decisions.ts), job-enrichment-batch-worker,
+  constants/reviewReasons.ts; миграция `20261206230000_d10_c1206_07_refusal_diagnostics_route_guard_v1`; тесты c1206-07
+  (новый), c1119-02, expression-quality, expression-rewrite-v2; analysis-matrix/tools/c1206-07-route-test.
+  decisions/C-1206-07-refusal-diagnostics-route-guard.md.

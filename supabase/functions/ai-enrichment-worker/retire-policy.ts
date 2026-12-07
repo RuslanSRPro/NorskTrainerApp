@@ -14,7 +14,9 @@ export const G7_DOUBLE_REFUSAL = 'G7_OLD_AND_NEW_REFUSED';
 
 // C-1201-07: a decision about the card (D12 list), never a failure: an exception text, a missing review or an identity
 // problem does not retire anything
-const REVIEW_VERDICT_CODES: ReadonlySet<string> = new Set(ENRICHMENT_REVIEW_CODES);
+// C-1206-07: a protocol error of the review answer (no / two verdicts, another lemma) is not a verdict about the content:
+// it never retires old content (before C-1206-07 it was AI_POS_SENSE_REVIEW_REJECTED and could count as a refusal)
+const REVIEW_VERDICT_CODES: ReadonlySet<string> = new Set(ENRICHMENT_REVIEW_CODES.filter((c) => c !== 'AI_REVIEW_PROTOCOL_ERROR'));
 export function retireReasonOf(candidate: { kind: string; diagnoseOnly?: boolean; qualityDiagnostic?: unknown; g7Old?: unknown },
   finalVerdict: string | null | undefined): string | null {
   if (candidate.diagnoseOnly) return null;

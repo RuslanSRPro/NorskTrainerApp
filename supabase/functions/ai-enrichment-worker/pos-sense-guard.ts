@@ -4,6 +4,7 @@ import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQual
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights, highlightReview } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
+import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from './review-protocol.ts';   // C-1206-07
 import { conceptLabel, isLabelItem, labelUndecided, ORDBOKENE_CONCEPTS_VERSION, type ConceptLabel } from '../_shared/ordbokene-concepts.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rules)
 import { MAIN_SENSE_BY_SENTENCE_ENABLED, MAIN_SENSE_RULE_REVIEW, HIGHLIGHT_RULE, REFUSAL_CODES } from './main-sense-rules.ts';
@@ -872,7 +873,9 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
       row?.translation_supported === true && (row?.example_supported === false || row?.target_realized === false || row?.form_supported === false) &&
       Array.isArray(input.missing) && input.missing.includes('example') &&
       input.missing.some((f: string) => f === 'translation_ua' || f === 'translation_en');
-    const decision = sourceSenseError(input) ??
+    // C-1206-07: an answer that is not ONE verdict about THIS word (lemma and part of speech) is a protocol error
+    const protocol = reviewProtocolError(matches, input, { checkPos: true });
+    const decision = sourceSenseError(input) ?? (protocol !== null ? AI_REVIEW_PROTOCOL_ERROR : null) ??
       (pairRequired && matches.length === 1 && row?.language_pair_supported === false
         ? 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH'
         : valid ? null : exampleOnly ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_POS_SENSE_REVIEW_REJECTED');
@@ -1107,8 +1110,13 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
           example_target:exampleTargetEvidence(input), reason: formReason, identity_matches: true, supported: false, translation_supported: true, example_supported: false });
         continue;
       }
-      onRejected?.(input.ref, { status: 'rejected', stage: 'model_review',
-        model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: typeof row?.reason === 'string' ? row.reason.slice(0, 800) : 'missing_or_duplicate_verdict',
+      // C-1206-07: a protocol error names its exact detail; a quality refusal keeps the failed criteria (row.reason)
+      const protocol = decisions.get(input.ref) === AI_REVIEW_PROTOCOL_ERROR
+        ? reviewProtocolError(matches, input, { checkPos: true }) ?? 'verdict_unreadable' : null;
+      onRejected?.(input.ref, { status: 'rejected', stage: protocol ? 'review_protocol' : 'model_review',
+        model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: protocol ? protocolReason(protocol)
+          : typeof row?.reason === 'string' && row.reason.trim() ? row.reason.slice(0, 800)
+          : `${decisions.get(input.ref)}: the reviewer gave no reason`,
         identity_matches: row?.lemma === input.lemma && row?.pos === input.pos,
         supported: typeof row?.supported === 'boolean' ? row.supported : null,
         // C-1116-05: which part failed
