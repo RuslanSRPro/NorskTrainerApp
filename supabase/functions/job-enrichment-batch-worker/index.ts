@@ -432,8 +432,11 @@ async function runChunked<T>(
         const noData = (result.data?.skipped === true &&
           (body.includes('no result') || body.includes('not found') || body.includes('nothing to'))) ||
           body.includes('no_source_article');
+        // C-1207-05: a worker answer "skipped" with its reason keeps that reason in the journal (was: worker_completed)
+        const skipReason = result.data?.skipped === true && typeof result.data?.reason === 'string'
+          ? String(result.data.reason).replace(/[^a-z0-9_]+/gi, '_').slice(0, 60) : null;
         await persist(chunk[j], noData ? 'no_data' : 'done',
-          noData ? 'source_no_data' : 'worker_completed', result.data);
+          noData ? 'source_no_data' : skipReason ? `skipped_${skipReason}` : 'worker_completed', result.data);
         continue;
       }
 
@@ -830,14 +833,29 @@ async function enqueueNaobEnrichment(jobId: string, offset: number, limit: numbe
     for (let k = 0; k < claimed.length; k++) {
       const item = claimed[k];
       const answer = results ? results[k] : null;
+      // C-1207-05 (decided 07.12.2026, D73): the outcome is read from the answer's own fields, not from words in it.
+      // matched -> found; not matched after every candidate page answered -> no_data (not in these NAOB articles);
+      // not matched while a candidate page failed -> retry (a failed read is not "not in the source").
+      const attempts = Array.isArray(answer?.attempts) ? answer.attempts : [];
+      if (answer && answer.ok !== false && answer.matched === false && attempts.some((a: any) => a?.ok === false)) {
+        stats.failed++;
+        stats.retryable++;
+        await writeBatchOutcome(jobId, 'naob', item.id, 'retry', 'naob_candidate_page_failed',
+          { error: 'NAOB_CANDIDATE_PAGE_FAILED', failed_slugs: attempts.filter((a: any) => a?.ok === false).map((a: any) => a?.naob_slug ?? null) },
+          60, answer);
+        stats.errors.push({ item, retryable: true, status: 503, data: { error: 'NAOB_CANDIDATE_PAGE_FAILED' } });
+        continue;
+      }
       if (answer && answer.ok !== false) {
         stats.successful++;
         const text = JSON.stringify(answer).toLowerCase();
-        const noData = (answer.skipped === true &&
+        const noData = answer.matched === false || (answer.skipped === true &&
           (text.includes('no result') || text.includes('not found') || text.includes('nothing to'))) ||
           text.includes('no_source_article');
-        await writeBatchOutcome(jobId, 'naob', item.id, noData ? 'no_data' : 'done',
-          noData ? 'source_no_data' : 'worker_completed', answer);
+        const code = answer.matched === true ? 'naob_expression_found'
+          : answer.matched === false ? 'naob_expression_not_found'
+          : noData ? 'source_no_data' : 'worker_completed';
+        await writeBatchOutcome(jobId, 'naob', item.id, noData ? 'no_data' : 'done', code, answer);
         continue;
       }
       // Without per-item answers (call failed / malformed) every claimed item gets
@@ -1493,6 +1511,21 @@ async function enqueueFormsEnrichment(jobId: string, offset: number, limit: numb
   const eligibleSet=new Set(eligibleIds);
   const items=[...new Map(rawItems.filter((item:any)=>eligibleSet.has(item.lexeme_id))
     .map((item:any)=>[item.lexeme_id,item])).values()] as any[];
+  // C-1207-05 (decided 07.12.2026): every item of the forms set ends with its own outcome. A part of speech without forms
+  // in this chain (adverb, preposition, conjunction, pronoun ...) -> no_data forms_not_applicable_pos; a second item of the
+  // same card -> done same_card_other_item. Before: no journal row at all (query 1031: 17 items in 12 jobs).
+  const primaryIds=new Set(items.map((item:any)=>item.id));
+  const posOf=new Map((posRows ?? []).map((r:any)=>[String(r.id),r.pos ?? null]));
+  const notApplicable=rawItems.filter((item:any)=>!eligibleSet.has(item.lexeme_id));
+  for(const item of await claimBatchResidue(jobId,'forms',notApplicable as any[])){
+    await writeBatchOutcome(jobId,'forms',item.id,'no_data','forms_not_applicable_pos',
+      {pos:posOf.get(String((item as any).lexeme_id)) ?? null});
+  }
+  const sameCard=rawItems.filter((item:any)=>eligibleSet.has(item.lexeme_id)&&!primaryIds.has(item.id));
+  for(const item of await claimBatchResidue(jobId,'forms',sameCard as any[])){
+    const primary=items.find((p:any)=>p.lexeme_id===(item as any).lexeme_id);
+    await writeBatchOutcome(jobId,'forms',item.id,'done',SAME_CARD_OTHER_ITEM,{primary_item_id:primary?.id ?? null});
+  }
 
   if (eligibleIds.length === 0) {
     const hasMore = (count ?? 0) > offset + limit;

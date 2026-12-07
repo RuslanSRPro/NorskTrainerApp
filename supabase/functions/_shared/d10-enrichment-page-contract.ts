@@ -159,3 +159,17 @@ export function enrichmentWorkerPageLimit(chain: string, requested: number): num
   const value = Number.isFinite(requested) ? Math.trunc(requested) : 1;
   return Math.min(Math.max(value, 1), max);
 }
+
+// C-1207-05 (decided 07.12.2026, groups 2-3): a chain is complete only by the per-item journal, not by the page count.
+// At the end of its pages the supervisor asks the database which items of the chain's set have no final outcome (an
+// item added before the current offset, an item that moved between pages, the items of a skipped page). Some left ->
+// one more pass from the first page (items with an outcome are not sent again: the claim skips them); still some left
+// after that pass -> each gets its own outcome (failed, CHAIN_NOT_REACHED) and the chain moves on. Never "complete" while
+// an item of the set has no outcome.
+export const MAX_COVERAGE_SWEEPS = 1;
+export type ChainCoverageStep = 'complete' | 'sweep' | 'close_uncovered';
+export function chainCoverageStep(uncovered: number, sweepsDone: number, maxSweeps = MAX_COVERAGE_SWEEPS): ChainCoverageStep {
+  if (!Number.isSafeInteger(uncovered) || uncovered < 0) throw new Error('COVERAGE_COUNT_INVALID');
+  if (uncovered === 0) return 'complete';
+  return sweepsDone < maxSweeps ? 'sweep' : 'close_uncovered';
+}

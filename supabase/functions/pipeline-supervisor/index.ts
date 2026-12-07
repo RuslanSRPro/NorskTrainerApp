@@ -10,7 +10,7 @@ import {
   type CompletionEnforcementRollout,
   type CompletionEnforcementSummary,
 } from '../_shared/completion-contract/v1/enforcement.ts';
-import { enrichmentPageStep, enrichmentWorkerPageLimit, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
+import { chainCoverageStep, enrichmentPageStep, enrichmentWorkerPageLimit, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
 import { isFunctionWordItem, isGateReviewItem, isSurfaceProbeItem } from '../_shared/d10-review-decisions.ts';
 // D10 27.10.2026 (agreed, speed): several steps per tick
 import { continueAfterStep, waitInsideTickMs } from '../_shared/d10-supervisor-tick.ts';
@@ -183,6 +183,8 @@ const FAMILY_INJECTION_SKIPPED_KEY = '__d10_family_injection_skipped_v1__';
 const MAX_FAMILY_INJECTION_FAILURES = 3;
 const PRE_ADMISSION_SKIPPED_PREFIX = '__d10_pre_admission_skipped_page__';
 const SKIPPED_PAGE_PREFIX = '__d10_skipped_page__';
+// C-1207-05: passes of a chain made again because its set had items without an outcome at the end of the pages
+const COVERAGE_SWEEP_PREFIX = '__d10_coverage_sweep__';
 // D10 12.11.2026 (agreed, D10_job_continuity_v2): no step stops the job any more.
 // Orchestrator: after its attempts it is retried once in light mode (without
 // family and homograph steps); if that fails too, the orchestrator stage is
@@ -1645,13 +1647,63 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
     // repeated timeout, a response without the residue contract) is skipped
     // after its attempts; the next page and the next chains continue. The
     // skipped page is listed in the final report.
+    // C-1207-05: the end of a chain's pages is checked against the per-item journal (chainCoverageStep): items of the
+    // chain's set without a final outcome -> one more pass from the first page, then CHAIN_NOT_REACHED per item. A read
+    // error of the check never completes the chain (the step is retried).
+    async function chainEndByJournal(): Promise<{ kind: 'complete' | 'closed' } | { kind: 'sweep'; uncovered: number } |
+      { kind: 'error'; detail: string }> {
+      const { data, error } = await supabase.rpc('d10_chain_uncovered_items_v1', { p_job_id: jobId, p_chain: chain });
+      const uncovered = Number((data as any)?.uncovered);
+      if (error || !Number.isSafeInteger(uncovered) || uncovered < 0) {
+        return { kind: 'error', detail: safeStringify(error ?? data).slice(0, 500) };
+      }
+      const sweepKey = `${COVERAGE_SWEEP_PREFIX}${chain}`;
+      const sweeps = Number(state.enrichment_offsets[sweepKey] ?? 0);
+      const step = chainCoverageStep(uncovered, sweeps);
+      if (step === 'sweep') {
+        state.enrichment_offsets[sweepKey] = sweeps + 1;
+        state.enrichment_offsets[chain] = 0;
+        return { kind: 'sweep', uncovered };
+      }
+      if (step === 'close_uncovered') {
+        const { error: closeError } = await supabase.rpc('d10_close_uncovered_chain_items_v1', { p_job_id: jobId, p_chain: chain });
+        if (closeError) return { kind: 'error', detail: safeStringify(closeError).slice(0, 500) };
+        return { kind: 'closed' };
+      }
+      return { kind: 'complete' };
+    }
+    // the chain is at the end of its pages: move on only when the journal says every item of its set has an outcome
+    // advanceStage false keeps the stage as the caller had it (the skipped-page path: the next tick runs the end checks)
+    async function endOfChain(advanceStage = true): Promise<Record<string, unknown> | null> {
+      const end = await chainEndByJournal();
+      if (end.kind === 'error') {
+        state.last_error = `enrichment[${chain}] coverage check failed: ${end.detail}`;
+        await saveState(state);
+        return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`, classification: 'retryable_error',
+          detail: state.last_error };
+      }
+      if (end.kind === 'sweep') {
+        state.last_error = null;
+        await saveState(state);
+        return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`, classification: 'success',
+          coverage_sweep: true, uncovered: end.uncovered };
+      }
+      state.enrichment_chain_index++;
+      if (advanceStage && state.enrichment_chain_index >= ENRICHMENT_CHAINS.length) state.stage = 'audit';
+      return null;
+    }
+
     async function skipEnrichmentPage(reason: string) {
       state.enrichment_offsets[`${SKIPPED_PAGE_PREFIX}${chain}__${offset}`] = effectiveLimit;
       delete state.enrichment_offsets[pageRetryKey];
       const nextOffset = offset + effectiveLimit;
       state.enrichment_offsets[chain] = nextOffset;
       const total = await countJobItems(jobId);
-      if (total !== null && nextOffset >= total) state.enrichment_chain_index++;
+      // C-1207-05: the items of the skipped page get their own outcome at the end of the chain (coverage check)
+      if (total !== null && nextOffset >= total) {
+        const held = await endOfChain(false);
+        if (held) return held;
+      }
       // The stage stays 'enrichment': the next tick runs the end-of-chains
       // checks (missing official forms, audit).
       state.last_error = `enrichment[${chain}] page ${offset} skipped: ${reason}`;
@@ -1722,7 +1774,10 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
       delete state.enrichment_offsets[pageRetryKey];
       state.enrichment_offsets[chain] = result.data.has_more
         ? result.data.next_offset : offset + processedForms;
-      if (!result.data.has_more) state.enrichment_chain_index++;
+      if (!result.data.has_more) {
+        const held = await endOfChain();
+        if (held) return held;
+      }
       state.stage = state.enrichment_chain_index >= ENRICHMENT_CHAINS.length ? 'audit' : 'enrichment';
       state.last_error = null;
       await saveState(state);
@@ -1768,12 +1823,9 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
     state.last_error = null;
 
     if (!hasMore) {
-      const nextIndex = state.enrichment_chain_index + 1;
-      state.enrichment_chain_index = nextIndex;
-      if (nextIndex >= ENRICHMENT_CHAINS.length) {
-        // D10_job_continuity_v2: always on to the audit (missing forms are reported)
-        state.stage = 'audit';
-      }
+      // C-1207-05: complete only by the journal (D10_job_continuity_v2: after the last chain always on to the audit)
+      const held = await endOfChain();
+      if (held) return held;
     }
 
     await saveState(state);
