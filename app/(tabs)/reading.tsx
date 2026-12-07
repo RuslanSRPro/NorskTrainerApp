@@ -46,6 +46,7 @@ import {
 } from "@/services/formPresentation";
 import { cardPos } from "@/services/partOfSpeech";
 import { t } from "@/services/i18n";
+import * as Haptics from "expo-haptics";
 // D10 12.11.2026 (D10_job_continuity_v2): one dictionary of reasons with the job history
 import { problemDetailText, reviewReasonLabel, finalToggleLabel, FINAL_TOGGLE_HINT } from "@/constants/reviewReasons";
 import { resolveVerification } from "@/services/verification";
@@ -1126,6 +1127,10 @@ export default function ReadingScreen() {
   async function checkWord(){
     if(checkWordBusyRef.current)return;
     checkWordBusyRef.current=true;
+    // C-1207-03: the button answers at once - before, the first awaited dictionary search ran with the button still
+    // enabled and without a spinner, a tap looked lost and was repeated (the repeat was ignored, or ran as a new
+    // analysis once the first had answered)
+    setWordLoading(true);
     try{
       let exactExpression = false;
       if (!isUnitAuditInput(wordQuery) && !/[.!?;\r\n]/.test(wordQuery)) {
@@ -1440,18 +1445,19 @@ export default function ReadingScreen() {
             <AnalysisHistory iconOnly dark={themeName==="dark"} lang={lang as any} theme={T} reasonText={(code:any)=>reviewReasonText(code,lang)} posText={(pos:any)=>posUi(pos,lang)} onOpenProgress={openJobFromHistory}/>
           </View>
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
-            <View accessibilityRole="radiogroup" style={{flex:1,flexDirection:"row",padding:3,borderRadius:16,overflow:"hidden",backgroundColor:T.cardAlt}}>
+            {/* C-1207-03: the switch gives width to the Check button (smaller text and inner padding; the 44 pt touch height stays) */}
+            <View accessibilityRole="radiogroup" style={{flex:1,flexDirection:"row",padding:2,borderRadius:16,overflow:"hidden",backgroundColor:T.cardAlt}}>
               <GlassOverlay dark={themeName==="dark"} material="button" shape="card" radius={16}/>
               {(["read","audit"] as TextAnalysisMode[]).map(mode=>(
                 <Pressable key={mode} accessibilityRole="radio" accessibilityState={{checked:analysisMode===mode,disabled:wordLoading||pwaLoading||aiTextLoading||batchAdding}}
                   accessibilityLabel={tr(mode==="read"?"mode_read":"mode_audit")}
                   disabled={wordLoading||pwaLoading||aiTextLoading||batchAdding}
                   onPress={()=>setAnalysisMode(mode)}
-                  style={({pressed})=>({flex:1,flexBasis:0,minWidth:0,height:44,justifyContent:"center",alignItems:"center",paddingHorizontal:6,paddingVertical:6,borderRadius:13,
+                  style={({pressed})=>({flex:1,flexBasis:0,minWidth:0,height:44,justifyContent:"center",alignItems:"center",paddingHorizontal:3,paddingVertical:4,borderRadius:13,
                     borderWidth:1,borderColor:analysisMode===mode?T.accent:"transparent",
                     backgroundColor:analysisMode===mode?T.accentBg:"transparent",opacity:pressed?0.6:1})}>
                   <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
-                    style={{width:"100%",textAlign:"center",flexShrink:1,fontSize:14,fontWeight:analysisMode===mode?"900":"600",color:analysisMode===mode?T.accent:T.textSecondary}}>
+                    style={{width:"100%",textAlign:"center",flexShrink:1,fontSize:13,fontWeight:analysisMode===mode?"900":"600",color:analysisMode===mode?T.accent:T.textSecondary}}>
                     {tr(mode==="read"?"mode_read":"mode_audit").replace(/^[^\p{L}]+/u,"")}
                   </Text>
                 </Pressable>
@@ -1459,11 +1465,11 @@ export default function ReadingScreen() {
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel={tr("check")} accessibilityState={{busy:wordLoading||pwaLoading||aiTextLoading,disabled:wordLoading||!text.trim()||pwaLoading||aiTextLoading||batchAdding}}
               disabled={wordLoading||!text.trim()||pwaLoading||aiTextLoading||batchAdding}
-              onPress={()=>{Keyboard.dismiss();void checkWord();}}
-              style={({pressed})=>({minHeight:46,minWidth:window.width<350?68:82,paddingHorizontal:14,borderRadius:16,backgroundColor:T.accent,justifyContent:"center",alignItems:"center",
+              onPress={()=>{Keyboard.dismiss();void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(()=>{});void checkWord();}}
+              style={({pressed})=>({minHeight:48,minWidth:window.width<350?84:window.width<400?104:116,paddingHorizontal:16,borderRadius:16,backgroundColor:T.accent,justifyContent:"center",alignItems:"center",
                 opacity:wordLoading||!text.trim()||pwaLoading||aiTextLoading||batchAdding?0.45:pressed?0.65:1,transform:[{scale:pressed?0.96:1}]})}>
               {wordLoading||pwaLoading||aiTextLoading?<ActivityIndicator color="#fff"/>:
-                window.width<380||window.fontScale>1.2?<Ionicons name="checkmark" size={24} color="#fff"/>:<Text style={{color:"#fff",fontSize:14,fontWeight:"800"}}>{tr("check")}</Text>}
+                window.width<360||window.fontScale>1.2?<Ionicons name="checkmark" size={28} color="#fff"/>:<Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{color:"#fff",fontSize:15,fontWeight:"800"}}>{tr("check")}</Text>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={tr("clear")} disabled={!text||wordLoading||pwaLoading||aiTextLoading||batchAdding}
               onPress={clearText} style={({pressed})=>[s.toolbarIcon,{marginLeft:6,opacity:!text||wordLoading||pwaLoading||aiTextLoading||batchAdding?0.4:pressed?0.6:1,transform:[{scale:pressed?0.94:1}]}]}>

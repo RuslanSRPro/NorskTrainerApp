@@ -48,3 +48,14 @@ test('the queue texts in the three languages', async () => {
   assert.equal(ui.text.no(1), 'I kø: den forrige analysen fullføres først');
   assert.deepEqual(ui.pill, { ua: 'черга', en: 'queue', no: 'kø' });
 });
+
+// C-1207-03 (07.12.2026): the Check button answers at once (spinner + disabled + haptic) and is wider; the mode switch
+// keeps its 44 pt touch height
+test('Check button: busy from the tap on, a haptic answer, wider; the switch keeps 44 pt', () => {
+  const check = screen.slice(screen.indexOf('async function checkWord(){'), screen.indexOf('async function checkWord(){') + 900);
+  assert.match(check, /checkWordBusyRef\.current=true;\n[\s\S]{0,400}setWordLoading\(true\);/);
+  assert.match(screen, /import \* as Haptics from "expo-haptics";/);
+  assert.match(screen, /Haptics\.impactAsync\(Haptics\.ImpactFeedbackStyle\.Medium\)\.catch\(\(\)=>\{\}\);void checkWord\(\);/);
+  assert.match(screen, /minHeight:48,minWidth:window\.width<350\?84:window\.width<400\?104:116/);
+  assert.match(screen, /flex:1,flexBasis:0,minWidth:0,height:44,/);
+});
