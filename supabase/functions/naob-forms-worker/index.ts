@@ -41,8 +41,17 @@ import {
   parseNaobArticle,
   parseNaobSearch,
   planNaobHomographs,
+  slugNumber,
   type NaobArticle,
 } from '../_shared/d10-naob-forms.ts';
+// C-1207-01 (decided 07.12.2026): a NAOB address with a homograph number is not a lasting identifier of an article.
+import {
+  compareNaobIdentity,
+  naobIdentityOf,
+  resolveNaobArticle,
+  storedIdentityOfDecision,
+  type NaobIdentity,
+} from '../_shared/naob-article-identity.ts';
 
 const WORKER_NAME = 'naob-forms-worker';
 const MAX_LEXEMES = 25;
@@ -98,7 +107,7 @@ async function hasOtherForms(supabase: Supa, lexemeId: string): Promise<string |
 }
 
 type Loaded =
-  | { status: 'ok'; searchUrl: string; parsed: Array<{ slug: string; article: NaobArticle }> }
+  | { status: 'ok'; searchUrl: string; parsed: Array<{ slug: string; article: NaobArticle; identity?: NaobIdentity | null }> }
   | { status: 'none'; searchUrl: string }
   | { status: 'review'; reason: string; detail: unknown };
 
@@ -122,10 +131,12 @@ export async function loadNaobArticles(lemma: string, naobPos: string, fetchImpl
   if (slugs.length > MAX_ARTICLES) {
     return { status: 'review', reason: 'naob_too_many_articles', detail: { searchUrl, slugs } };
   }
-  const parsed: Array<{ slug: string; article: NaobArticle }> = [];
+  const parsed: Array<{ slug: string; article: NaobArticle; identity: NaobIdentity | null }> = [];
   for (const slug of slugs) {
     await pause(150);
-    parsed.push({ slug, article: parseNaobArticle(await fetchNaobPage(`${NAOB}/ordbok/${slug}`, fetchImpl)) });
+    const html = await fetchNaobPage(`${NAOB}/ordbok/${slug}`, fetchImpl);
+    // C-1207-01: the identity (headword, part of speech, own definitions, anchors) of each candidate article
+    parsed.push({ slug, article: parseNaobArticle(html), identity: naobIdentityOf(html) });
   }
   return { status: 'ok', searchUrl, parsed };
 }
@@ -175,10 +186,25 @@ export async function processLexeme(
   // D10 24.10.2026: a card bound to a NAOB article takes only its forms.
   const binding = await bindingOf(supabase, lexeme.id);
   if (binding) {
-    const article = parseNaobArticle(await fetchNaobPage(`${NAOB}/ordbok/${binding.slug}`, fetchImpl));
+    const html = await fetchNaobPage(`${NAOB}/ordbok/${binding.slug}`, fetchImpl);
+    const article = parseNaobArticle(html);
     if (article.headword !== lemma || article.pos !== naobPos) {
+      // C-1207-01: another article under the bound address (proven: headword / part of speech) - listed as a problem;
+      // the forms already published stay, nothing is taken from the other article
+      await recordIdentityRecheck(supabase, lexeme.id, 'bound_forms', binding.slug, 'identity_incompatible',
+        { headword: article.headword, pos: article.pos, expected: { headword: lemma, pos: naobPos } }, null);
       return { ...base, status: 'naob_bound_article_changed', detail: { slug: binding.slug } };
     }
+    // C-1207-01: same headword and part of speech is not yet the same article (two nouns may swap numbers): the
+    // card's own stored definition must still be there. Not found -> undetermined: no forms from this page, problem.
+    const identity = compareNaobIdentity(
+      { headword: lemma, pos_bases: [lexeme.pos], definition: binding.definition }, naobIdentityOf(html));
+    if (identity.verdict !== 'article_updated' && !identity.reasons.includes('no_own_signs_stored')) {
+      await recordIdentityRecheck(supabase, lexeme.id, 'bound_forms', binding.slug, identity.verdict,
+        { reasons: identity.reasons }, null);
+      return { ...base, status: 'naob_bound_article_identity_undetermined', detail: { slug: binding.slug, ...identity } };
+    }
+    await closeIdentityRecheck(supabase, lexeme.id, 'bound_forms', binding.slug, { slug: binding.slug, ...identity });
     const published = await publishArticleForms(supabase, lexeme.id, binding.slug, article, { bound: true });
     if (published.error === 'NO_FORMS_IN_ARTICLE') return { ...base, status: 'naob_no_forms', detail: { slug: binding.slug } };
     if (published.error) return { ...base, status: 'publish_refused', detail: published.error };
@@ -242,7 +268,18 @@ export async function processSplit(
   if (loaded.status === 'none') return { ...base, status: 'no_naob_article_of_pos' };
   if (loaded.status === 'review') return { ...(await review(supabase, base, loaded.reason, loaded.detail)), added: 0 };
 
-  const plan = planNaobHomographs(lemma, loaded.parsed);
+  // C-1207-01: the earlier decisions of this card are matched to the current articles by identity, not by address,
+  // before the plan is recorded (a renumbered article must not become a second card II, a main article must not stop
+  // the division). An open question holds the division: no new card, no decision, a problem in the list.
+  const reconciled = await reconcileNaobDecisions(supabase, lexeme, lemma, loaded.parsed, jobId);
+  if (reconciled.hold) {
+    return { ...(await review(supabase, base, 'naob_article_identity_recheck', reconciled.detail)), added: 0,
+      status: 'naob_identity_recheck' };
+  }
+
+  // C-1207-01: "lowest number = main card" decides only articles without a decision. The main card stays bound to its
+  // own article wherever NAOB numbers it now; a newly listed article below it is held for review (never the main card).
+  const plan = keepDecidedMain(planNaobHomographs(lemma, loaded.parsed), reconciled.decisions);
   const outcome: Array<Record<string, unknown>> = [];
   let added = 0;
   let mainBound = false;
@@ -281,6 +318,150 @@ export async function processSplit(
     await review(supabase, base, 'naob_division_no_main_article', outcome);
   }
   return { ...base, added, status: mainBound ? 'naob_divided' : 'naob_division_review', detail: outcome };
+}
+
+// --------------------------------------------------------------------------
+// C-1207-01: identity of the articles of earlier decisions (R9), problems of an undetermined identity
+// --------------------------------------------------------------------------
+type DecisionRow = { slug: string; decision: string; hgno: number | null; card_lexeme_id: string | null;
+  definition: string | null; evidence: any };
+
+export async function recordIdentityRecheck(supabase: Supa, lexemeId: string, kind: 'r9_decision' | 'bound_forms',
+  slug: string, verdict: string, detail: unknown, jobId: string | null): Promise<void> {
+  const { error } = await supabase.rpc('d10_record_naob_identity_recheck_v1', {
+    p_lexeme_id: lexemeId, p_kind: kind, p_slug: slug, p_verdict: verdict, p_detail: detail ?? {}, p_job_id: jobId,
+  });
+  if (error) throw new Error(`IDENTITY_RECHECK_WRITE_FAILED:${error.message}`);
+}
+
+export async function closeIdentityRecheck(supabase: Supa, lexemeId: string, kind: 'r9_decision' | 'bound_forms',
+  slug: string | null, detail: unknown): Promise<void> {
+  const { error } = await supabase.rpc('d10_close_naob_identity_recheck_v1', {
+    p_lexeme_id: lexemeId, p_kind: kind, p_slug: slug, p_detail: detail ?? {},
+  });
+  if (error) throw new Error(`IDENTITY_RECHECK_CLOSE_FAILED:${error.message}`);
+}
+
+// Every earlier decision (main_article / r9_card / r8_same_forms) is compared with the article now under its address:
+//   article_updated                                   -> kept;
+//   nothing of its own stored, page parsed, not contradicted -> kept as before (cannot be checked, not counted as checked);
+//   otherwise the candidates of the NAOB search are compared: exactly one keeps the decision's identity -> a move.
+// The moves are applied together in ONE call under the card's lock (d10_rebind_naob_homographs_v1), so two articles that
+// swapped numbers are rebound at once and a concurrent division sees either all or none. A move whose target carries a
+// decision that does not move, or two decisions with one target, or ambiguous / no candidates -> hold + problem
+// (problems are kept on the main card: it is the item of the analysis). Card ids never change; history 'rebind'.
+export async function reconcileNaobDecisions(supabase: Supa, lexeme: { id: string }, lemma: string,
+  parsed: Array<{ slug: string; article: NaobArticle; identity?: NaobIdentity | null }>, jobId: string | null,
+): Promise<{ hold: boolean; detail: Array<Record<string, unknown>>; decisions: Map<string, string> }> {
+  const { data, error } = await supabase.rpc('d10_naob_homograph_decisions_v1', { p_main_lexeme_id: lexeme.id });
+  if (error) throw new Error(`NAOB_DECISIONS_LOAD_FAILED:${error.message}`);
+  const rows = (Array.isArray(data) ? data : []) as DecisionRow[];
+  const decided = rows.filter((r) => ['main_article', 'r9_card', 'r8_same_forms'].includes(r.decision));
+  const candidates = parsed.map((p) => ({ slug: p.slug, identity: p.identity ?? null }));
+  const detail: Array<Record<string, unknown>> = [];
+  const holds: Array<{ row: DecisionRow; verdict: string; why: Record<string, unknown> }> = [];
+  const moves: Array<{ row: DecisionRow; to: string; before: unknown; comparisons: unknown }> = [];
+  for (const row of decided) {
+    const stored = storedIdentityOfDecision(lemma, row);
+    const here = candidates.find((c) => c.slug === row.slug);
+    const now = compareNaobIdentity(stored, here?.identity ?? null);
+    if (now.verdict === 'article_updated' ||
+        (now.verdict === 'identity_undetermined' && now.reasons.includes('no_own_signs_stored') && here?.identity)) {
+      if (now.verdict === 'article_updated') {
+        await closeIdentityRecheck(supabase, lexeme.id, 'r9_decision', row.slug, { slug: row.slug, ...now });
+      }
+      detail.push({ slug: row.slug, decision: row.decision, kept: true, ...now });
+      continue;
+    }
+    const found = resolveNaobArticle(stored, candidates);
+    if (found.status === 'unique' && found.slug !== row.slug) {
+      moves.push({ row, to: found.slug, before: now, comparisons: found.comparisons });
+    } else {
+      holds.push({ row, verdict: now.verdict, why: { before: now, resolution: `candidates_${found.status}`,
+        comparisons: found.comparisons } });
+    }
+  }
+  // a target must be free after the moves: not two moves to one address, not an address whose decision stays
+  const moving = new Set(moves.map((m) => m.row.slug));
+  const staying = new Set(rows.filter((r) => !moving.has(r.slug)).map((r) => r.slug));
+  const targetCount = new Map<string, number>();
+  for (const m of moves) targetCount.set(m.to, (targetCount.get(m.to) ?? 0) + 1);
+  const moved = new Map<string, string>();
+  const valid = moves.filter((m) => {
+    const ok = !staying.has(m.to) && targetCount.get(m.to) === 1;
+    if (!ok) holds.push({ row: m.row, verdict: 'identity_undetermined', why: { before: m.before,
+      resolution: 'candidate_address_taken', candidate: m.to, comparisons: m.comparisons } });
+    return ok;
+  });
+  if (valid.length) {
+    const { data: rebound, error: rebindError } = await supabase.rpc('d10_rebind_naob_homographs_v1', {
+      p_main_lexeme_id: lexeme.id,
+      p_moves: valid.map((m) => {
+        const target = parsed.find((p) => p.slug === m.to)!;
+        return { old_slug: m.row.slug, new_slug: m.to, hgno: slugNumber(m.to),
+          definition: target.article.definitions.join(' | ') || null,
+          evidence: { version: 'c1207-01', identity: target.identity ?? null, before: m.before, comparisons: m.comparisons } };
+      }),
+      p_job_id: jobId,
+    });
+    const status = rebindError ? 'error' : String((rebound as any)?.status ?? '');
+    if (status === 'rebound' || status === 'already_rebound') {
+      for (const m of valid) moved.set(m.row.slug, m.to);
+      for (const m of valid) {
+        await closeIdentityRecheck(supabase, lexeme.id, 'r9_decision', m.row.slug, { from: m.row.slug, to: m.to, status });
+        detail.push({ slug: m.row.slug, decision: m.row.decision, rebound_to: m.to, status });
+      }
+    } else {
+      for (const m of valid) holds.push({ row: m.row, verdict: 'identity_undetermined', why: { before: m.before,
+        resolution: 'rebind_refused', candidate: m.to, rebind: rebindError?.message ?? rebound } });
+    }
+  }
+  // the decisions by address after the moves
+  const decisions = new Map<string, string>();
+  for (const r of rows) if (!moved.has(r.slug)) decisions.set(r.slug, r.decision);
+  for (const r of rows) if (moved.has(r.slug)) decisions.set(moved.get(r.slug)!, r.decision);
+  // C-1207-01b: an article without a decision (also one listed below the main card) is not taken as new before it is
+  // compared with every known article of this word (the decisions: main card, cards II..., R8): one that keeps a
+  // known article's identity is a second candidate for it -> hold + problem, never a new card or a new main card.
+  for (const c of candidates) {
+    if (decisions.has(c.slug) || !c.identity) continue;
+    for (const row of decided) {
+      const same = compareNaobIdentity(storedIdentityOfDecision(lemma, row), c.identity);
+      if (same.verdict !== 'article_updated') continue;
+      holds.push({ row: { ...row, slug: c.slug }, verdict: 'identity_undetermined', why: {
+        resolution: 'undecided_article_matches_known', known_decision_slug: row.slug, ...same } });
+      break;
+    }
+  }
+  for (const h of holds) {
+    await recordIdentityRecheck(supabase, lexeme.id, 'r9_decision', h.row.slug, h.verdict,
+      { decision: h.row.decision, card_lexeme_id: h.row.card_lexeme_id, ...h.why }, jobId);
+    detail.push({ slug: h.row.slug, decision: h.row.decision, hold: h.why.resolution });
+  }
+  return { hold: holds.length > 0, detail, decisions };
+}
+
+// The plan by number ("lowest number = main card") must not move the main card to another article: an address whose
+// decision is main_article stays main_article; a plan main_article on another address keeps that address's own
+// decision, or is held for review when it has none. The number is only the technical order of the first division,
+// never the choice of a meaning; an undecided article that keeps a known article's identity never reaches this point
+// (reconcileNaobDecisions holds the division).
+export function keepDecidedMain<T extends { slug: string; decision: string; reason?: string; review?: boolean }>(
+  plan: T[], decisions: Map<string, string>): T[] {
+  const mainSlug = [...decisions.entries()].find(([, d]) => d === 'main_article')?.[0] ?? null;
+  if (!mainSlug) return plan;
+  return plan.map((entry) => {
+    if (entry.slug === mainSlug && entry.decision !== 'main_article') {
+      return { ...entry, decision: 'main_article', reason: 'main_kept_by_article_identity', review: false } as T;
+    }
+    if (entry.slug !== mainSlug && entry.decision === 'main_article') {
+      const own = decisions.get(entry.slug);
+      return own && own !== 'main_article'
+        ? { ...entry, decision: own, reason: 'decision_kept_by_article_identity', review: false } as T
+        : { ...entry, decision: 'skipped', reason: 'article_listed_below_main_card', review: true } as T;
+    }
+    return entry;
+  });
 }
 
 export async function processAll(

@@ -5,6 +5,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // C-1115-09: the article parser of the family / forms workers - to check that an empty result comes from the right article
 import { normalizeWord, parseNaobArticle } from '../_shared/d10-naob-forms.ts';
 import { decodeHtmlEntities as decodeSharedHtmlEntities } from '../_shared/html-entities.ts';
+// C-1207-01: identity of the article (headword, part of speech, own definitions, anchors) stored with each publication
+import { naobIdentityOf } from '../_shared/naob-article-identity.ts';
+import { referenceLink } from './reference-link.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -109,9 +112,14 @@ type GlossEntry = {
   gloss_type: 'direct' | 'reference' | 'no_gloss';
   context_label: string | null;
   gloss_index: number;
+  // C-1207-01: a «se X» reference keeps the address and anchor of its link (href="/ordbok/ane_1#53285175"): the text
+  // «se ane» has no homograph number, the link has it (query 1013: 0 of 4281 reference texts carry a number)
+  reference_slug: string | null;
+  reference_anchor_id: string | null;
 };
 
-type ParsedGloss = Omit<GlossEntry, 'expression_lemma' | 'anchor_id'>;
+// C-1207-01 (deno check): the anchor source is set by extractGlosses, not by the block parser (type only, no behaviour change)
+type ParsedGloss = Omit<GlossEntry, 'expression_lemma' | 'anchor_id' | 'anchor_id_source'>;
 
 // ── Parse uttrykksbetydning block ─────────────────────────────────────────────
 // Three confirmed patterns from real NAOB data:
@@ -134,6 +142,8 @@ function parseUttrykksbetydning(block: string): ParsedGloss {
   const glossParts: string[] = [];
   let isReference = false;
   let referenceText = '';
+  let referenceSlug: string | null = null;
+  let referenceAnchor: string | null = null;
 
   let im: RegExpExecArray | null;
 
@@ -158,6 +168,9 @@ function parseUttrykksbetydning(block: string): ParsedGloss {
         // Pure reference — no direct gloss found before this
         isReference = true;
         referenceText = content.trim();
+        const link = referenceLink(im[2]);
+        referenceSlug = link.slug;
+        referenceAnchor = link.anchor;
       }
       // If glossParts already has content, this "se" is a cross-reference
       // appended after a real gloss — ignore it, keep the direct gloss.
@@ -185,6 +198,8 @@ function parseUttrykksbetydning(block: string): ParsedGloss {
       gloss_type: 'reference',
       context_label: contextLabel,
       gloss_index: 1,
+      reference_slug: referenceSlug,
+      reference_anchor_id: referenceAnchor,
     };
   }
 
@@ -197,6 +212,8 @@ function parseUttrykksbetydning(block: string): ParsedGloss {
       gloss_type: 'direct',
       context_label: contextLabel,
       gloss_index: 1,
+      reference_slug: null,
+      reference_anchor_id: null,
     };
   }
 
@@ -210,6 +227,8 @@ function parseUttrykksbetydning(block: string): ParsedGloss {
     gloss_type: 'no_gloss',
     context_label: contextLabel,
     gloss_index: 1,
+    reference_slug: null,
+    reference_anchor_id: null,
   };
 }
 
@@ -349,6 +368,7 @@ serve(sourceHandler(async (req) => {
       sample: GlossEntry[];
       upserted?: number;
       pruned?: unknown;
+      superseded?: unknown;
       error?: string;
     }> = [];
 
@@ -386,18 +406,25 @@ serve(sourceHandler(async (req) => {
         gloss_type: g.gloss_type,
         context_label: g.context_label,
         gloss_index: g.gloss_index,
+        reference_slug: g.reference_slug,
+        reference_anchor_id: g.reference_anchor_id,
         extractor_version: EXTRACTOR_VERSION,
       }));
 
-      const { data: published, error: publishError } = await supabase.rpc('d10_publish_naob_glosses_v1', {
+      // C-1207-01 (v2): the identity of this snapshot is stored with the publication; when the previous publication of
+      // the same address was a PROVEN other article (headword / part of speech), its rows are marked superseded
+      // (stale_at + stale_reason, kept for history) - never moved to another address, never deleted.
+      const { data: published, error: publishError } = await supabase.rpc('d10_publish_naob_glosses_v2', {
         p_slug: article.normalized_key, p_fetched_at: snapshot.source_fetched_at,
         p_sha256: snapshot.source_html_sha256, p_version: EXTRACTOR_VERSION, p_rows: rows,
         p_prune: Boolean(pruneStale && naobSlug),
         p_empty_verified: rows.length === 0 && isArticleOfSlug(article.html, article.normalized_key),
+        p_identity: naobIdentityOf(article.html),
       });
       if (publishError) saveError = publishError.message;
       else upserted = published?.upserted ?? 0;
       const pruned = published?.pruned;
+      const superseded = published?.superseded ?? null;
 
       results.push({
         naob_slug: article.normalized_key,
@@ -406,6 +433,7 @@ serve(sourceHandler(async (req) => {
         sample: glosses.slice(0, 3),
         upserted,
         pruned,
+        superseded,
         error: saveError,
       });
     }

@@ -14,11 +14,12 @@ test('no known source record: no fabricated registration', async () => {
   assert.equal(await refreshNaobExpressionProof(db(), 'å være glad i', 'job', [], async () => ''), null);
 });
 test('refresh failure does not confirm stale cached expression', async () => {
-  await assert.rejects(() => refreshNaobExpressionProof(db(true), 'være glad i', 'job'),
+  // C-1207-01: the head word is always looked up now - an empty search keeps the test offline
+  await assert.rejects(() => refreshNaobExpressionProof(db(true), 'være glad i', 'job', [], async () => ''),
     /NAOB_EXPRESSION_REFRESH_FAILED/);
 });
 test('legacy family slugs still locate pages and must be refreshed', async () => {
-  await assert.rejects(() => refreshNaobExpressionProof(db(), 'være glad i', 'job', ['glad']),
+  await assert.rejects(() => refreshNaobExpressionProof(db(), 'være glad i', 'job', ['glad'], async () => ''),
     /NAOB_EXPRESSION_REFRESH_FAILED/);
 });
 
@@ -45,8 +46,42 @@ test('own expression confirms from a fresh matching snapshot without family owne
     rpc: async () => ({ data: true }),
     functions: { invoke: async (name: string) => { calls.push(name); return { data: { ok: true, results: [] } }; } },
   };
-  const result = await refreshNaobExpressionProof(client, 'å være glad i', 'job');
+  const result = await refreshNaobExpressionProof(client, 'å være glad i', 'job', [], async () => '');
   assert.deepEqual(result?.slugs, ['glad']);
   assert.equal(result?.records[0].source_html_sha256, stamp.source_html_sha256);
   assert.deepEqual(calls, ['naob-structure-extractor']);
+});
+
+// C-1207-01b: one NAOB search per head word per analysis; the expression's own rows elsewhere are marked when it is found
+test('the head word search is read once per analysis and reused by the next expression', async () => {
+  const { naobHeadWordAnswer } = await import('../lexical-worker/naob-expression-proof.ts');
+  const store = new Map<string, unknown>();
+  const db = { rpc: async (name: string, args: any) => {
+    if (name === 'd10_naob_search_listing_get_v1') return { data: store.get(args.p_query) ?? null, error: null };
+    if (name === 'd10_naob_search_listing_put_v1') { store.set(args.p_query, args.p_answer); return { data: null, error: null }; }
+    return { data: null, error: null };
+  } };
+  let searches = 0;
+  const html = '<a class="page_wordLink__x" href="/ordbok/fare_1">fare</a></h3><div class="page_shortHtml__x"><div class="shortform">' +
+    '<span class="ordklasse-shortform">verb</span>';
+  const search = async () => { searches++; return html; };
+  const first = await naobHeadWordAnswer(db, 'fare', '2026-12-07T10:00:00Z', search);
+  const second = await naobHeadWordAnswer(db, 'fare', '2026-12-07T10:00:00Z', search);
+  assert.equal(searches, 1);
+  assert.deepEqual(second, first);
+  assert.deepEqual(first.entries.map((e: any) => [e.slug, e.pos]), [['fare_1', 'verb']]);
+  // no store (read fails) -> the search itself answers
+  const plain = await naobHeadWordAnswer({}, 'fare', '2026-12-07T10:00:00Z', search);
+  assert.equal(searches, 2);
+  assert.deepEqual(plain.entries.length, 1);
+});
+
+test('found again: only this expression\'s rows on other addresses are marked, once per found snapshot', async () => {
+  const { supersedeMovedExpressionRows } = await import('../lexical-worker/naob-expression-proof.ts');
+  const calls: any[] = [];
+  const db = { rpc: async (name: string, args: any) => { calls.push({ name, args }); return { data: 1, error: null }; } };
+  await supersedeMovedExpressionRows(db, 'å fare feil', [
+    { slug: 'fare_1', source_html_sha256: 'sha1' }, { slug: 'fare_1', source_html_sha256: 'sha1' }, { slug: 'x' }]);
+  assert.deepEqual(calls.map((c) => [c.name, c.args.p_found_slug, c.args.p_found_sha, c.args.p_forms]),
+    [['d10_naob_supersede_expression_rows_v1', 'fare_1', 'sha1', ['fare feil', 'å fare feil']]]);
 });

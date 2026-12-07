@@ -1538,46 +1538,54 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
   let naobSynonymRoots: Array<{ lemma: string; pos: string | null; gloss: string | null }> = [];
   const likeLemma = String(data.lemma).replace(/[\\%_]/g, (c) => '\\' + c);
   const { data: syn, error: synError } = await supabase.from('synonym_candidate_queue')
-    .select('source_entity_id, naob_gloss, stage1_status')
+    .select('source_entity_id, naob_gloss, stage1_status, gloss_id')
     .eq('target_kind', 'expression').eq('source_entity_type', 'lexeme').ilike('target_text', likeLemma)
     .neq('stage1_status', 'rejected').limit(10);
   if (synError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${synError.message}`);
-  const rootIds = [...new Set((syn ?? []).map((r: any) => String(r.source_entity_id)).filter(Boolean))];
+  // C-1207-01b: a synonym hint whose NAOB row a later snapshot of its address no longer reproduces (renumbered /
+  // replaced article) is not a hint for a new generation; hints without a NAOB row stay as before
+  const synGlossIds = [...new Set((syn ?? []).map((r: any) => r.gloss_id).filter((v: unknown) => v != null).map(String))];
+  let currentSynGloss = new Set<string>();
+  if (synGlossIds.length) {
+    const { data: ids, error: idsError } = await supabase.rpc('d10_naob_current_gloss_ids_v1', { p_ids: synGlossIds });
+    if (idsError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${idsError.message}`);
+    currentSynGloss = new Set((Array.isArray(ids) ? ids : []).map(String));
+  }
+  const synCurrent = (syn ?? []).filter((r: any) => r.gloss_id == null || currentSynGloss.has(String(r.gloss_id)));
+  const rootIds = [...new Set(synCurrent.map((r: any) => String(r.source_entity_id)).filter(Boolean))];
   if (rootIds.length) {
     const { data: roots, error: rootError } = await supabase.from('lexemes').select('id, lemma, pos').in('id', rootIds);
     if (rootError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${rootError.message}`);
     naobSynonymRoots = (roots ?? []).map((r: any) => ({ lemma: String(r.lemma), pos: r.pos ?? null,
-      gloss: ((syn ?? []).find((x: any) => String(x.source_entity_id) === String(r.id))?.naob_gloss ?? null) }))
+      gloss: (synCurrent.find((x: any) => String(x.source_entity_id) === String(r.id))?.naob_gloss ?? null) }))
       .sort((a, b) => (a.lemma + (a.pos ?? '')).localeCompare(b.lemma + (b.pos ?? '')));
   }
   // C-1119-03: no own explanation in the record (only «se X») -> NAOB's explanation of the same expression elsewhere
+  // C-1207-01b (decided 07.12.2026): every gloss read here goes through d10_naob_current_glosses_v1 - only rows of the
+  // latest publication of their address (rows a later snapshot no longer reproduces stay in the history and in the
+  // published card, but are no basis or hint for a new generation; before: stale_at is null only, no snapshot check).
   let naobReferenceGlosses: unknown[] = [];
   if (needsNaobReferenceGlosses(data)) {
-    const { data: refs, error: refError } = await supabase.from('naob_expression_glosses')
-      .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
-      .ilike('expression_lemma', likeLemma).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
-    if (refError) throw new Error(`AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ${refError.message}`);
-    naobReferenceGlosses = refs ?? [];
+    const currentGlosses = async (lemmas: string[] | null, slugs: string[] | null, type: string,
+      withLink = false, limit = 100): Promise<any[]> => {
+      const { data: rows, error } = await supabase.rpc('d10_naob_current_glosses_v1', {
+        p_lemmas: lemmas, p_slugs: slugs, p_gloss_type: type, p_with_link: withLink, p_limit: limit,
+      });
+      if (error) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + error.message);
+      return Array.isArray(rows) ? rows : [];
+    };
     // The infinitive marker may be present in the catalog and absent in the source.
     const bareLemma = String(data.lemma).trim().replace(/^å\s+/i, '');
     const alternateLemma = bareLemma === String(data.lemma).trim() ? 'å ' + bareLemma : bareLemma;
-    const alternatePattern = alternateLemma.replace(/[\\%_]/g, c => '\\' + c);
-    const { data: alternateRefs, error: alternateError } = await supabase.from('naob_expression_glosses')
-      .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
-      .ilike('expression_lemma', alternatePattern).eq('gloss_type', 'direct').is('stale_at', null).limit(20);
-    if (alternateError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + alternateError.message);
-    naobReferenceGlosses.push(...(alternateRefs ?? []));
+    naobReferenceGlosses = await currentGlosses([String(data.lemma).trim(), alternateLemma], null, 'direct', false, 40);
     // A reference can name another complete expression, e.g. en sterk en -> en sterk/skarp en.
     // Resolve only explicit references of this unit, one hop, against exact cached target headings.
     const expressionReferences = naobExpressionReferences({ ...data, naob_reference_glosses: naobReferenceGlosses });
     if (expressionReferences.length) {
-      const { data: targets, error: targetError } = await supabase.from('naob_expression_glosses')
-        .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
-        .in('expression_lemma', expressionReferences.map(ref => ref.target_form))
-        .eq('gloss_type', 'direct').is('stale_at', null).limit(40);
-      if (targetError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + targetError.message);
-      for (const target of targets ?? []) {
-        const reference = expressionReferences.find(ref => ref.target_form === target.expression_lemma);
+      const targets = await currentGlosses(expressionReferences.map(ref => ref.target_form), null, 'direct', false, 40);
+      for (const target of targets) {
+        const reference = expressionReferences.find(ref => ref.target_form.trim().toLowerCase() ===
+          String(target.expression_lemma ?? '').trim().toLowerCase());
         if (reference) naobReferenceGlosses.push({ ...target, resolved_reference: reference });
       }
     }
@@ -1585,13 +1593,27 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
     const slugs = [...new Set((Array.isArray(data.raw_sources?.glosses) ? data.raw_sources.glosses : [])
       .filter((g: any) => g.type === 'reference')
       .map((g: any) => String(g.gloss ?? '').match(/^se\s+([\p{L}\p{N}_-]+)\s*$/u)?.[1])
-      .filter(Boolean))].slice(0, 4);
-    if (slugs.length) {
-      const { data: targets, error: targetError } = await supabase.from('naob_expression_glosses')
-        .select('naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, context_label')
-        .in('naob_slug', slugs).eq('gloss_type', 'direct').is('stale_at', null).limit(100);
-      if (targetError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + targetError.message);
-      naobReferenceGlosses.push(...(targets ?? []));
+      .filter(Boolean))].slice(0, 4) as string[];
+    if (slugs.length) naobReferenceGlosses.push(...await currentGlosses(null, slugs, 'direct', false, 100));
+    // C-1207-01 (decided 07.12.2026): a «se X» reference names its target only by its link - the text «se blå» has no
+    // homograph number (query 1013: 0 of 4281 reference texts), so the address above ("blå") does not exist for a word
+    // with homographs. The extractor keeps the link (reference_slug = the numbered article, reference_anchor_id = the
+    // expression there). Only the row under that anchor, or a row of exactly this expression in that article, is taken;
+    // naobReferenceDefinitions still accepts only exactly this expression. Rows without a link keep the path above.
+    const links = (await currentGlosses([String(data.lemma).trim(), alternateLemma], null, 'reference', true, 20))
+      .filter((l: any) => typeof l.reference_slug === 'string' && l.reference_slug);
+    if (links.length) {
+      const targets = await currentGlosses(null, [...new Set(links.map((l: any) => String(l.reference_slug)))].slice(0, 4),
+        'direct', false, 200);
+      const forms = new Set([String(data.lemma).trim().toLowerCase(), alternateLemma.toLowerCase()]);
+      for (const target of targets) {
+        const link = links.find((l: any) => l.reference_slug === target.naob_slug);
+        if (!link) continue;
+        const anchored = link.reference_anchor_id && target.anchor_id === link.reference_anchor_id;
+        if (anchored || forms.has(String(target.expression_lemma ?? '').trim().toLowerCase())) {
+          naobReferenceGlosses.push({ ...target, via_link: { slug: link.reference_slug, anchor_id: link.reference_anchor_id ?? null } });
+        }
+      }
     }
   }
   let ordbokeneOwnRecords: unknown[] = [];

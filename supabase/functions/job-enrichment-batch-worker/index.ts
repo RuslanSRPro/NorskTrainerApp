@@ -881,17 +881,15 @@ function buildCandidateSlugs(expressionLemma: string, sourceLemma?: string | nul
   const parts = normalizeSlugKey(expressionLemma).split(' ').filter(Boolean);
   const candidates = new Set<string>();
 
+  // C-1207-01: every homograph address from _1 on (was word, word_2, word_3: word_1 never matched)
+  const suffixes = ['', '_1', '_2', '_3', '_4'];
   if (sourceLemma) {
     const source = normalizeSlugKey(sourceLemma);
-    candidates.add(source);
-    candidates.add(`${source}_2`);
-    candidates.add(`${source}_3`);
+    for (const suffix of suffixes) candidates.add(`${source}${suffix}`);
   }
 
   for (const part of parts) {
-    candidates.add(part);
-    candidates.add(`${part}_2`);
-    candidates.add(`${part}_3`);
+    for (const suffix of suffixes) candidates.add(`${part}${suffix}`);
   }
 
   return Array.from(candidates);
@@ -942,31 +940,43 @@ async function enqueueNaobSynonymsEnrichment(jobId: string, offset: number, limi
       return { ok: true, status: 200, data: { skipped: true, reason: 'no_candidate_slugs' } };
     }
 
-    const { data: cached } = await supabase
+    // C-1207-01 (decided 07.12.2026): no choice by fetch time. Before, only the candidate page fetched last was taken
+    // (limit 1 by fetched_at) - after a renumbering that can be any homograph. Now every cached candidate page is
+    // handled alike: fetched in this job -> already parsed at its fetch; otherwise parsed once per call.
+    const { data: cached, error: cachedError } = await supabase
       .from('naob_article_cache')
       .select('normalized_key, fetched_at')
-      .in('normalized_key', candidateSlugs)
-      .order('fetched_at', { ascending: false })
-      .limit(1);
+      .in('normalized_key', candidateSlugs);
+    if (cachedError) {
+      return { ok: false, status: 503,
+        data: { error: `NAOB_CACHE_READ_FAILED (temporarily unavailable, retry): ${cachedError.message}` } };
+    }
 
-    const matchedSlug = cached?.[0]?.normalized_key;
-
-    if (!matchedSlug) {
+    if (!cached?.length) {
       // Статья ещё не в кэше — вероятно, и 'naob'-цепочка не нашла для
       // этого item'а совпадения. Не ошибка, просто нечего извлекать.
       return { ok: true, status: 200, data: { skipped: true, reason: 'not_in_naob_cache' } };
     }
 
-    const fetchedAt = cached?.[0]?.fetched_at ? Date.parse(String(cached[0].fetched_at)) : NaN;
-    if (freshSince && Number.isFinite(fetchedAt) && fetchedAt >= Date.parse(freshSince)) {
-      return { ok: true, status: 200, data: { skipped: true, reason: 'parsed_at_fetch_in_this_job', naob_slug: matchedSlug } };
+    const pages: Array<Record<string, unknown>> = [];
+    for (const row of [...cached].sort((x, y) => String(x.normalized_key).localeCompare(String(y.normalized_key)))) {
+      const slug = String(row.normalized_key);
+      const fetchedAt = row.fetched_at ? Date.parse(String(row.fetched_at)) : NaN;
+      if (freshSince && Number.isFinite(fetchedAt) && fetchedAt >= Date.parse(freshSince)) {
+        pages.push({ naob_slug: slug, skipped: true, reason: 'parsed_at_fetch_in_this_job' });
+        continue;
+      }
+      if (parsedThisCall.has(slug)) {
+        pages.push({ naob_slug: slug, skipped: true, reason: 'parsed_in_this_call' });
+        continue;
+      }
+      parsedThisCall.add(slug);
+      const result = await callWorkerJson('naob-synonym-extractor', { naob_slug: slug, dry_run: false });
+      if (!result.ok) return result;
+      pages.push({ naob_slug: slug, extracted: true, data: result.data });
     }
-    if (parsedThisCall.has(matchedSlug)) {
-      return { ok: true, status: 200, data: { skipped: true, reason: 'parsed_in_this_call', naob_slug: matchedSlug } };
-    }
-    parsedThisCall.add(matchedSlug);
-
-    return callWorkerJson('naob-synonym-extractor', { naob_slug: matchedSlug, dry_run: false });
+    return { ok: true, status: 200, data: pages.some((x) => x.extracted)
+      ? { pages } : { skipped: true, reason: 'parsed_at_fetch_in_this_job', pages } };
   }, { jobId, chain: 'naob_synonyms', itemId: (item) => item.id });
 
   return buildResult(items.length, stats, count, offset, limit);

@@ -24,6 +24,49 @@ export async function naobSearchOrEmpty(search: (url: string) => Promise<string>
 export { MAX_NAOB_PROOF_SLUGS, orderNaobProofSlugs } from './naob-proof-slugs.ts';
 import { orderNaobProofSlugs } from './naob-proof-slugs.ts';
 
+// C-1207-01b (decided 07.12.2026): the NAOB search of a head word is read once per analysis (rule D15: within one analysis
+// the same fresh answer of a source for every consumer). private.naob_search_listing_v1 keeps the parsed answer - the
+// listing (address, headword, part of speech) or the article NAOB answered with directly - and its time; an answer
+// fetched since the job start is reused, an older one is fetched again. A failed read or write of that store only costs
+// one more request: the search itself decides, a failed search still fails as before (naobSearchOrEmpty).
+export type NaobHeadWordAnswer = { direct: { headword: string; pos: string | null } | null;
+  entries: Array<{ slug: string; headword: string; pos: string }> };
+export async function naobHeadWordAnswer(db: any, parent: string, freshSince: string,
+  search: (url: string) => Promise<string>): Promise<NaobHeadWordAnswer> {
+  try {
+    const { data, error } = await db.rpc('d10_naob_search_listing_get_v1', { p_query: parent, p_fresh_since: freshSince });
+    if (!error && data && typeof data === 'object' && Array.isArray(data.entries)) return data as NaobHeadWordAnswer;
+  } catch { /* no store: fetch */ }
+  const html = await naobSearchOrEmpty(search, `https://naob.no/s%C3%B8k?q=${encodeURIComponent(parent)}`);
+  const article = parseNaobArticle(html);
+  const answer: NaobHeadWordAnswer = {
+    direct: article.status === 'ok' && article.headword ? { headword: article.headword, pos: article.pos ?? null } : null,
+    entries: parseNaobSearch(html).entries,
+  };
+  try {
+    const { error } = await db.rpc('d10_naob_search_listing_put_v1', { p_query: parent, p_answer: answer });
+    if (error) console.warn('[naob-proof] search answer not stored', parent, error.message ?? error);
+  } catch { /* no store */ }
+  return answer;
+}
+
+// C-1207-01b: the expression's own article found again (fresh snapshot, own anchor) -> ITS rows on other addresses that
+// the latest publication there no longer reproduces are marked superseded. Other expressions and rows still reproduced
+// elsewhere stay. A failed mark changes no answer (those rows are already no generation basis: d10_naob_current_glosses_v1).
+export async function supersedeMovedExpressionRows(db: any, expression: string, records: Array<{ slug?: string;
+  source_html_sha256?: string }>): Promise<void> {
+  const bare = expression.trim().replace(/^å\s+/i, '');
+  const found = [...new Map(records.filter((r) => r.slug && r.source_html_sha256)
+    .map((r) => [`${r.slug}|${r.source_html_sha256}`, r])).values()];
+  for (const r of found) {
+    try {
+      const { error } = await db.rpc('d10_naob_supersede_expression_rows_v1', {
+        p_forms: [bare, 'å ' + bare], p_found_slug: r.slug, p_found_sha: r.source_html_sha256 });
+      if (error) console.warn('[naob-proof] moved rows not marked', expression, r.slug, error.message ?? error);
+    } catch (e) { console.warn('[naob-proof] moved rows not marked', expression, r.slug, String(e)); }
+  }
+}
+
 export async function refreshNaobExpressionProof(db: any, expression: string, jobId: string, knownSlugs: string[] = [], parentSearch: (url:string)=>Promise<string> = fetchText) {
   const { data: job, error: jobError } = await db.from('lexeme_processing_jobs')
     .select('created_at').eq('id', jobId).single();
@@ -38,13 +81,17 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
     for (const row of data ?? []) slugs.add(row.naob_slug);
   }
   // Candidate discovery is not proof: each page still must be refreshed and match its own anchored unit.
-  if (!slugs.size) for (const parent of expressionParentQueries(expression)) {
-    const html=await naobSearchOrEmpty(parentSearch,`https://naob.no/s%C3%B8k?q=${encodeURIComponent(parent)}`);
-    const article=parseNaobArticle(html);
-    if(article.status==='ok'&&article.headword===parent&&['verb','adjektiv'].includes(article.pos??'')) {slugs.add(parent);continue;}
-    const listing=parseNaobSearch(html);
-    const own=listing.entries.filter(e=>e.headword===parent&&['verb','adjektiv'].includes(e.pos??''));
-    const candidates=own.length?own:listing.entries.length<=4?listing.entries.filter(e=>['verb','adjektiv'].includes(e.pos??'')):[];
+  // C-1207-01 (decided 07.12.2026): the head word's current articles are always looked up, not only when no stored
+  // gloss names a page. A stored address is not a lasting identifier: after a renumbering the old row (fare_2 for
+  // «fare feil») pointed to another article and blocked the search, so the article that now holds the expression
+  // (fare_1) was never read. The stored addresses stay candidates (ranked first, orderNaobProofSlugs).
+  // C-1207-01b: one NAOB search per head word per analysis - the answer of the first expression is reused by the others
+  // of the same analysis (naobHeadWordAnswer); the choice of the article stays per expression (below).
+  for (const parent of expressionParentQueries(expression)) {
+    const answer = await naobHeadWordAnswer(db, parent, job.created_at, parentSearch);
+    if(answer.direct&&answer.direct.headword===parent&&['verb','adjektiv'].includes(answer.direct.pos??'')) {slugs.add(parent);continue;}
+    const own=answer.entries.filter(e=>e.headword===parent&&['verb','adjektiv'].includes(e.pos??''));
+    const candidates=own.length?own:answer.entries.length<=4?answer.entries.filter(e=>['verb','adjektiv'].includes(e.pos??'')):[];
     for(const entry of candidates) slugs.add(entry.slug);
   }
   // C-1204-04: no longer a failure; the most relevant candidates are read (see orderNaobProofSlugs)
@@ -122,6 +169,7 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
       if(usage.length)break;
     }
   }
+  if (records.length) await supersedeMovedExpressionRows(db, expression, records);
   return records.length ? { slugs: [...new Set(records.map(r => r.slug))],
     url: records[0].url, records } : usage.length ? {slugs:[...new Set(usage.map(r=>r.source_id))],url:usage[0].url,records:[],usage_records:usage,proof_kind:"usage" as const} : null;
 }

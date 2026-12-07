@@ -82,14 +82,18 @@ async function invokeStructureExtractor(
   };
 }
 
-function buildCandidateSlugs(expressionLemma: string): string[] {
+// C-1207-01 (decided 07.12.2026): every homograph address of a word, from _1 on. Before only word, word_2, word_3:
+// NAOB answers a word with homographs only by its numbered addresses (query 1013: fare, egg, blå, ha, komme, fryse
+// without a number = no page), so word_1 was never tried - after the renumbering of early December the verb fare is
+// fare_1 and «fare feil» could not be found. An expression may stand in several of these articles; the first page that
+// registers it is the evidence.
+export const NAOB_HOMOGRAPH_SUFFIXES = ['', '_1', '_2', '_3', '_4'];
+export function buildCandidateSlugs(expressionLemma: string): string[] {
   const parts = normalizeKey(expressionLemma).split(' ').filter(Boolean);
   const candidates = new Set<string>();
 
   for (const part of parts) {
-    candidates.add(part);
-    candidates.add(`${part}_2`);
-    candidates.add(`${part}_3`);
+    for (const suffix of NAOB_HOMOGRAPH_SUFFIXES) candidates.add(`${part}${suffix}`);
   }
 
   return Array.from(candidates);
