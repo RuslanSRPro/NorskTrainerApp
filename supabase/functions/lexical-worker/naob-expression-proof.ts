@@ -22,7 +22,7 @@ export async function naobSearchOrEmpty(search: (url: string) => Promise<string>
 // "gå igjennom"), then the rest - and the first MAX_NAOB_PROOF_SLUGS are proved by their own anchored unit as before.
 // Candidates past the limit are not read; when none of the read ones proves the expression the normal NAOB check runs.
 export { MAX_NAOB_PROOF_SLUGS, orderNaobProofSlugs } from './naob-proof-slugs.ts';
-import { orderNaobProofSlugs } from './naob-proof-slugs.ts';
+import { orderNaobProofSlugs, orderNaobProofCandidates } from './naob-proof-slugs.ts';
 
 // C-1207-01b (decided 07.12.2026): the NAOB search of a head word is read once per analysis (rule D15: within one analysis
 // the same fresh answer of a source for every consumer). private.naob_search_listing_v1 keeps the parsed answer - the
@@ -100,10 +100,28 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
     for (const entry of candidates) fromSearch.push({ slug: entry.slug, pos: entry.pos });
   }
   const contentPos = (pos: string | null) => /\b(substantiv|verb|adjektiv)\b/.test(pos ?? '');
-  for (const c of [...fromSearch.filter(c => contentPos(c.pos)), ...fromSearch.filter(c => !contentPos(c.pos))]) slugs.add(c.slug);
-  // C-1204-04: no longer a failure; the most relevant candidates are read (see orderNaobProofSlugs)
-  const ordered = orderNaobProofSlugs(slugs, knownSlugs, expression);
-  if (ordered.skipped.length) console.warn('[naob-proof] candidates past the limit not read', expression, ordered.skipped);
+  const searchOrdered = [...fromSearch.filter(c => contentPos(c.pos)), ...fromSearch.filter(c => !contentPos(c.pos))].map(c => c.slug);
+  // C-1207-04 (decided 07.12.2026, review of the chain): a negative after a search known to be incomplete is not a
+  // complete check (D73). Order: the addresses whose CURRENT publication holds this expression, then the head words'
+  // articles (content words first), then the stored addresses (old rows, prior evidence - they may point to another
+  // article after a renumbering; before they came first and could use up the read limit). The candidates are read in
+  // portions of MAX_NAOB_PROOF_SLUGS per attempt; the addresses already read in this analysis are skipped (progress per
+  // job and expression). Nothing proven and candidates left -> { incomplete } (the check is retried and continues
+  // there; after the attempts SOURCE_CHECK_INCOMPLETE), never a negative registration.
+  const stored = [...slugs];
+  let currentSlugs: string[] = [];
+  try {
+    const { data: cur, error: curError } = await db.rpc('d10_naob_current_glosses_v1', {
+      p_lemmas: [bare, 'å ' + bare], p_slugs: null, p_gloss_type: null, p_with_link: false, p_limit: 50 });
+    if (!curError && Array.isArray(cur)) currentSlugs = [...new Set(cur.map((r: any) => String(r.naob_slug ?? '')).filter(Boolean))];
+  } catch { /* the order only */ }
+  const progressKey = bare.toLowerCase();
+  let readBefore: string[] = [];
+  try {
+    const { data: prev, error: prevError } = await db.rpc('d10_naob_proof_progress_get_v1', { p_job_id: jobId, p_key: progressKey });
+    if (!prevError && Array.isArray(prev)) readBefore = prev.map(String);
+  } catch { /* start from the first portion */ }
+  const ordered = orderNaobProofCandidates({ current: currentSlugs, search: searchOrdered, stored }, readBefore);
   slugs.clear();
   for (const slug of ordered.slugs) slugs.add(slug);
   const records: any[] = [];
@@ -160,6 +178,15 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
         source_fetched_at: g.source_fetched_at, source_html_sha256: g.source_html_sha256,
         extracted_at: g.extracted_at, expression_lemma: g.expression_lemma });
     }
+  }
+  // C-1207-04: nothing proven in this portion and candidates left -> the next attempt continues with them
+  if (!records.length && !usage.length && ordered.unread.length) {
+    const read = [...new Set([...readBefore, ...ordered.slugs])];
+    try {
+      const { error: putError } = await db.rpc('d10_naob_proof_progress_put_v1', { p_job_id: jobId, p_key: progressKey, p_read: read });
+      if (putError) console.warn('[naob-proof] progress not stored', expression, putError.message ?? putError);
+    } catch (e) { console.warn('[naob-proof] progress not stored', expression, String(e)); }
+    return { incomplete: true as const, read_slugs: read, unread_slugs: ordered.unread };
   }
   // Whole-phrase search only locates candidate articles. Up to three real pages
   // are read through the same fresh-cache loader, without Edge->Edge calls.

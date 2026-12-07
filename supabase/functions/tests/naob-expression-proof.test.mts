@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { refreshNaobExpressionProof } from '../lexical-worker/naob-expression-proof.ts';
 const db = (fail = false) => ({
   from(table: string) {
@@ -99,4 +100,81 @@ test('a confirmed article\'s row of the same expression under another spelling b
     ] };
   assert.deepEqual(q.naobReferenceDefinitions(row).map((d: any) => [d.slug, d.gloss]),
     [['blå_1', 'prøve forgjeves på; bli forhindret i']]);
+});
+
+// ---------------------------------------------------------------- C-1207-04 (review of the chain, 07.12.2026)
+test('C-1207-04 context: a published NAOB gloss that the latest publication no longer has is no basis', async () => {
+  const q = await import('../ai-enrichment-worker/expression-quality.ts');
+  const { currentNaobRawSources } = await import('../ai-enrichment-worker/naob-current-raw.ts');
+  const row = { id: 'E', lemma: 'fare feil', pos: 'expression',
+    raw_sources: { source: 'NAOB', source_type: 'uttrykk', glosses: [
+      { slug: 'fare_2', anchor_id: '100', type: 'direct', gloss: 'OLD UNVERIFIED DEFINITION', naob_form: 'fare feil' }] },
+    verification_evidence: { NAOB: { status: 'done', found: true, whole_unit_match: true, registered_entry: true } } };
+  // before the filter (the review's synthetic call): the old gloss became the basis and no current read was asked
+  assert.ok(q.expressionContext(row).includes('OLD UNVERIFIED DEFINITION'));
+  assert.equal(q.needsNaobReferenceGlosses(row), false);
+  // not reproduced by the latest publication -> no basis; the current reads are asked
+  const stale = { ...row, raw_sources: currentNaobRawSources(row.raw_sources, []).raw_sources };
+  assert.ok(!q.expressionContext(stale).includes('OLD UNVERIFIED DEFINITION'));
+  assert.equal(q.needsNaobReferenceGlosses(stale), true);
+  assert.deepEqual(row.raw_sources.glosses.length, 1, 'the published row itself is not changed');
+  // reproduced (same address, anchor, expression) -> a basis with the CURRENT text
+  const current = { ...row, raw_sources: currentNaobRawSources(row.raw_sources, [
+    { naob_slug: 'fare_2', anchor_id: '100', expression_lemma: 'fare feil', gloss_text: 'ta feil; misforstå', gloss_type: 'direct' }]).raw_sources };
+  assert.ok(q.expressionContext(current).includes('ta feil; misforstå'));
+  assert.ok(!q.expressionContext(current).includes('OLD UNVERIFIED DEFINITION'));
+  // another anchor or another expression on the same address is not the same row
+  assert.equal(currentNaobRawSources(row.raw_sources, [{ naob_slug: 'fare_2', anchor_id: '101', expression_lemma: 'fare feil' }]).kept, 0);
+  assert.equal(currentNaobRawSources(row.raw_sources, [{ naob_slug: 'fare_2', anchor_id: '100', expression_lemma: 'fare vill' }]).kept, 0);
+});
+
+test('C-1207-04 order: current publication, then head word articles, then stored addresses; read ones skipped', async () => {
+  const { orderNaobProofCandidates } = await import('../lexical-worker/naob-proof-slugs.ts');
+  // the review's case: four old stored addresses and the right egg_1 from the head word search
+  const r = orderNaobProofCandidates({ current: [], search: ['egg_1', 'egg_2'], stored: ['a_1', 'b_1', 'c_1', 'd_1'] });
+  assert.deepEqual(r.slugs, ['egg_1', 'egg_2', 'a_1', 'b_1']);
+  assert.deepEqual(r.unread, ['c_1', 'd_1']);
+  const next = orderNaobProofCandidates({ current: [], search: ['egg_1', 'egg_2'], stored: ['a_1', 'b_1', 'c_1', 'd_1'] }, r.slugs);
+  assert.deepEqual([next.slugs, next.unread], [['c_1', 'd_1'], []]);
+  assert.deepEqual(orderNaobProofCandidates({ current: ['b_1'], search: ['egg_1'], stored: ['b_1'] }).slugs, ['b_1', 'egg_1']);
+});
+
+test('C-1207-04 proof: candidates left unread and nothing proven -> incomplete with progress, not a negative', async () => {
+  const listing = ['egg_1', 'egg_2', 'egg_3', 'egg_4', 'egg_5', 'egg_6'].map((slug) =>
+    `<a class="page_wordLink__x" href="/ordbok/${slug}">egg</a></h3><div class="page_shortHtml__x"><div class="shortform">` +
+    '<span class="ordklasse-shortform">substantiv</span></div></div>').join('');
+  const progress = new Map<string, string[]>();
+  const reads: string[] = [];
+  const page = { html: '<html><body>nothing here</body></html>', fetched_at: '2026-12-07T12:00:00Z', url: 'u' };
+  const db = {
+    from(table: string) {
+      const q: any = { select: () => q, eq: () => q, ilike: () => q, is: () => q,
+        single: async () => ({ data: table === 'lexeme_processing_jobs' ? { created_at: '2026-12-07T10:00:00Z' } : page }),
+        limit: async () => ({ data: [] }) };
+      return q;
+    },
+    rpc: async (name: string, args: any) => {
+      if (name === 'd10_naob_proof_progress_get_v1') return { data: progress.get(args.p_key) ?? [], error: null };
+      if (name === 'd10_naob_proof_progress_put_v1') { progress.set(args.p_key, args.p_read); return { data: null, error: null }; }
+      if (name === 'd10_naob_gloss_publication_v1') return { data: true, error: null };
+      return { data: null, error: null };
+    },
+    functions: { invoke: async (_n: string, opts: any) => { reads.push(opts.body.naob_slug); return { data: { ok: true } }; } },
+  };
+  const first = await refreshNaobExpressionProof(db, 'gå som på egg', 'job', [], async () => listing);
+  assert.deepEqual(first, { incomplete: true, read_slugs: ['egg_1', 'egg_2', 'egg_3', 'egg_4'], unread_slugs: ['egg_5', 'egg_6'] });
+  assert.deepEqual(reads, ['egg_1', 'egg_2', 'egg_3', 'egg_4']);
+  // the retry continues with the rest; then nothing is left: the ordinary path (no proof -> null) answers
+  // (the whole-phrase search of the complete path finds nothing more here)
+  const second = await refreshNaobExpressionProof(db, 'gå som på egg', 'job', [],
+    async (url: string) => url.includes(encodeURIComponent('gå som på egg')) ? '' : listing);
+  assert.deepEqual(reads.slice(4, 6), ['egg_5', 'egg_6']);
+  assert.notEqual((second as any)?.incomplete, true);
+});
+
+test('C-1207-04 adapter: an incomplete proof is an incomplete check unless the live check registers the expression', () => {
+  const src = readFileSync(new URL('../lexical-worker/adapters.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /proofState\?\.incomplete === true/);
+  assert.match(src, /if \(live\.found && live\.registered_entry && live\.whole_unit_match\) return normalizeSourceLookupResult\(live\);/);
+  assert.match(src, /incomplete_reason: 'naob_proof_candidates_not_read'/);
 });

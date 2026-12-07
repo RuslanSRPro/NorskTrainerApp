@@ -8,6 +8,7 @@ import { usableExpressionCheck } from './source-check-state.ts';
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
+import { currentNaobRawSources } from './naob-current-raw.ts';
 import { needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
@@ -1531,6 +1532,24 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
       evidence: current.evidence,
       ...(Array.isArray(ids) && ids.length === 1 ? { article_id: String(ids[0]) } : {}),
     } };
+  }
+
+  // C-1207-04 (decided 07.12.2026, review of the chain): the published NAOB glosses of the catalog row (raw_sources)
+  // are a generation basis only while the latest publication of their address still has them (address + anchor +
+  // expression); the current text is used. The others stay in the card (published content is not changed) but are no
+  // basis or hint - and with no current own explanation the current reads below run (needsNaobReferenceGlosses).
+  if (data.raw_sources?.source === 'NAOB' && Array.isArray(data.raw_sources?.glosses) && data.raw_sources.glosses.length) {
+    const raw = data.raw_sources.glosses as any[];
+    const rawSlugs = [...new Set(raw.map((g) => g?.slug).filter((s: unknown) => typeof s === 'string' && s))].slice(0, 10) as string[];
+    const rawForms = [...new Set(raw.map((g) => g?.naob_form).filter((s: unknown) => typeof s === 'string' && s))].slice(0, 10) as string[];
+    let currentRows: any[] = [];
+    if (rawSlugs.length && rawForms.length) {
+      const { data: rows, error: rowsError } = await supabase.rpc('d10_naob_current_glosses_v1', {
+        p_lemmas: rawForms, p_slugs: rawSlugs, p_gloss_type: null, p_with_link: false, p_limit: 100 });
+      if (rowsError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + rowsError.message);
+      currentRows = Array.isArray(rows) ? rows : [];
+    }
+    data.raw_sources = currentNaobRawSources(data.raw_sources, currentRows).raw_sources;
   }
 
   // D10 11.11.2026 (agreed): words NAOB names this expression a synonym of (synonym_candidate_queue: root word,

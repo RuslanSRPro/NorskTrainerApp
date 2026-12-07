@@ -197,9 +197,11 @@ export async function processLexeme(
     }
     // C-1207-01: same headword and part of speech is not yet the same article (two nouns may swap numbers): the
     // card's own stored definition must still be there. Not found -> undetermined: no forms from this page, problem.
+    // C-1207-04 (review of the chain): nothing of its own stored is undetermined too - an open question, the forms
+    // already published stay, no new forms from an unchecked article (was: published as before).
     const identity = compareNaobIdentity(
       { headword: lemma, pos_bases: [lexeme.pos], definition: binding.definition }, naobIdentityOf(html));
-    if (identity.verdict !== 'article_updated' && !identity.reasons.includes('no_own_signs_stored')) {
+    if (identity.verdict !== 'article_updated') {
       await recordIdentityRecheck(supabase, lexeme.id, 'bound_forms', binding.slug, identity.verdict,
         { reasons: identity.reasons }, null);
       return { ...base, status: 'naob_bound_article_identity_undetermined', detail: { slug: binding.slug, ...identity } };
@@ -365,11 +367,9 @@ export async function reconcileNaobDecisions(supabase: Supa, lexeme: { id: strin
     const stored = storedIdentityOfDecision(lemma, row);
     const here = candidates.find((c) => c.slug === row.slug);
     const now = compareNaobIdentity(stored, here?.identity ?? null);
-    if (now.verdict === 'article_updated' ||
-        (now.verdict === 'identity_undetermined' && now.reasons.includes('no_own_signs_stored') && here?.identity)) {
-      if (now.verdict === 'article_updated') {
-        await closeIdentityRecheck(supabase, lexeme.id, 'r9_decision', row.slug, { slug: row.slug, ...now });
-      }
+    // C-1207-04: only a positive identity keeps a decision; nothing of its own stored stays an open question (hold)
+    if (now.verdict === 'article_updated') {
+      await closeIdentityRecheck(supabase, lexeme.id, 'r9_decision', row.slug, { slug: row.slug, ...now });
       detail.push({ slug: row.slug, decision: row.decision, kept: true, ...now });
       continue;
     }

@@ -252,3 +252,30 @@ test('C-1207-01c: head word articles of any part of speech (content words first)
   assert.match(ai, /sameNaobExpression\(target\.expression_lemma, data\.lemma\)/);
   assert.match(ai, /currentGlosses\(null, proofSlugs, 'direct', false, 300\)/);
 });
+
+// ---------------------------------------------------------------- C-1207-04 (review of the chain)
+test('C-1207-04: a bound card with nothing of its own stored gets no new forms; the question stays open', async () => {
+  const db = fakeDb((name) => {
+    if (name === 'd10_naob_card_binding_v1') return { data: [{ slug: 'fare_2', definition: null }], error: null };
+    if (name === 'd10_publish_naob_forms_v1') return { data: 3, error: null };
+    return { data: null, error: null };
+  });
+  const r = await worker.processLexeme(db.client, { id: 'CARD', lemma: 'fare', pos: 'noun' }, site({ '/ordbok/fare_2': FARE_2 }) as any);
+  assert.equal(r.status, 'naob_bound_article_identity_undetermined');
+  assert.ok(!db.calls.some((c) => c.name === 'd10_publish_naob_forms_v1'));
+  assert.ok(!db.calls.some((c) => c.name === 'd10_close_naob_identity_recheck_v1'));
+  assert.equal(db.calls.find((c) => c.name === 'd10_record_naob_identity_recheck_v1').args.p_detail.reasons.includes('no_own_signs_stored'), true);
+});
+
+test('C-1207-04: an R9 decision with nothing of its own stored holds the division (no new card, no decision)', async () => {
+  const pages = { '/søk?q=fare': search([['fare_2', 'substantiv']]), '/ordbok/fare_2': FARE_2 };
+  const db = fakeDb((name) => {
+    if (name === 'd10_naob_homograph_decisions_v1') return { data: [{ slug: 'fare_2', decision: 'main_article', hgno: 2,
+      card_lexeme_id: 'MAIN', definition: null, evidence: {} }], error: null };
+    return { data: null, error: null };
+  });
+  const r = await worker.processSplit(db.client, { id: 'MAIN', lemma: 'fare', pos: 'noun' }, 'JOB', site(pages) as any);
+  assert.equal(r.status, 'naob_identity_recheck');
+  assert.ok(!db.calls.some((c) => c.name === 'd10_record_naob_homograph_v1'));
+  assert.ok(!db.calls.some((c) => c.name === 'd10_close_naob_identity_recheck_v1'));
+});

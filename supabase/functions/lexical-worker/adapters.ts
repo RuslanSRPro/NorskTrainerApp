@@ -33,15 +33,31 @@ export async function lookupSource(
     const query = check.query;
 
     // D10 07.11.2026 (D10_naob_family_v4): NAOB uttrykk of the head word's article.
-    if (check.source === 'NAOB' && check.naob_registered_expression?.slugs?.length) {
-      if (check.naob_registered_expression.proof_kind === 'usage') {
-        const proof=check.naob_registered_expression;
+    // C-1207-04 (decided 07.12.2026): the expression proof did not read all its candidate articles in this attempt. A
+    // positive registration of the live check still counts; anything else is an incomplete check (retried, then
+    // SOURCE_CHECK_INCOMPLETE) - a search known to be incomplete never answers "not in NAOB" (D73).
+    const proofState = check.naob_registered_expression as any;
+    if (check.source === 'NAOB' && proofState?.incomplete === true) {
+      const live = await checkNAOBLive(query, query, check.pos);
+      if (live.found && live.registered_entry && live.whole_unit_match) return normalizeSourceLookupResult(live);
+      return normalizeSourceLookupResult({
+        source: 'NAOB', checked: false, found: false, quality: 'not_checked',
+        registered_entry: false, whole_unit_match: false, component_match: false, usage_match: false, urls: [],
+        evidence_label: 'NAOB: candidate articles of the expression not all read in this attempt; check incomplete',
+        raw_preview: { check_incomplete: true, incomplete_reason: 'naob_proof_candidates_not_read',
+          read_slugs: proofState.read_slugs ?? [], unread_slugs: proofState.unread_slugs ?? [] },
+        pos_scope: posScope(null, [], null),
+      } as PosScopedLookup);
+    }
+    if (check.source === 'NAOB' && (check.naob_registered_expression as any)?.slugs?.length) {
+      if ((check.naob_registered_expression as any).proof_kind === 'usage') {
+        const proof=check.naob_registered_expression as any;
         return normalizeSourceLookupResult({source:'NAOB',checked:true,found:true,quality:'usage_example_match',
           registered_entry:false,whole_unit_match:true,component_match:false,usage_match:true,
           urls:proof.url?[proof.url]:[],evidence_label:'NAOB: exact expression in source example or citation (2 stars)',
           raw_preview:{usage_records:proof.usage_records??[],naob_slugs:proof.slugs},pos_scope:posScope(null,[],null)} as PosScopedLookup);
       }
-      const registered = check.naob_registered_expression;
+      const registered = check.naob_registered_expression as any;
       return normalizeSourceLookupResult({
         source: 'NAOB',
         checked: true,
