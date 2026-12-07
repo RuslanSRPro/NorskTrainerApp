@@ -51,3 +51,19 @@
 ## Проверка после выкладки
 Повторить 14 выражений (12 отказов + dra inn + holde seg inne): переводы, причины отказов (код + деталь), маршрут
 (`expression_id`, цепочки выражений), итоговый список проблемных; `generation_requests` в журнале у каждого отказа.
+
+## C-1206-07b (07.12.2026) — два пропуска, найденные пользователем после выкладки 996 (7838ad9)
+1. **Одиночный путь** (`processSingleCandidate`, вызов с одним `lexeme_id` / `expression_id`) не записывал запросы генерации
+   и выбрасывал при отказе только код. Утверждение «каждый отказ хранит переданное генератору» было верно только для
+   пакетного пути. Стало: каждый вызов генерации одиночного пути (Gemini, пара примера, повтор выражения, исправление
+   пары) записывается до отправки (`recordGeneration`); окончательный отказ — `AiRefusalError` с той же полной записью,
+   что у пакетного пути (`refusalEntry`, общий модуль `refusal-entry.ts`); текст сообщения прежний (код первым), HTTP-ответ
+   несёт запись в `errors[]`. Тест `c1206-07b-single-path`: по исходному тексту — каждый вызов генерации записан, старый
+   бросок кода убран, ответ отдаёт запись; построители — выполнением. Весь HTTP-путь не исполнялся (index.ts поднимает
+   сервер при импорте) — ограничение теста.
+2. **Скрипт 996 пропустил потребителей.** Сверка импортов (транзитивно) по изменённым модулям: `ai-enrichment-worker`,
+   `lexical-worker` и `lexin-example-translation-worker` (pos-sense-guard, review-protocol), `job-enrichment-batch-worker`
+   (ai-review-outcome, d10-review-decisions), `pipeline-supervisor`, `job-completion-auditor`, `get-job-status`,
+   `job-completion-report` (d10-review-decisions). Выложены в 996: первые и batch / supervisor / auditor; в 998 (997 остановился на проверке типов job-completion-report: у неё свой deno.json, проверка из её папки):
+   ai-enrichment-worker (одиночный путь), lexical-worker, lexin-example-translation-worker, get-job-status,
+   job-completion-report.

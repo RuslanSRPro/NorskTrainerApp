@@ -3184,3 +3184,11 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
   constants/reviewReasons.ts; миграция `20261206230000_d10_c1206_07_refusal_diagnostics_route_guard_v1`; тесты c1206-07
   (новый), c1119-02, expression-quality, expression-rewrite-v2; analysis-matrix/tools/c1206-07-route-test.
   decisions/C-1206-07-refusal-diagnostics-route-guard.md.
+
+## 07.12.2026 — C-1206-07b: одиночный путь ИИ с полной диагностикой отказа; все потребители общего кода (M263)
+- C-1206-07 выложен (996, 7838ad9): ai-enrichment-worker, job-enrichment-batch-worker, pipeline-supervisor,
+  job-completion-auditor, eas update. Пользователь нашёл: одиночный путь (`processSingleCandidate`) без записи запросов
+  генерации и с отказом-кодом; потребители `reviewGenerated` / общих списков не выложены. Стало: `refusal-entry.ts`
+  (общая запись отказа, `AiRefusalError`, `recordGeneration`), одиночный путь записывает каждый запрос и отдаёт запись;
+  998 выкладывает (997 остановился на deno check job-completion-report до выкладки) ai-enrichment-worker, lexical-worker, lexin-example-translation-worker, get-job-status,
+  job-completion-report. Тест c1206-07b-single-path (новый).

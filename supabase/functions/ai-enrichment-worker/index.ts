@@ -16,6 +16,7 @@ import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } f
 import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
 import { OPENAI_WORD_MODEL } from './openai-json.ts';
 import { AI_REVIEW_PROTOCOL_ERROR } from './review-protocol.ts';
+import { refusalEntry, AiRefusalError, recordGeneration } from './refusal-entry.ts';   // C-1206-07b
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
 import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
@@ -2626,17 +2627,9 @@ async function processCandidatesBatch(
         const qd: any = p.candidate.qualityDiagnostic ?? null;
         // C-1117-08: which unknown / unclassified Ordbokene label stood in the way of the main sense (problem list)
         const labelBlock = labelBlockOf(p.candidate, rejection);
-        errors.push({ id: p.candidate.id, error: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
-          ...(labelBlock ? { label_block: labelBlock } : {}),
-          // C-1117-30: an expression has no refusal record of its own - the diagnostic goes into the reviewer's reason line
-          ...(qd ? { review_reason: (p.candidate.kind === 'expression' && qd.sense_diagnostic
-              ? senseDiagnosticLine(String(qd.reason ?? ''), qd.sense_diagnostic) : String(qd.reason ?? '')).slice(0, 500),
-            ...(qd.sense_diagnostic ? { sense_diagnostic: qd.sense_diagnostic } : {}), review_checks: qd.checks ?? null,
-            approved_example: p.acceptedExample ?? null,
-            proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
-              example_nb: qd.approved_proposal?.answer?.example_nb ?? null } } : {}),
-          // C-1206-07: what was really sent to the generator (kept in the journal evidence, not in the error text)
-          generation_requests: p.candidate.generationRequests ?? [] });
+        // C-1206-07b: one refusal entry for the batch and the single-card path (refusalEntry)
+        errors.push(refusalEntry(p.candidate, reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
+          { labelBlock, approvedExample: p.acceptedExample ?? null }));
         // D10 15.10.2026: rejected after the retry -> the word is marked
         // "for review" (it does not stop the job; see migration 20261015150000).
         if (p.candidate.kind === 'lexeme' && typeof rejection === 'string' && REVIEW_RETRY_REASONS.has(rejection)) {
@@ -3258,6 +3251,7 @@ const EXAMPLE_ONLY_REASONS = new Set(['AI_REQUESTED_EXAMPLE_MISSING', 'AI_EXAMPL
   // C-1116-05: the review approved the translation, only the example part failed
   'AI_EXAMPLE_REVIEW_REJECTED']);
 
+// C-1206-07b: refusalEntry, AiRefusalError, recordGeneration - refusal-entry.ts (shared with the batch path)
 async function processSingleCandidate(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
@@ -3332,15 +3326,18 @@ async function processSingleCandidate(
       candidate.selectedContext = withKeptSense(candidate.selectedContext, [t.uk], t.en ? [t.en] : []);
     }
   }
-  const generated = await callGeminiSingle({
+  const firstRequest = {
     lemma: candidate.lemma,
     display_form: candidate.displayForm ?? candidate.lemma,
     pos: candidate.pos,
-    missing,
+    missing: [...missing],
     existing_english_translation: existingEnglishTranslation,
     authoritative_dictionary_context: candidate.selectedContext!,
     max_variants: maxVariantsForCandidate(candidate),
-  });
+  };
+  candidate.generationRequests = [];
+  recordGeneration(candidate, 0, firstRequest, false);   // C-1206-07b
+  const generated = await callGeminiSingle(firstRequest);
   // D10 27.10.2026: two-gender nouns, before the review
   let ai = withGenderConvention(candidate, missing, generated) ?? generated;
   // C-1117-31 (b, c): as in the batch path
@@ -3381,6 +3378,7 @@ async function processSingleCandidate(
         const request = [{ ref: 0, lemma: candidate.lemma, pos: candidate.pos, missing,
           authoritative_dictionary_context: candidate.selectedContext,
           previous_rejection: 'Repair only the example pair in the kept translation sense.' }];
+        recordGeneration(candidate, 1, request[0], true);   // C-1206-07b
         ai = (await (candidate.kind === 'expression' ? generateExpressions(request) : generateWordsOpenAI(request))).get(0);
         candidate.qualityReview = undefined;
         decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
@@ -3391,11 +3389,13 @@ async function processSingleCandidate(
     }
     if (!exampleSubsetSaved && candidate.kind === 'expression' && decisions.get(0) !== null && REVIEW_RETRY_REASONS.has(decisions.get(0) ?? '')) {
       candidate.qualityReview = undefined;
-      const retryAnswer = (await generateExpressions([{ ref: 0, lemma: candidate.lemma,
+      const retryRequest = { ref: 0, lemma: candidate.lemma,
         missing: fixedExample ? missing.filter(f => f !== 'example') : missing,
         ...(fixedExample ? { accepted_example: fixedExample } : {}),
         authoritative_dictionary_context: candidate.selectedContext,
-        previous_rejection: candidate.qualityDiagnostic ?? candidate.retryReason ?? decisions.get(0) }])).get(0);
+        previous_rejection: candidate.qualityDiagnostic ?? candidate.retryReason ?? decisions.get(0) };
+      recordGeneration(candidate, 1, retryRequest, true);   // C-1206-07b
+      const retryAnswer = (await generateExpressions([retryRequest])).get(0);
       ai = normalizeSenseAnswer(candidate.selectedContext!, missing,
         fixedExample ? withAcceptedExample(retryAnswer, fixedExample) : retryAnswer);
       decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
@@ -3405,9 +3405,11 @@ async function processSingleCandidate(
       if(fixedExample&&decisions.get(0)!==null&&examplePairRejected(decisions.get(0),candidate.qualityDiagnostic)) {
         fixedExample=undefined;
         candidate.qualityReview=undefined;
-        const corrected=(await generateExpressions([{ref:0,lemma:candidate.lemma,missing,
+        const pairRequest={ref:0,lemma:candidate.lemma,missing,
           authoritative_dictionary_context:candidate.selectedContext,
-          previous_rejection:'The fixed example pair failed joint review; repair the pair: '+rejectionReason(candidate.qualityDiagnostic)}])).get(0);
+          previous_rejection:'The fixed example pair failed joint review; repair the pair: '+rejectionReason(candidate.qualityDiagnostic)};
+        recordGeneration(candidate, 2, pairRequest, true);   // C-1206-07b
+        const corrected=(await generateExpressions([pairRequest])).get(0);
         ai=normalizeSenseAnswer(candidate.selectedContext!,missing,corrected);
         decisions=await reviewAll([{ref:0,lemma:candidate.lemma,pos:candidate.pos,context:candidate.selectedContext!,missing,answer:ai}],
           (_ref,evidence)=>{candidate.qualityReview=evidence;},(_ref,evidence)=>{candidate.qualityDiagnostic=evidence;},'openai');
@@ -3416,8 +3418,11 @@ async function processSingleCandidate(
     if (decisions.get(0) !== null) {
       // C-1117-08: the label that stood in the way of the main sense goes with the code (same key as the batch path)
       const labelBlock = labelBlockOf(candidate, decisions.get(0));
-      throw new Error((decisions.get(0) ?? 'AI_POS_SENSE_REVIEW_MISSING') +
-        (fixedExample ? ' ' + JSON.stringify({ approved_example: fixedExample }) : '') + (labelBlock ? ` {"label_block":"${labelBlock}"}` : ''));
+      const code = decisions.get(0) ?? 'AI_POS_SENSE_REVIEW_MISSING';
+      // C-1206-07b: the same full refusal entry as the batch path (reason, checks, proposal, generation requests)
+      throw new AiRefusalError(code +
+        (fixedExample ? ' ' + JSON.stringify({ approved_example: fixedExample }) : '') + (labelBlock ? ` {"label_block":"${labelBlock}"}` : ''),
+        refusalEntry(candidate, code, { labelBlock, approvedExample: fixedExample ?? null }));
     }
     // D10 27.10.2026 (agreed): never write the same translation as another
     // homograph card; the card is marked "for review"
@@ -3742,7 +3747,9 @@ serve(sourceHandler(async (req) => {
     });
   } catch (err) { throwIfSourceDeferred();
     return jsonResponse(
-      { ok: false, stage: 'unhandled_exception', error: safeStringify(err), stack: err instanceof Error ? err.stack : null },
+      { ok: false, stage: 'unhandled_exception', error: safeStringify(err), stack: err instanceof Error ? err.stack : null,
+        // C-1206-07b: a final refusal of the single-card path carries its full entry (same shape as the batch errors[])
+        ...(err instanceof AiRefusalError ? { errors: [err.entry] } : {}) },
       500,
     );
   }
