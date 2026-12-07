@@ -243,3 +243,12 @@ test('an undecided article that keeps a known article\'s identity is not a new c
   assert.deepEqual([problem.args.p_slug, problem.args.p_detail.resolution, problem.args.p_detail.known_decision_slug],
     ['fare_2', 'undecided_article_matches_known', 'fare_3']);
 });
+
+test('C-1207-01c: head word articles of any part of speech (content words first); spellings of the expression count', () => {
+  const proof = src('../lexical-worker/naob-expression-proof.ts');
+  assert.doesNotMatch(proof, /e\.headword===parent&&\['verb','adjektiv'\]/);
+  assert.match(proof, /const own = answer\.entries\.filter\(e => e\.headword === parent\);/);
+  const ai = src('../ai-enrichment-worker/index.ts');
+  assert.match(ai, /sameNaobExpression\(target\.expression_lemma, data\.lemma\)/);
+  assert.match(ai, /currentGlosses\(null, proofSlugs, 'direct', false, 300\)/);
+});

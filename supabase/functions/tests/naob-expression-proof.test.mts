@@ -85,3 +85,18 @@ test('found again: only this expression\'s rows on other addresses are marked, o
   assert.deepEqual(calls.map((c) => [c.name, c.args.p_found_slug, c.args.p_found_sha, c.args.p_forms]),
     [['d10_naob_supersede_expression_rows_v1', 'fare_1', 'sha1', ['fare feil', 'å fare feil']]]);
 });
+
+// C-1207-01c (query 1022): the explanation of «være blå for» stands in blå_1 as «være/bli blå for» - the same expression
+// by its spellings is the basis; another expression of that article is not
+test('a confirmed article\'s row of the same expression under another spelling becomes the explanation', async () => {
+  const q = await import('../ai-enrichment-worker/expression-quality.ts');
+  const row = { lemma: 'være blå for', raw_sources: { source: 'NAOB', source_type: 'uttrykk',
+    glosses: [{ type: 'reference', gloss: 'se blå', naob_form: 'være blå for', slug: 'være_1' }] },
+    naob_reference_glosses: [
+      { naob_slug: 'blå_1', anchor_id: '52840811', expression_lemma: 'være/bli blå for', gloss_text: 'prøve forgjeves på; bli forhindret i',
+        gloss_type: 'direct', context_label: null, via_proof: true },
+      { naob_slug: 'blå_1', anchor_id: '1', expression_lemma: 'slå gul og blå', gloss_text: 'slå hardt', gloss_type: 'direct', context_label: null },
+    ] };
+  assert.deepEqual(q.naobReferenceDefinitions(row).map((d: any) => [d.slug, d.gloss]),
+    [['blå_1', 'prøve forgjeves på; bli forhindret i']]);
+});

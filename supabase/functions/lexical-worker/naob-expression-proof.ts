@@ -87,13 +87,20 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
   // (fare_1) was never read. The stored addresses stay candidates (ranked first, orderNaobProofSlugs).
   // C-1207-01b: one NAOB search per head word per analysis - the answer of the first expression is reused by the others
   // of the same analysis (naobHeadWordAnswer); the choice of the article stays per expression (below).
+  // C-1207-01c (query 1021: «gå som på egg» is an uttrykk of the noun egg_1): every own article of a head word, any part
+  // of speech - the page still counts only with the expression's own anchored unit in a fresh snapshot. Was: verbs and
+  // adjectives only. Order, not a filter: nouns, verbs, adjectives of all head words first, then the other parts of
+  // speech (som, på ...), so the read limit (orderNaobProofSlugs) is not spent on function words.
+  const fromSearch: Array<{ slug: string; pos: string | null }> = [];
   for (const parent of expressionParentQueries(expression)) {
     const answer = await naobHeadWordAnswer(db, parent, job.created_at, parentSearch);
-    if(answer.direct&&answer.direct.headword===parent&&['verb','adjektiv'].includes(answer.direct.pos??'')) {slugs.add(parent);continue;}
-    const own=answer.entries.filter(e=>e.headword===parent&&['verb','adjektiv'].includes(e.pos??''));
-    const candidates=own.length?own:answer.entries.length<=4?answer.entries.filter(e=>['verb','adjektiv'].includes(e.pos??'')):[];
-    for(const entry of candidates) slugs.add(entry.slug);
+    if (answer.direct && answer.direct.headword === parent) { fromSearch.push({ slug: parent, pos: answer.direct.pos }); continue; }
+    const own = answer.entries.filter(e => e.headword === parent);
+    const candidates = own.length ? own : answer.entries.length <= 4 ? answer.entries : [];
+    for (const entry of candidates) fromSearch.push({ slug: entry.slug, pos: entry.pos });
   }
+  const contentPos = (pos: string | null) => /\b(substantiv|verb|adjektiv)\b/.test(pos ?? '');
+  for (const c of [...fromSearch.filter(c => contentPos(c.pos)), ...fromSearch.filter(c => !contentPos(c.pos))]) slugs.add(c.slug);
   // C-1204-04: no longer a failure; the most relevant candidates are read (see orderNaobProofSlugs)
   const ordered = orderNaobProofSlugs(slugs, knownSlugs, expression);
   if (ordered.skipped.length) console.warn('[naob-proof] candidates past the limit not read', expression, ordered.skipped);

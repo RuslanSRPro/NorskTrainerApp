@@ -8,7 +8,7 @@ import { usableExpressionCheck } from './source-check-state.ts';
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
-import { needsNaobReferenceGlosses, naobExpressionReferences, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
+import { needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
@@ -1610,8 +1610,29 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
         const link = links.find((l: any) => l.reference_slug === target.naob_slug);
         if (!link) continue;
         const anchored = link.reference_anchor_id && target.anchor_id === link.reference_anchor_id;
-        if (anchored || forms.has(String(target.expression_lemma ?? '').trim().toLowerCase())) {
+        // C-1207-01c: the same expression by its spellings (NAOB writes «være/bli blå for» for «være blå for"; query 1022:
+        // the link anchor 52840791 is not the anchor of the target row 52840811, the exact text did not match either)
+        if (anchored || forms.has(String(target.expression_lemma ?? '').trim().toLowerCase()) ||
+            sameNaobExpression(target.expression_lemma, data.lemma)) {
           naobReferenceGlosses.push({ ...target, via_link: { slug: link.reference_slug, anchor_id: link.reference_anchor_id ?? null } });
+        }
+      }
+    }
+    // C-1207-01c (query 1022): the articles that confirmed this expression in its own NAOB verification (records of
+    // the fresh proof: være_1, blå_1) hold its explanation under another spelling («være/bli blå for» in blå_1); the
+    // reads by text above compare the text exactly and missed it. Only current rows of those articles, only the same
+    // expression by its spellings (naobReferenceDefinitions checks again).
+    const naobProof = data.verification_evidence?.NAOB;
+    const proofSlugs = naobProof?.status === 'done' && naobProof?.whole_unit_match === true
+      ? [...new Set([...(Array.isArray(naobProof?.evidence?.raw_preview?.naob_slugs) ? naobProof.evidence.raw_preview.naob_slugs : []),
+          ...(Array.isArray(naobProof?.evidence?.raw_preview?.records) ? naobProof.evidence.raw_preview.records.map((r: any) => r?.slug) : [])]
+          .filter((s: unknown) => typeof s === 'string' && s))].slice(0, 4) as string[]
+      : [];
+    if (proofSlugs.length) {
+      const seen = new Set((naobReferenceGlosses as any[]).map((g) => `${g.naob_slug}|${g.anchor_id}`));
+      for (const g of await currentGlosses(null, proofSlugs, 'direct', false, 300)) {
+        if (!seen.has(`${g.naob_slug}|${g.anchor_id}`) && sameNaobExpression(g.expression_lemma, data.lemma)) {
+          naobReferenceGlosses.push({ ...g, via_proof: true });
         }
       }
     }

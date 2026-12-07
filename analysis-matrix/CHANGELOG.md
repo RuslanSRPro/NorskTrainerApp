@@ -3217,3 +3217,11 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
 - Миграция `20261207150000_d10_c1207_01b_naob_current_rows_listing_v1`; ai-enrichment-worker, lexical-worker
   (naob-expression-proof), naob-forms-worker; тесты c1207-01 (14), naob-expression-proof (6); SQL t4 / t5.
 - Тип `ParsedGloss` в naob-synonym-extractor (ошибка deno check, была и до C-1207-01; без изменения поведения).
+
+## 07.12.2026 — C-1207-01c: статьи головного слова любой части речи; написания выражения (M265)
+- Было: доказательство NAOB брало у головных слов только глаголы и прилагательные (gå som på egg в существительном egg_1
+  не допущен); чтения толкований для ИИ сравнивали текст точно (være blå for: толкование под «være/bli blå for» в blå_1
+  не дошло, ИИ получил no_definition).
+- Стало: любая часть речи (содержательные первыми, порядок, не фильтр); строки цели и статей собственного доказательства
+  засчитываются как то же выражение по написаниям. ai-enrichment-worker, lexical-worker; тесты c1207-01 (15),
+  naob-expression-proof (7). Выкладка 1023, без SQL.
