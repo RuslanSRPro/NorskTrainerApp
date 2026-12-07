@@ -91,6 +91,15 @@ type JobChainRow = {
 
 // D10 26.10.2026: completed_review = the job ended, some words are "for review"
 // C-1114-10: texts of the two-stage job view (job pill, job window)
+// C-1207-02: a job waiting behind an earlier analysis (queue D67) - not 0 %
+const QUEUE_UI={
+  pill:{ua:"черга",en:"queue",no:"kø"},
+  text:{
+    ua:(n:number)=>`У черзі: спершу завершиться попередній аналіз${n>1?` (попереду ${n})`:""}`,
+    en:(n:number)=>`Queued: the previous analysis finishes first${n>1?` (${n} ahead)`:""}`,
+    no:(n:number)=>`I kø: den forrige analysen fullføres først${n>1?` (${n} foran)`:""}`,
+  },
+};
 const STAGE_UI={
   short:{ua:"Етап",en:"Stage",no:"Trinn"},
   title:{ua:(n:number)=>`Етап ${n}`,en:(n:number)=>`Stage ${n}`,no:(n:number)=>`Trinn ${n}`},
@@ -579,6 +588,7 @@ export default function ReadingScreen() {
   const [jobChainRows,setJobChainRows]=useState<JobChainRow[]>([]);
   // C-1114-10: progress of the two-stage job (get-job-status progress.stage_progress)
   const [jobStage,setJobStage]=useState<any>(null);
+  const [jobQueue,setJobQueue]=useState<{ahead:number;running_since?:string|null}|null>(null); // C-1207-02
   const stage1RefreshedRef=useRef<string|null>(null);
   const [showJobModal,setShowJobModal]=useState(false);
   const overallPollRef=useRef<ReturnType<typeof setInterval>|null>(null);
@@ -854,6 +864,8 @@ export default function ReadingScreen() {
       }
 
       const progress=await getJobProgress(id);
+      // C-1207-02: waiting in the analysis queue (get-job-status progress.queue)
+      setJobQueue(progress?.queue?.waiting?{ahead:Number(progress.queue.ahead)||1,running_since:progress.queue.running_since??null}:null);
       const percent=Number(progress?.progress_percent??0);
       setJobPercent(Number.isFinite(percent)?percent:0);
       setJobPhase("processing");
@@ -895,6 +907,7 @@ export default function ReadingScreen() {
     setJobExampleReserves([]);
     setJobChainRows([]);
     setJobStage(null);
+    setJobQueue(null);
     stopOverallPolling();
     pollOverallProgress(id);
     overallPollRef.current=setInterval(()=>pollOverallProgress(id),OVERALL_POLL_MS);
@@ -1477,7 +1490,7 @@ export default function ReadingScreen() {
                   {jobPhase==="completed"||jobPhase==="completed_review"?"✅":jobPhase==="needs_review"?"⚠️":"⏳"}
                 </Text>
                 {jobPhase==="processing"?(
-                  <Text style={[s.jobPillText,{color:T.textSecondary}]}>{jobStage?.two_stage?`${STAGE_UI.short[lang]} ${jobStage.job_stage} · `:""}{jobPercent}%</Text>
+                  <Text style={[s.jobPillText,{color:T.textSecondary}]}>{jobQueue?`${QUEUE_UI.pill[lang]} · ${jobQueue.ahead}`:`${jobStage?.two_stage?`${STAGE_UI.short[lang]} ${jobStage.job_stage} · `:""}${jobPercent}%`}</Text>
                 ):null}
               </Pressable>
             ):null}
@@ -1860,8 +1873,8 @@ export default function ReadingScreen() {
               ):(
                 <>
                   <View style={[s.jobStatusBox,{backgroundColor:T.accentBg}]}>
-                    <Text style={s.jobStatusIcon}>⏳</Text>
-                    <Text style={[s.jobStatusText,{color:T.textPrimary}]}>{tr("job_processing")} {jobPercent}%</Text>
+                    <Text style={s.jobStatusIcon}>{jobQueue?"⏸":"⏳"}</Text>
+                    <Text style={[s.jobStatusText,{color:T.textPrimary}]}>{jobQueue?QUEUE_UI.text[lang](jobQueue.ahead):`${tr("job_processing")} ${jobPercent}%`}</Text>
                   </View>
                   {jobStage?.two_stage?(
                     <View style={[s.msgBox,{backgroundColor:T.cardAlt}]}>

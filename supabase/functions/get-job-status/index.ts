@@ -400,6 +400,28 @@ Deno.serve(
           console.warn("get-job-status: stage progress threw", stageThrow instanceof Error ? stageThrow.message : String(stageThrow));
         }
 
+        // C-1207-02 (07.12.2026): the analysis queue (D67, pipeline-supervisor MAX_ACTIVE_ANALYSIS_JOBS = 1) - a job behind
+        // an earlier one did not move and showed 0 % for minutes (query 1000: fe90ae4b waited 14 min behind 71f674b8).
+        // The same ordered list the supervisor takes its job from (get_active_pipeline_jobs): a job not first in it waits.
+        // Only the number of jobs ahead and the start of the running one are told (no ids of other jobs). Best effort: a
+        // read error leaves the answer as before. Not asked for a finished job.
+        if (!["completed", "needs_manual_review", "failed", "cancelled"].includes(String(job.status ?? ""))) {
+          try {
+            const { data: active, error: activeError } = await admin.rpc("get_active_pipeline_jobs", { p_limit: 200 });
+            if (activeError) console.warn("get-job-status: queue read failed", activeError.message);
+            else if (Array.isArray(active)) {
+              const position = active.findIndex((r: { id?: string }) => r?.id === jobId);
+              if (position > 0) {
+                (progress as Record<string, unknown>).queue = {
+                  waiting: true, ahead: position, running_since: active[0]?.created_at ?? null,
+                };
+              }
+            }
+          } catch (queueThrow) {
+            console.warn("get-job-status: queue read threw", queueThrow instanceof Error ? queueThrow.message : String(queueThrow));
+          }
+        }
+
         let chainProgress: unknown[] | undefined;
         if (includeChainProgress) {
           const { data, error } = await admin.rpc(
