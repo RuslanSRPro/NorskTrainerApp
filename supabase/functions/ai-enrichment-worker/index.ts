@@ -140,7 +140,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
-import { retireReasonOf, basisLostOf, AI_BASIS_LOST } from './retire-policy.ts';   // C-1201-07, C-1207-11
+import { retireReasonOf, basisLossOf, AI_BASIS_LOST } from './retire-policy.ts';   // C-1201-07, C-1207-11, C-1207-12
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
 // D10 27.10.2026 (agreed): two-gender nouns in AI examples
@@ -1314,7 +1314,8 @@ function rejectionReason(diagnostic: unknown): string {
   return String(reason ?? safeStringify(diagnostic)).slice(0, 500);
 }
 
-async function callGeminiBatch(items: BatchInputItem[]): Promise<Map<number, BatchOutputItem>> {
+// C-1207-12: exported for the handler-level test of what the generation request carries
+export async function callGeminiBatch(items: BatchInputItem[]): Promise<Map<number, BatchOutputItem>> {
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   // ФИКС (12.08.2026): тот же fallback-дефолт на дешёвую модель, что и в
   // callGeminiSingle выше — см. комментарий там.
@@ -2495,23 +2496,7 @@ async function processCandidatesBatch(
     }
     const fresh = (ref: number) => !kept.has(ref) && !out.has(ref);
 
-    const batchInput: BatchInputItem[] = chunk.map((p, idx) => ({
-      ref: idx,
-      lemma: p.candidate.lemma,
-      display_form: p.candidate.displayForm ?? p.candidate.lemma,
-      pos: p.candidate.pos,
-      missing: p.acceptedExample ? p.missing.filter(f => f !== 'example') : p.missing,
-      ...(p.acceptedExample ? { accepted_example: p.acceptedExample } : {}),
-      existing_english_translation: p.existingEnglishTranslation,
-      authoritative_dictionary_context: p.candidate.selectedContext!,
-      max_variants: maxVariantsForCandidate(p.candidate),
-      // D10 10.11.2026 (agreed): the retry of a WORD also gets the review's reason (hete II: twice
-      // «називатися» for 'varme opp', the retry was blind). Expressions get it below as before.
-      ...(attempt > 0 && (p.candidate.retryReason || p.candidate.qualityDiagnostic)
-        ? { previous_rejection: p.candidate.retryReason ?? rejectionReason(p.candidate.qualityDiagnostic) }
-        // C-1207-11: the first generation after the old translation failed today's review (G7) gets the reviewer's reason
-        : attempt === 0 && p.candidate.g7Old && g7FeedbackFor(p.candidate.g7Old) ? { previous_rejection: g7FeedbackFor(p.candidate.g7Old) } : {}),
-    }));
+    const batchInput: BatchInputItem[] = generationInputs(chunk, attempt);   // C-1207-12: exported, tested
 
     // C-1206-07: record what is sent, before the call (attempt 0: Gemini for all; a retry: OpenAI, expressions with
     // the expression generator). previous_rejection of an expression is added below exactly as it is sent.
@@ -2575,33 +2560,8 @@ async function processCandidatesBatch(
       return;
     }
 
-    // C-1207-11: a generated translation that a semantic review already refused for this card, basis and senses in this job
-    // is not reviewed again (the example and its highlights do not count): it gets the refusal it already has
-    const repeated = new Map<number, { code: string; evidence: unknown }>();
-    for (const [ref, p] of chunk.entries()) {
-      if (out.has(ref) || kept.get(ref) || p.candidate.kind !== 'expression' || !continuationEnabled(p.candidate, dryRun) ||
-          !byRef.get(ref) || !fresh(ref)) continue;
-      try {
-        const hit = await repeatedRefusal(store, p.candidate, p.missing, withCardTranslation(byRef.get(ref), p));
-        if (hit) repeated.set(ref, hit);
-      } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: refused-translation lookup failed', p.candidate.id, String(e)); }
-    }
-    let reviews = new Map<number, string | null>();
-    try {
-      reviews = await reviewAll(chunk.flatMap((p, ref) => out.has(ref) || repeated.has(ref) || kept.get(ref)?.row.status === 'reviewed' ? [] :
-        [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
-          context: p.candidate.selectedContext!, missing: p.missing, answer: withCardTranslation(byRef.get(ref), p),
-          ...(p.missing.includes('example') && p.candidate.genderRule
-            ? { gender_alternatives: genderAlternativeLabels(p.candidate.genderRule) } : {}) }]),
-        (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
-        (ref, evidence) => { chunk[ref].candidate.qualityDiagnostic = evidence; },
-        attempt > 0 ? 'openai' : 'gemini', { deadlineAt });
-    } catch (e) { throwIfSourceDeferred();
-      for (let ref = 0; ref < chunk.length; ref++) {
-        reviews.set(ref, String(e));
-      }
-    }
-    for (const [ref, r] of repeated) { reviews.set(ref, r.code); chunk[ref].candidate.qualityDiagnostic = r.evidence as any; }
+    // C-1207-11 / C-1207-12: a repeated refused translation gets its refusal without a review; the rest is reviewed
+    const reviews = await reviewGeneratedChunk(chunk, byRef, { out, kept, fresh, store, dryRun, attempt, deadlineAt });
     // C-1207-08: a kept accepted verdict is used without a new review; the continuation of the risky items is kept /
     // closed; every deferred item leaves this call (retryable, nothing written, never a refusal)
     for (const [ref, k] of kept) if (k.row.status === 'reviewed') {
@@ -2949,6 +2909,68 @@ async function processCandidatesBatch(
 
 // C-1116-09 (G7): the AI translations already on the card (exactly one uk and one en, written by AI).
 // C-1117-06: or two of each (rank 1 and 2), each row with its sense; returned in rank order.
+// C-1207-12: the generation request items of one chunk (runChunk), exported for the handler-level tests: the first
+// generation after a G7 refusal carries the reviewer's reason (previous_rejection), a retry the reason of its refusal.
+type GenerationItem = { candidate: EntityCandidate; missing: string[]; existingEnglishTranslation: string | null;
+  acceptedExample?: ReturnType<typeof acceptedExampleFields> };
+export function generationInputs(chunk: GenerationItem[], attempt: number): BatchInputItem[] {
+  return chunk.map((p, idx) => ({
+    ref: idx,
+    lemma: p.candidate.lemma,
+    display_form: p.candidate.displayForm ?? p.candidate.lemma,
+    pos: p.candidate.pos,
+    missing: p.acceptedExample ? p.missing.filter(f => f !== 'example') : p.missing,
+    ...(p.acceptedExample ? { accepted_example: p.acceptedExample } : {}),
+    existing_english_translation: p.existingEnglishTranslation,
+    authoritative_dictionary_context: p.candidate.selectedContext!,
+    max_variants: maxVariantsForCandidate(p.candidate),
+    // D10 10.11.2026 (agreed): the retry of a WORD also gets the review's reason (hete II: twice
+    // «називатися» for 'varme opp', the retry was blind). Expressions get it below as before.
+    ...(attempt > 0 && (p.candidate.retryReason || p.candidate.qualityDiagnostic)
+      ? { previous_rejection: p.candidate.retryReason ?? rejectionReason(p.candidate.qualityDiagnostic) }
+      // C-1207-11: the first generation after the old translation failed today's review (G7) gets the reviewer's reason
+      : attempt === 0 && p.candidate.g7Old && g7FeedbackFor(p.candidate.g7Old) ? { previous_rejection: g7FeedbackFor(p.candidate.g7Old) } : {}),
+  }));
+}
+
+// C-1207-12: the review step of one generated chunk (runChunk), exported for the handler-level tests. A generated
+// translation that a semantic review already refused for this card, basis and senses in this job is not reviewed again
+// (C-1207-11): it gets its refusal, no reviewer model is called; every other item goes to reviewAll as before.
+export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candidate: EntityCandidate }>,
+  byRef: Map<number, BatchOutputItem>,
+  o: { out: Set<number>; kept: Map<number, KeptReview>; fresh: (ref: number) => boolean; store: ContinuationStore;
+    dryRun: boolean; attempt: number; deadlineAt: number }): Promise<Map<number, string | null>> {
+  const { out, kept, fresh, store, dryRun, attempt, deadlineAt } = o;
+  // C-1207-11: a generated translation that a semantic review already refused for this card, basis and senses in this job
+  // is not reviewed again (the example and its highlights do not count): it gets the refusal it already has
+  const repeated = new Map<number, { code: string; evidence: unknown }>();
+  for (const [ref, p] of chunk.entries()) {
+    if (out.has(ref) || kept.get(ref) || p.candidate.kind !== 'expression' || !continuationEnabled(p.candidate, dryRun) ||
+        !byRef.get(ref) || !fresh(ref)) continue;
+    try {
+      const hit = await repeatedRefusal(store, p.candidate, p.missing, withCardTranslation(byRef.get(ref), p));
+      if (hit) repeated.set(ref, hit);
+    } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: refused-translation lookup failed', p.candidate.id, String(e)); }
+  }
+  let reviews = new Map<number, string | null>();
+  try {
+    reviews = await reviewAll(chunk.flatMap((p, ref) => out.has(ref) || repeated.has(ref) || kept.get(ref)?.row.status === 'reviewed' ? [] :
+      [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
+        context: p.candidate.selectedContext!, missing: p.missing, answer: withCardTranslation(byRef.get(ref), p),
+        ...(p.missing.includes('example') && p.candidate.genderRule
+          ? { gender_alternatives: genderAlternativeLabels(p.candidate.genderRule) } : {}) }]),
+      (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
+      (ref, evidence) => { chunk[ref].candidate.qualityDiagnostic = evidence; },
+      attempt > 0 ? 'openai' : 'gemini', { deadlineAt });
+  } catch (e) { throwIfSourceDeferred();
+    for (let ref = 0; ref < chunk.length; ref++) {
+      reviews.set(ref, String(e));
+    }
+  }
+  for (const [ref, r] of repeated) { reviews.set(ref, r.code); chunk[ref].candidate.qualityDiagnostic = r.evidence as any; }
+  return reviews;
+}
+
 async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
   const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   const { data, error } = await supabase.from('entity_translations')
@@ -3100,10 +3122,14 @@ export async function reviewExistingTranslations(
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
     if (c.kind !== 'expression' || g7Out.has(ref)) continue;
-    if (!basisLostOf(c, [...x.old.uk, ...x.old.en].map((r: any) => ({ evidence: r.enrichment_evidence ?? {} })))) continue;
+    // C-1207-12: by the IDENTITY of the basis of the old selected sense (NAOB node, Ordbøkene article, Lexin / Wiktionary
+    // entry), not by «any own explanation today»
+    const loss = basisLossOf(c, [...x.old.uk, ...x.old.en].map((r: any) => ({ evidence: r.enrichment_evidence ?? {} })));
+    if (!loss) continue;
     g7Out.add(ref);
-    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: `${AI_BASIS_LOST}: the old AI translation was confirmed against a ` +
-      'meaning basis that today\'s context does not have; nothing is reviewed, regenerated or retired, the existing content is kept' });
+    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: `${AI_BASIS_LOST}: ${loss.reason}: the old AI translation was confirmed ` +
+      `against a meaning basis [${loss.old.join(', ').slice(0, 200)}] that today's context does not carry ` +
+      `[${loss.today.join(', ').slice(0, 200)}]; nothing is reviewed, regenerated or retired, the existing content is kept` });
   }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;

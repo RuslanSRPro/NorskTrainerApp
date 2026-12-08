@@ -3277,3 +3277,10 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
   вызова модели; ссылка «jamfør» (узел без собственного текста) больше не второе значение.
 - Миграция `20261208190000_d10_c1207_11_naob_stale_revival_v1`; ai-enrichment-worker, lexical-worker; 22 теста.
   Решение: `decisions/C-1207-11-basis-loss-and-refusal-consistency.md`. Подготовлено, не выложено.
+
+## 08.12.2026 — C-1207-12: идентичность основания в AI_BASIS_LOST; тесты обработчика класса 2 (M275, D84)
+- AI_BASIS_LOST сравнивает идентичность основания выбранного значения (узел NAOB, статья Ordbøkene, статья Lexin /
+  Wiktionary), а не «есть ли сегодня любое толкование»: перенумерация и перенос узла допустимы, другая статья — потеря.
+- Класс 2: отказ G7 в реально отправленном запросе генерации; повтор отклонённого перевода с другим примером — отказ без
+  вызова модели; отказ только по примеру не блокирует (в т. ч. на настоящих функциях PostgreSQL).
+- ai-enrichment-worker (retire-policy.ts, index.ts); миграции нет. Решение: `decisions/C-1207-12-basis-identity-and-class2-proof.md`.

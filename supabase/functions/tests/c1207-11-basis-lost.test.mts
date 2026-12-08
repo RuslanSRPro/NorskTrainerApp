@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import { basisLostOf, contextHasBasis, evidenceHadBasis, retireReasonOf, G7_DOUBLE_REFUSAL }
   from '../ai-enrichment-worker/retire-policy.ts';
 
+// C-1207-12: the old context names its source (as expressionContext writes it): NAOB node 58063553
+const naobSource = { provider: 'NAOB', slug: 'fare_1', anchor_id: '58063553', context: null };
 const oldRows = [{ evidence: { review: { approved_proposal: { context: { basis: 'expression',
-  definitions: ['komme på avveie (i religiøs henseende); avvike fra den rette tro'] } } } } }];
+  definitions: ['komme på avveie (i religiøs henseende); avvike fra den rette tro'], sources: [naobSource] } } } } }];
 const noBasisContext = JSON.stringify({ basis: 'none', definitions: [], senses: [] });
-const basisContext = JSON.stringify({ basis: 'expression', definitions: ['komme på avveie'], senses: [] });
+const basisContext = JSON.stringify({ basis: 'expression', definitions: ['komme på avveie'], senses: [], sources: [naobSource] });
 const sensesContext = JSON.stringify({ basis: 'expression', definitions: [], senses: [{ ref: 'ordbokene:1:a', definition: 'x' }] });
 
 test('contextHasBasis: explanations or senses count, an empty context does not', () => {

@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { reviewExistingTranslations } from '../ai-enrichment-worker/index.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';
 
+const naobSource = { provider: 'NAOB', slug: 'fare_1', anchor_id: '58063553', context: null };   // C-1207-12: identity
 const oldEvidence = { review: { approved_proposal: { context: { basis: 'expression',
-  definitions: ['komme på avveie (i religiøs henseende)'] }, answer: {} } } };
+  definitions: ['komme på avveie (i religiøs henseende)'], sources: [naobSource] }, answer: {} } } };
 const row = (lang: string, translation: string) => ({ id: `r-${lang}`, language_code: lang, translation, source: 'ai_fallback',
   translation_type: 'expression_primary', translation_rank: 1, enrichment_evidence: oldEvidence });
 
@@ -59,6 +60,6 @@ test('AI_BASIS_LOST goes straight to problems: not retried as a transient failur
 });
 
 test('control: with a basis in today\'s context the guard does not fire (the review is attempted)', async () => {
-  const r = await run({ basis: 'expression', definitions: ['komme på avveie'], senses: [] });
+  const r = await run({ basis: 'expression', definitions: ['komme på avveie'], senses: [], sources: [{ ...naobSource, slug: 'fare_2' }] });
   assert.ok(!r.errors.some((e) => /AI_BASIS_LOST/.test(String(e.error))));
 });

@@ -27,10 +27,99 @@ export function evidenceHadBasis(evidence: unknown): boolean {
   const e: any = evidence;
   return contextHasBasis(e?.review?.approved_proposal?.context) || contextHasBasis(e?.review?.source);
 }
-/** The old content had a basis and today's context has none: the basis was lost, nothing is decided about the content. */
-export function basisLostOf(candidate: { selectedContext?: string | null; g7Old?: unknown }, oldRows?: unknown): boolean {
+// C-1207-12 (decided 08.12.2026): «any own explanation today» does not prove that it is the basis the old translation was
+// confirmed against (the NAOB problem began with exactly such a substitution of an article). The IDENTITY of the basis of
+// the old selected sense is compared, never its address, homograph number or text:
+//  - NAOB: the NAOB node (anchor_id) - a renumbered article (fare_1 -> fare_2) keeps its node, the slug may change
+//    (a confirmed transfer of the binding); without an anchor only the same slug proves it;
+//  - Ordbøkene: dictionary + article_id (stable across homograph numbering);
+//  - Lexin / Wiktionary: the entry (idiom: parent entry + idiom text), never the gloss;
+//  - a new wording of the same explanation is not a loss (no text is compared).
+// The old source present in today's context (as the basis or as a hint of another dictionary) = continuity established:
+// the review judges the old translation against today's basis. Another article / source, or a basis whose identity is
+// not recorded = continuity not established -> AI_BASIS_LOST with the old data kept.
+// Expression contexts only (basis 'expression'); a word context keeps the C-1207-11 rule (a basis at all).
+function contextObject(context: unknown): any {
+  let c: any = context;
+  if (typeof c === 'string') { try { c = JSON.parse(c); } catch { return null; } }
+  return c && typeof c === 'object' ? c : null;
+}
+const normText = (v: unknown) => String(v ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+/** The identity of one source record (an address of an explanation / sense / source): null = not identifiable. */
+export function basisIdentityKey(address: unknown): string | null {
+  const a: any = address;
+  if (!a || typeof a !== 'object') return null;
+  const provider = String(a.provider ?? a.source ?? '');
+  if (provider === 'NAOB') {
+    if (a.anchor_id != null && String(a.anchor_id).trim()) return `naob#${String(a.anchor_id).trim()}`;
+    return a.slug != null && String(a.slug).trim() ? `naob-slug#${String(a.slug).trim()}` : null;
+  }
+  if (provider === 'Ordbokene') {
+    const id = String(a.article_id ?? '').trim();
+    return /^\d+$/.test(id) ? `ordbokene:${String(a.dictionary ?? 'bm').toLowerCase()}#${id}` : null;
+  }
+  if (provider === 'Lexin' || provider === 'Wiktionary') {
+    const p = provider.toLowerCase();
+    if (a.kind === 'idiom') return a.parent_entry_id != null && normText(a.idiom_text)
+      ? `${p}-idiom#${String(a.parent_entry_id)}|${normText(a.idiom_text)}` : null;
+    return a.entry_id != null && String(a.entry_id).trim() ? `${p}#${String(a.entry_id).trim()}` : null;
+  }
+  return null;
+}
+type BasisIdentity = { expression: boolean; basis: Set<string>; anywhere: Set<string>; senses: Map<string, string | null> };
+/** The identities of a context: of its basis (senses, sources), of anything in it (basis + hints), per sense ref. */
+export function basisIdentity(context: unknown): BasisIdentity {
+  const c = contextObject(context);
+  const out: BasisIdentity = { expression: c?.basis === 'expression', basis: new Set(), anywhere: new Set(), senses: new Map() };
+  if (!c) return out;
+  const add = (set: Set<string>, address: unknown) => { const k = basisIdentityKey(address); if (k) set.add(k); return k; };
+  for (const s of Array.isArray(c.senses) ? c.senses : []) {
+    const k = add(out.basis, s?.address);
+    if (typeof s?.ref === 'string') out.senses.set(s.ref, k);
+  }
+  for (const src of Array.isArray(c.sources) ? c.sources : []) add(out.basis, src);
+  for (const k of out.basis) out.anywhere.add(k);
+  for (const h of Array.isArray(c.hint_definitions) ? c.hint_definitions : []) add(out.anywhere, h?.address);
+  return out;
+}
+function oldSenseRefs(evidence: any): string[] {
+  const answer = evidence?.review?.approved_proposal?.answer ?? {};
+  const refs = Array.isArray(answer.sense_refs) ? answer.sense_refs : evidence?.sense_ref ? [evidence.sense_ref] : [];
+  return refs.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0);
+}
+export type BasisLoss = { lost: boolean; reason: 'no_basis_today' | 'basis_unaddressed' | 'other_source' | null;
+  old: string[]; today: string[] };
+/** Whether the basis one old row was confirmed against is today's basis (by identity), see C-1207-12 above. */
+export function basisContinuity(evidence: unknown, todayContext: unknown): BasisLoss {
+  const e: any = evidence;
+  const oldContext = contextHasBasis(e?.review?.approved_proposal?.context) ? e.review.approved_proposal.context :
+    contextHasBasis(e?.review?.source) ? e.review.source : null;
+  const today = basisIdentity(todayContext);
+  const none: BasisLoss = { lost: false, reason: null, old: [], today: [...today.basis] };
+  if (!oldContext) return none;   // never had a basis: ordinary rules
+  if (!contextHasBasis(todayContext)) return { ...none, lost: true, reason: 'no_basis_today' };
+  const old = basisIdentity(oldContext);
+  if (!old.expression || !today.expression) return none;   // word contexts: C-1207-11 rule only
+  // the old SELECTED sense (the first sense of the old answer) when the old context names it; otherwise the old basis
+  const main = oldSenseRefs(e)[0];
+  const selected = main !== undefined && old.senses.has(main) ? [old.senses.get(main)].filter((k): k is string => !!k) :
+    main !== undefined && old.senses.size ? [] : [...old.basis];
+  if (!selected.length) return { ...none, lost: true, reason: 'basis_unaddressed' };
+  if (!selected.some((k) => today.anywhere.has(k))) return { ...none, lost: true, reason: 'other_source', old: selected };
+  return { ...none, old: selected };
+}
+/** The first old row whose basis is lost today (null = none): see basisContinuity. */
+export function basisLossOf(candidate: { selectedContext?: string | null; g7Old?: unknown }, oldRows?: unknown): BasisLoss | null {
   const rows = Array.isArray(oldRows) ? oldRows : ((candidate.g7Old as any)?.rows ?? []);
-  return rows.some((r: any) => evidenceHadBasis(r?.evidence)) && !contextHasBasis(candidate.selectedContext);
+  for (const r of rows) {
+    const loss = basisContinuity((r as any)?.evidence, candidate.selectedContext);
+    if (loss.lost) return loss;
+  }
+  return null;
+}
+/** The old content was confirmed against a basis that today's context does not carry (none, or another source). */
+export function basisLostOf(candidate: { selectedContext?: string | null; g7Old?: unknown }, oldRows?: unknown): boolean {
+  return basisLossOf(candidate, oldRows) !== null;
 }
 
 // C-1201-07: a decision about the card (D12 list), never a failure: an exception text, a missing review or an identity

@@ -13,7 +13,8 @@ const lifted = { naob_slug: 'fare_2', anchor_id: '58063553', expression_lemma: '
 const row = (glosses: unknown[]) => ({ id: '7a1081ef-f2fd-4ac1-b409-bb8d4312d319', lemma: 'fare feil',
   verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: false } },
   raw_sources: { source: 'NAOB', source_type: 'uttrykk', glosses: [] }, naob_reference_glosses: glosses });
-const oldRows = [{ evidence: { review: { approved_proposal: { context: { definitions: [lifted.gloss_text] } } } } }];
+// C-1207-12: the context the old translation was approved with (07.12): the same NAOB node, then under fare_1
+const oldRows = [{ evidence: { review: { approved_proposal: { context: JSON.parse(expressionContext(row([{ ...lifted, naob_slug: 'fare_1' }]))) } } } }];
 
 test('before the lift: no explanation reaches the context (the empty basis of 08.12)', () => {
   const ctx = expressionContext(row([]));
