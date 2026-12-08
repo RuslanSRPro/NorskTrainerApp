@@ -141,6 +141,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
 import { retireReasonOf, basisContinuityOf, basisFactRequests, AI_BASIS_LOST, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
+import { naobIdentityOf } from '../_shared/naob-article-identity.ts';   // C-1207-14
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
 // D10 27.10.2026 (agreed): two-gender nouns in AI examples
@@ -1529,7 +1530,8 @@ type EntityCandidate = {
   // C-1206-07: every generation request of this card in this call, as sent (one per attempt)
   generationRequests?: GenerationRequestRecord[];
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
-  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string; updated_at?: string | null }>; reason: string; code?: string };
+  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string; updated_at?: string | null;
+    translation_rank?: number | null }>; reason: string; code?: string };
   // C-1207-13: the NAOB article identities used for the basis comparison, and the proven continuity of the old basis
   basisFacts?: NaobBasisFacts;
   basisContinuity?: BasisContinuity;
@@ -2974,6 +2976,22 @@ export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candi
   return reviews;
 }
 
+// C-1207-14: a current NAOB publication without a recorded identity (published before 07.12, unchanged since): its
+// identity is derived from the cached page of exactly that publication (the database returned it only when its sha256
+// equals the publication's) with the publication's own function. The page itself is not kept in the facts.
+export function withSnapshotIdentities(facts: NaobBasisFacts): NaobBasisFacts {
+  const out: NaobBasisFacts = {};
+  for (const [k, v] of Object.entries(facts ?? {})) {
+    if (!v) continue;
+    const { cache_html, ...rest } = v as any;
+    if (!rest.identity && typeof cache_html === 'string' && cache_html) {
+      const identity = naobIdentityOf(cache_html);
+      out[k] = identity ? { ...rest, identity, identity_source: 'cache_snapshot' } : rest;
+    } else out[k] = rest.identity ? { ...rest, identity_source: 'recorded' } : rest;
+  }
+  return out;
+}
+
 async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
   const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   const { data, error } = await supabase.from('entity_translations')
@@ -3126,7 +3144,7 @@ export async function reviewExistingTranslations(
   // or content: the same native node / article / entry and the same explanation) - otherwise AI_BASIS_LOST. The NAOB
   // identities come from the database (d10_naob_basis_identity_v1); a failed read is a deferral, never a loss (D73).
   const oldRowsOf = (x: typeof eligible[number]) => [...x.old.uk, ...x.old.en].map((r: any) =>
-    ({ evidence: r.enrichment_evidence ?? {}, updated_at: r.updated_at ?? null }));
+    ({ evidence: r.enrichment_evidence ?? {}, updated_at: r.updated_at ?? null, translation_rank: r.translation_rank ?? null }));   // C-1207-14: each kept pair
   const factItems = new Map<string, { k: string; slug: string; at?: string }>();
   for (const x of eligible) if (x.p.candidate.kind === 'expression') {
     for (const it of basisFactRequests(oldRowsOf(x), x.p.candidate.selectedContext)) factItems.set(it.k, it);
@@ -3136,7 +3154,7 @@ export async function reviewExistingTranslations(
   if (factItems.size) {
     try {
       const { data, error } = await supabase.rpc('d10_naob_basis_identity_v1', { p_items: [...factItems.values()] });
-      if (error) factsFailed = error.message; else basisFacts = (data ?? {}) as NaobBasisFacts;
+      if (error) factsFailed = error.message; else basisFacts = withSnapshotIdentities((data ?? {}) as NaobBasisFacts);
     } catch (e) { throwIfSourceDeferred(); factsFailed = String(e); }
   }
   for (const [ref, x] of eligible.entries()) {
@@ -3288,7 +3306,8 @@ export async function reviewExistingTranslations(
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {},
-          translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null })),
+          translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null,
+          translation_rank: r.translation_rank ?? null })),
         reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
         // C-1201-07: the verdict code - only a real review verdict (not a missing review) may later retire the old content
         code: String(decisions.get(ref) ?? '') };

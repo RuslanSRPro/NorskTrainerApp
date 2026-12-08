@@ -5,7 +5,6 @@
 //    never a failure (exception, missing review, identity problem).
 // MEANING_UNKNOWN alone retires nothing (the AI does not know; old content that passes today's review stays).
 import { ENRICHMENT_REVIEW_CODES } from '../_shared/d10-review-decisions.ts';
-import { compareNaobIdentity } from '../_shared/naob-article-identity.ts';   // C-1207-13
 import { normalizeWord } from '../_shared/d10-naob-forms.ts';
 
 // C-1201-06: the refusal codes that say the word has no meaning of its own in this part of speech
@@ -79,24 +78,35 @@ export function basisIdentityKey(address: unknown): string | null {
   }
   return null;
 }
-type BasisRecord = { provider: string; address: any; text: string; key: string | null; hint: boolean };
+// C-1207-14: sense = the identity of the ADDRESSED sense (two senses of one article are two candidates even with the same
+// text; the sources of one single explanation are one sense - technical repeats of one record)
+type BasisRecord = { provider: string; address: any; text: string; key: string | null; hint: boolean; sense: string };
+function senseIdentity(key: string | null, address: any, fallback: string): string {
+  // a NAOB page is its own candidate (the same node under two addresses is not proven to be one record)
+  if (String(address?.provider ?? '') === 'NAOB') return `${key}|${String(address?.slug ?? '')}`;
+  if (fallback === 'single') return `${key}|single`;   // the sources of the ONE explanation of the context: one sense
+  const own = address?.position ?? address?.candidate_id ?? address?.sense_id ?? address?.sense_no ?? null;
+  return `${key}|${own != null ? String(own) : fallback}`;
+}
 /** The explanation records of a context: senses (address + explanation), a single explanation with its sources, hints. */
 export function basisRecords(context: unknown, withHints = true): BasisRecord[] {
   const c = contextObject(context);
   if (!c) return [];
   const out: BasisRecord[] = [];
-  const add = (address: any, text: unknown, hint: boolean) => {
+  const add = (address: any, text: unknown, hint: boolean, fallback: string) => {
     const t = typeof text === 'string' ? text.trim() : '';
     if (!address || typeof address !== 'object' || !t) return;
-    out.push({ provider: String(address.provider ?? address.source ?? ''), address, text: t, key: basisIdentityKey(address), hint });
+    const key = basisIdentityKey(address);
+    out.push({ provider: String(address.provider ?? address.source ?? ''), address, text: t, key, hint, sense: senseIdentity(key, address, fallback) });
   };
   const senses = Array.isArray(c.senses) ? c.senses : [];
-  if (senses.length) for (const s of senses) add(s?.address, s?.definition, false);
+  if (senses.length) senses.forEach((s: any, i: number) => add(s?.address, s?.definition, false, `ref:${s?.ref ?? i}`));
   else {
     const defs = (Array.isArray(c.definitions) ? c.definitions : []).filter((d: unknown) => typeof d === 'string' && d.trim());
-    if (defs.length === 1) for (const src of Array.isArray(c.sources) ? c.sources : []) add(src, defs[0], false);
+    if (defs.length === 1) for (const src of Array.isArray(c.sources) ? c.sources : []) add(src, defs[0], false, 'single');
   }
-  if (withHints) for (const h of Array.isArray(c.hint_definitions) ? c.hint_definitions : []) add(h?.address, h?.definition, true);
+  if (withHints) (Array.isArray(c.hint_definitions) ? c.hint_definitions : []).forEach((h: any, i: number) =>
+    add(h?.address, h?.definition, true, `hint:${i}`));
   return out;
 }
 function oldSenseRefs(evidence: any): string[] {
@@ -108,14 +118,18 @@ function oldContextOf(evidence: any): any {
   return contextHasBasis(evidence?.review?.approved_proposal?.context) ? evidence.review.approved_proposal.context :
     contextHasBasis(evidence?.review?.source) ? evidence.review.source : null;
 }
-/** The record of the old SELECTED sense (null = not determinable): the named sense, or the one explanation of the basis. */
-export function selectedOldRecord(evidence: unknown): BasisRecord | null {
+/** The record of the sense THIS old row renders (null = not determinable): its own sense_ref, the sense named at its rank
+ *  in the old answer (C-1207-14: every kept pair, not only the first), the only named sense, or the one explanation. */
+export function selectedOldRecord(evidence: unknown, rank?: number | null): BasisRecord | null {
   const e: any = evidence;
   const c = contextObject(oldContextOf(e));
   if (!c) return null;
   const senses = Array.isArray(c.senses) ? c.senses : [];
   if (senses.length) {
-    const main = oldSenseRefs(e)[0];
+    const refs = oldSenseRefs(e);
+    const own = typeof e?.sense_ref === 'string' && e.sense_ref.trim() ? e.sense_ref.trim() : undefined;
+    const r = Number(rank);
+    const main = own ?? (Number.isInteger(r) && r >= 1 && refs[r - 1] !== undefined ? refs[r - 1] : refs.length === 1 ? refs[0] : undefined);
     const s = main !== undefined ? senses.find((x: any) => x?.ref === main) : undefined;
     return s ? basisRecords({ senses: [s] }, false)[0] ?? null : null;
   }
@@ -128,15 +142,16 @@ export function approvedAt(evidence: unknown, rowUpdatedAt?: string | null): str
   const t = (evidence as any)?.review?.reviewed_at;
   return typeof t === 'string' && t ? t : rowUpdatedAt ?? null;
 }
-export type NaobBasisFacts = Record<string, { identity?: any; sha?: string; fetched_at?: string; native_anchors?: string[] } | undefined>;
+export type NaobBasisFacts = Record<string, { identity?: any; sha?: string; fetched_at?: string; native_anchors?: string[];
+  identity_source?: 'recorded' | 'cache_snapshot' } | undefined>;
 export const oldFactKey = (slug: string, at: string | null) => `old|${slug}|${at ?? ''}`;
 export const currentFactKey = (slug: string) => `cur|${slug}`;
-type OldRow = { evidence?: unknown; updated_at?: string | null };
+type OldRow = { evidence?: unknown; updated_at?: string | null; translation_rank?: number | null };
 /** The NAOB identities the comparison needs (d10_naob_basis_identity_v1 items): old addresses at approval, today's addresses. */
 export function basisFactRequests(rows: readonly OldRow[], todayContext: unknown): Array<{ k: string; slug: string; at?: string }> {
   const out = new Map<string, { k: string; slug: string; at?: string }>();
   for (const r of rows) {
-    const sel = selectedOldRecord(r?.evidence);
+    const sel = selectedOldRecord(r?.evidence, r?.translation_rank ?? null);
     if (sel?.provider !== 'NAOB' || !sel.address?.slug) continue;
     const at = approvedAt(r?.evidence, r?.updated_at ?? null);
     if (at) out.set(oldFactKey(sel.address.slug, at), { k: oldFactKey(sel.address.slug, at), slug: sel.address.slug, at });
@@ -153,7 +168,7 @@ export type BasisContinuity = { lost: boolean; mode: 'identity' | 'content' | nu
 const slugHeadword = (slug: string) => normalizeWord(String(slug).replace(/_\d+$/, ''));
 /** Whether the basis one old row was approved with is today's basis, proven by identity or by content (see above). */
 export function basisContinuity(evidence: unknown, todayContext: unknown, facts: NaobBasisFacts = {},
-  rowUpdatedAt: string | null = null): BasisContinuity {
+  rowUpdatedAt: string | null = null, rank: number | null = null): BasisContinuity {
   const e: any = evidence;
   const keep = (mode: 'identity' | 'content' | null, ev: Record<string, unknown> = {}): BasisContinuity => ({ lost: false, mode, reason: null, evidence: ev });
   const lose = (reason: BasisLossReason, ev: Record<string, unknown> = {}): BasisContinuity => ({ lost: true, mode: null, reason, evidence: ev });
@@ -161,8 +176,8 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
   if (!oldContext) return keep(null);   // never had a basis: ordinary rules
   if (!contextHasBasis(todayContext)) return lose('no_basis_today');
   if (contextObject(oldContext)?.basis !== 'expression' || contextObject(todayContext)?.basis !== 'expression') return keep(null);
-  const sel = selectedOldRecord(e);
-  if (!sel) return lose('selected_sense_unaddressed');
+  const sel = selectedOldRecord(e, rank);
+  if (!sel) return lose('selected_sense_unaddressed', { rank });
   const old = { provider: sel.provider, slug: sel.address?.slug ?? null, anchor_id: sel.address?.anchor_id ?? null,
     article_id: sel.address?.article_id ?? null, key: sel.key, explanation: sel.text };
   const today = basisRecords(todayContext);
@@ -183,28 +198,46 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
     const at = approvedAt(e, rowUpdatedAt);
     const oldFact = old.slug && at ? facts[oldFactKey(old.slug, at)] : undefined;
     const curOf = (r: BasisRecord) => facts[currentFactKey(String(r.address?.slug ?? ''))]!;
+    // C-1207-14: the identity path only with COMPLETE identities (headword and part of speech on both sides) that agree
+    // explicitly: the same headword, a shared part of speech, the node in both records of anchors. A general «one shared
+    // anchor» verdict is not enough. Incomplete -> the content path; a proven contradiction -> article_conflict.
+    const complete = (id: any) => !!normalizeWord(id?.headword) && Array.isArray(id?.pos_bases) && id.pos_bases.length > 0;
+    const posShared = (a: any, b: any) => a.pos_bases.some((p: string) => b.pos_bases.includes(p));
+    const contradicts = (a: any, b: any) => (!!normalizeWord(a?.headword) && !!normalizeWord(b?.headword) &&
+      normalizeWord(a.headword) !== normalizeWord(b.headword)) ||
+      (Array.isArray(a?.pos_bases) && a.pos_bases.length > 0 && Array.isArray(b?.pos_bases) && b.pos_bases.length > 0 && !posShared(a, b));
     let pool = verified;
-    if (oldFact?.identity) {
-      const compared = verified.map((r) => ({ r, cmp: compareNaobIdentity(oldFact.identity, curOf(r).identity) }));
-      const compatible = compared.filter((x) => x.cmp.verdict !== 'identity_incompatible');
-      if (!compatible.length) return lose('article_conflict', { old, old_identity_sha: oldFact.sha,
-        today: compared.map((x) => ({ ...show(x.r), verdict: x.cmp.verdict, reasons: x.cmp.reasons })) });
-      const proven = compatible.filter((x) => x.cmp.verdict === 'article_updated' &&
-        (oldFact.identity.anchors ?? []).map(String).includes(anchor));
+    const oldId = oldFact?.identity ?? null;
+    if (oldId) {
+      const compatible = verified.filter((r) => !contradicts(oldId, curOf(r).identity));
+      if (!compatible.length) return lose('article_conflict', { old, old_identity_sha: oldFact!.sha,
+        today: verified.map((r) => ({ ...show(r), headword: curOf(r).identity?.headword ?? null, pos_bases: curOf(r).identity?.pos_bases ?? null })) });
+      const proven = compatible.filter((r) => {
+        const cur = curOf(r).identity;
+        return complete(oldId) && complete(cur) && normalizeWord(oldId.headword) === normalizeWord(cur.headword) &&
+          posShared(oldId, cur) && (oldId.anchors ?? []).map(String).includes(anchor);
+      });
       if (proven.length) {
-        const pick = proven.length === 1 ? proven : proven.filter((x) => same(x.r));
-        if (pick.length === 1) return keep('identity', { provider: 'NAOB', old, old_identity_sha: oldFact.sha,
-          today: { ...show(pick[0].r), identity_sha: curOf(pick[0].r).sha }, verdict: pick[0].cmp.verdict, reasons: pick[0].cmp.reasons });
-        return lose('ambiguous_candidates', { old, today: proven.map((x) => show(x.r)) });
+        const pick = proven.length === 1 ? proven : proven.filter(same);
+        const senses = new Set(pick.map((r) => r.sense));
+        if (pick.length && senses.size === 1) return keep('identity', { provider: 'NAOB', old, old_identity_sha: oldFact!.sha,
+          today: { ...show(pick[0]), identity_sha: curOf(pick[0]).sha, identity_source: curOf(pick[0]).identity_source ?? 'recorded' },
+          checks: ['headword', 'part_of_speech', 'node_in_both_identities', 'native_node'] });
+        return lose('ambiguous_candidates', { old, today: proven.map(show) });
       }
-      pool = compatible.map((x) => x.r);   // undetermined: the content path below
-    } else {
-      pool = verified.filter((r) => normalizeWord(curOf(r).identity?.headword) === slugHeadword(String(old.slug ?? '')));
-      if (!pool.length) return lose('article_headword_differs', { old, today: verified.map((r) => ({ ...show(r), headword: curOf(r).identity?.headword })) });
+      pool = compatible;   // incomplete / not positively the same article: the content path below
     }
-    const matches = pool.filter(same);
+    // content path: today's identity must be complete enough to show the headword of the old address (and of the old
+    // identity when it has one)
+    pool = pool.filter((r) => {
+      const head = normalizeWord(curOf(r).identity?.headword);
+      return !!head && head === slugHeadword(String(old.slug ?? '')) && (!normalizeWord(oldId?.headword) || head === normalizeWord(oldId.headword));
+    });
+    if (!pool.length) return lose('article_headword_differs', { old, today: verified.map((r) => ({ ...show(r), headword: curOf(r).identity?.headword ?? null })) });
+    const matched = pool.filter(same);
+    const matches = [...new Map(matched.map((r) => [r.sense, r])).values()];   // technical repeats of one record once
     if (matches.length === 1) return keep('content', { provider: 'NAOB', old, old_identity: oldFact?.identity ? 'undetermined' : 'not_recorded',
-      today: { ...show(matches[0]), identity_sha: curOf(matches[0]).sha } });
+      today: { ...show(matches[0]), identity_sha: curOf(matches[0]).sha, identity_source: curOf(matches[0]).identity_source ?? 'recorded' } });
     return matches.length > 1 ? lose('ambiguous_candidates', { old, today: matches.map(show) })
       : lose('explanation_differs', { old, today: pool.map(show) });
   }
@@ -212,8 +245,10 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
   if (!sel.key) return lose('selected_sense_unaddressed', { old });
   const candidates = today.filter((r) => r.key === sel.key);
   if (!candidates.length) return lose('other_source', { old });
-  const texts = new Set(candidates.filter(same).map((r) => comparableExplanation(r.text)));
-  if (texts.size === 1) return keep('content', { provider: sel.provider, old, today: show(candidates.find(same)!) });
+  // C-1207-14: two addressed senses with the same explanation are two candidates (ambiguous), not one text
+  const matched = [...new Map(candidates.filter(same).map((r) => [r.sense, r])).values()];
+  if (matched.length === 1) return keep('content', { provider: sel.provider, old, today: show(matched[0]) });
+  if (matched.length > 1) return lose('ambiguous_candidates', { old, today: matched.map(show) });
   return lose('explanation_differs', { old, today: candidates.map(show) });
 }
 /** The continuity of the old rows: the first row whose basis is lost, otherwise the first proven one (or null). */
@@ -223,7 +258,7 @@ export function basisContinuityOf(candidate: { selectedContext?: string | null; 
   const f = facts ?? candidate.basisFacts ?? {};
   let proven: BasisContinuity | null = null;
   for (const r of rows) {
-    const c = basisContinuity(r?.evidence, candidate.selectedContext, f, r?.updated_at ?? null);
+    const c = basisContinuity(r?.evidence, candidate.selectedContext, f, r?.updated_at ?? null, r?.translation_rank ?? null);
     if (c.lost) return c;
     if (!proven && c.mode) proven = c;
   }

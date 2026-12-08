@@ -3291,3 +3291,9 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
   Wiktionary — только по содержанию. Не доказано — AI_BASIS_LOST, своя причина отчёта ai_basis_continuity.
 - Миграция `20261208210000_d10_c1207_13_basis_continuity_v1`; ai-enrichment-worker; constants/reviewReasons.ts (со сборкой
   приложения). Решение: `decisions/C-1207-13-verified-basis-continuity.md`.
+
+## 08.12.2026 — C-1207-14: три разрыва C-1207-13; идентичность по снимку публикации (M277, D86)
+- Каждая пара по своему значению; кандидаты по адресованным значениям; путь идентичности NAOB только с полными
+  идентичностями; публикация без записанной идентичности — по кэшированной странице этой публикации.
+- Миграция `20261208230000_d10_c1207_14_basis_identity_snapshot_v1`; ai-enrichment-worker. Решение:
+  `decisions/C-1207-14-basis-gaps.md`.
