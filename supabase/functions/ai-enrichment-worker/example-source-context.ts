@@ -1,7 +1,34 @@
 import { parseNaobArticle } from '../_shared/d10-naob-forms.ts';
 import { examplePattern, ordbokeneMorphology, type SourceMorphology } from './example-target.ts';
 
-type Item = { candidate: { lemma: string; pos: string | null; selectedContext?: string }; missing: string[] };
+type Item = { candidate: { id?: string; lemma: string; pos: string | null; selectedContext?: string }; missing: string[] };
+const lower = (s: unknown) => String(s ?? '').normalize('NFC').toLocaleLowerCase('nb-NO').trim();
+// C-1207-06 (D, decided 07.12.2026): the forms of an expression component with a confirmed identity - a root card bound
+// through a NAOB / Ordbøkene parent article, its forms published from its own Ordbøkene article
+// (d10_expression_component_forms_v1). Only a root whose lemma is a word of the expression; one candidate (or exactly
+// one verb among several), otherwise none. A read failure or no candidate keeps the previous result.
+export function componentMorphology(lemma: string, rows: any[]): SourceMorphology | null {
+  const words = new Set(examplePattern(lemma, true).filter(p => p.kind === 'fixed').flatMap(p => p.forms));
+  const byRoot = new Map<string, any[]>();
+  for (const r of rows) if (words.has(lower(r?.lemma))) byRoot.set(String(r.root_lexeme_id), [...(byRoot.get(String(r.root_lexeme_id)) ?? []), r]);
+  let roots = [...byRoot.values()];
+  if (roots.length > 1) {
+    const verbs = roots.filter(list => list[0]?.pos === 'verb');
+    roots = verbs.length === 1 ? verbs : [];
+  }
+  if (roots.length !== 1) return null;
+  const list = roots[0];
+  const forms = list.flatMap((r: any) => [...(r.primary_values ?? []), ...(r.alternative_values ?? [])]
+    .filter((v: unknown) => typeof v === 'string' && v.trim()).map((value: string) => ({ value, form_key: String(r.form_key) })));
+  if (!forms.length) return null;
+  const keys = new Set(forms.map((f: any) => f.form_key));
+  const pos = String(list[0].pos);
+  const required = pos === 'verb' ? ['infinitive','present','preterite','past_participle','imperative']
+    : pos === 'noun' ? ['noun_singular_indefinite','noun_singular_definite','noun_plural_indefinite','noun_plural_definite'] : [];
+  return { status: 'available', lemma: lower(list[0].lemma), pos, source: 'Ordbokene', article_id: String(list[0].article_id),
+    url: `https://ord.uib.no/bm/article/${list[0].article_id}.json`, forms,
+    complete: required.length > 0 && required.every(k => keys.has(k)), via: 'expression_root' } as SourceMorphology;
+}
 // Batched reads of source caches only. A lexeme_id, a saved card form or old AI approval is never required.
 export async function attachExampleSourceContext(client: any, items: Item[]): Promise<void> {
   const prepared = items.filter(i => i.missing.includes('example') && i.candidate.selectedContext).map(i => {
@@ -35,6 +62,13 @@ export async function attachExampleSourceContext(client: any, items: Item[]): Pr
   if (!prepared.length) return;
   const ids = [...new Set(prepared.flatMap(i => i.ids))];
   const urls = [...new Set(prepared.flatMap(i => i.urls))];
+  // C-1207-06 (D): component forms of the expressions in this batch (one call)
+  const expressionIds = [...new Set(prepared.filter(i => i.candidate.pos === 'expression' && typeof i.candidate.id === 'string')
+    .map(i => i.candidate.id as string))];
+  const componentForms = expressionIds.length
+    ? await client.rpc('d10_expression_component_forms_v1', { p_expression_ids: expressionIds.slice(0, 200) })
+    : { data: [], error: null };
+  if (componentForms.error) console.warn('example-source-context: component forms read failed', String(componentForms.error?.message ?? componentForms.error));
   const [bm, naob] = await Promise.all([
     ids.length ? client.from('ordbokene_article_cache').select('article_id,payload,fetched_at').eq('dictionary_code','bm').in('article_id',ids)
       : { data: [], error: null },
@@ -65,6 +99,12 @@ export async function attachExampleSourceContext(client: any, items: Item[]): Pr
       });
       if (matching.length === 1) morphology=matching[0];
       else if (matching.length > 1) morphology={status:'unavailable',lemma:item.head,pos,reason:'source_identity_ambiguous'};
+    }
+    // C-1207-06 (D): no forms from the basis articles -> the forms of the component with a confirmed root identity
+    if (morphology.status !== 'available' && item.candidate.pos === 'expression' && !componentForms.error) {
+      const own = (componentForms.data ?? []).filter((r: any) => String(r.expression_id) === item.candidate.id);
+      const component = componentMorphology(item.candidate.lemma, own);
+      if (component) morphology = component;
     }
     item.candidate.selectedContext = JSON.stringify({ ...item.context, example_pattern: examplePattern(item.candidate.lemma,item.candidate.pos==='expression'),
       example_morphology: morphology });

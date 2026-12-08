@@ -1,6 +1,8 @@
-import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, targetHighlightError, EXAMPLE_TARGET_RULE } from './example-target.ts';
+import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+// C-1207-06 (A): one verdict per translation pair
+import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
 import { proposalHighlights, highlightReview } from '../_shared/example-highlights.ts';
 import { basePos } from '../_shared/part-of-speech.ts';
@@ -966,6 +968,7 @@ example_supported false, and say which sense the example shows. Do not judge the
     : '';
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
 ${TRANSLATION_QUALITY_RULE}
+${TRANSLATION_PAIRS_RULE}
 highlight_scope.explicit_slots lists every explicit object/complement placeholder of the input lemma.
 An empty list means that extra complements and subordinate clauses are outside the highlighted target in both languages.
 For proposed examples, verify example_highlights_nb and example_highlights_uk independently:
@@ -975,6 +978,7 @@ need separate fragments; a target word repeated right next to itself (an intensi
 is validly highlighted as ONE fragment covering the repetition; do not include unrelated intervening objects or highlight an entire sentence
 when only a smaller expression is the target. Reject wrong, incomplete or unsupported highlights.
 ${HIGHLIGHT_RULE}
+${HIGHLIGHT_SPLIT_RULE}
 ${EXAMPLE_TARGET_RULE}
 An empty Ukrainian array is valid ONLY when the natural translation has no overt counterpart
 (for example a present-tense copula omitted in Ukrainian). Do not force an unnatural translation
@@ -1027,7 +1031,7 @@ wrong (translation_supported false, the reason names the dictionary form), unles
 in that form. In the Ukrainian example translation every adjective must agree with its noun in gender, number and case;
 a wrong ending («просторій одяг») makes the translation wrong (example_supported false, the reason names the error).
 Return a JSON array with exactly one {ref, lemma, pos, translation_supported: boolean,
-example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, language_pair_supported: boolean, supported: boolean, reason: string} per input, preserving ref, lemma and pos exactly.
+example_supported: boolean, target_realized: boolean, form_supported: boolean, highlights_supported: boolean, highlights_nb: boolean, highlights_uk: boolean, language_pair_supported: boolean, supported: boolean, reason: string, translation_pairs} per input, preserving ref, lemma and pos exactly.
 translation_supported: every requested translation is correct for the attested sense (judge it without the example).
 True when neither translation_ua nor translation_en is requested; never demand an unrequested translation.
 highlights_supported: both highlight arrays correctly mark the target in the fixed example texts.
@@ -1049,7 +1053,8 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
-      ...translationQualityProperties('openai') }) } }), 'word_review');
+      highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
+      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review');
     parsed = result?.items;
   } else {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -1064,9 +1069,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
                 pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
                 example_supported: { type: 'BOOLEAN' }, language_pair_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
-                ...translationQualityProperties('gemini'),
-              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'language_pair_supported', 'supported', 'reason',
-                ...Object.keys(translationQualityProperties('gemini'))],
+                highlights_nb: { type: 'BOOLEAN' }, highlights_uk: { type: 'BOOLEAN' },
+                ...translationQualityProperties('gemini'), ...translationPairsProperties('gemini'),
+              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'highlights_nb', 'highlights_uk', 'language_pair_supported', 'supported', 'reason',
+                ...Object.keys(translationQualityProperties('gemini')), ...Object.keys(translationPairsProperties('gemini'))],
             },
           },
         } }),
@@ -1088,14 +1094,25 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     }
   }
   if (!Array.isArray(parsed)) throw new Error('AI_REVIEW_SCHEMA_INVALID: expected verdict array');
-  const verdicts = parsed.map((row: any) => {
-    const input = inputs.find(input => input.ref === row?.ref);
-    if (!input) return row;
+  const verdicts = parsed.map((raw: any) => {
+    const input = inputs.find(input => input.ref === raw?.ref);
+    if (!input) return raw;
+    // C-1207-06 (A): the pair verdicts decide the translations (see expression-ai): a failed later pair is dropped and
+    // attributed to itself, the first pair failed or an incomplete pair list refuses the translation
+    const pairs = translationPairsResult(input, raw);
+    const pairRefusal = pairsRefusal(pairs);
+    const trimmed = pairRefusal === null && pairs.dropped.length > 0 && pairs.first !== null;
+    const row = trimmed ? { ...raw, uk_scope_supported: pairs.first!.uk_supported, uk_well_formed: pairs.first!.uk_well_formed,
+      en_scope_supported: pairs.first!.en_supported, same_selected_sense: pairs.first!.same_sense, translation_supported: true,
+      supported: raw.example_supported !== false } : raw;
     const quality = translationQualityResult(input, row);
-    return { ...row, translation_quality: quality, translation_supported: row.translation_supported === true && quality.uk && quality.en,
+    const translationOk = row.translation_supported === true && quality.uk && quality.en && pairRefusal === null;
+    return { ...row, translation_quality: pairRefusal ? { ...quality, uk: false, en: false, reason: [quality.reason, pairRefusal].filter(Boolean).join(' ') } : quality,
+      translation_supported: translationOk,
       language_pair_supported: row.language_pair_supported !== false && quality.pair,
-      supported: row.supported === true && quality.uk && quality.en,
-      reason: [row.reason, quality.reason].filter(Boolean).join(' ') };
+      supported: row.supported === true && quality.uk && quality.en && pairRefusal === null,
+      reason: [row.reason, quality.reason, pairRefusal ?? ''].filter(Boolean).join(' '),
+      translation_pairs_result: pairs, translation_pairs_trimmed: trimmed };
   });
   const decisions = reviewDecisions(inputs, verdicts);
   for (const input of inputs) {
@@ -1132,17 +1149,23 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
     }
     if (decisions.get(input.ref) === null) {
       const row = verdicts.find((x: any) => x.ref === input.ref);
+      // C-1207-06 (D): Norwegian geometry by code when provable, Ukrainian by the model
+      const hl = highlightDecision(input, { nb: row.highlights_nb, uk: row.highlights_uk, all: row.highlights_supported });
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
         provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: acceptedReviewReason(row.reason),
         translation_quality: row.translation_quality,
         ...(JSON.parse(input.context).kept_english_translation || JSON.parse(input.context).kept_ukrainian_translation
           ? { language_pair_supported: row.language_pair_supported === true } : {}),
         example_target:exampleTargetEvidence(input),
-        highlight_review: highlightReview(input.answer, targetHighlightError(input) ? false : row.highlights_supported,
-          { code_error: targetHighlightError(input), model_verdict: row.highlights_supported, model_reason: row.reason }),
+        highlight_review: highlightReview(input.answer, hl.supported,
+          { code_error: hl.checks.code_error, model_verdict: row.highlights_supported, model_reason: row.reason }),
+        highlight_checks: hl.checks,
+        // C-1207-06 (A): a dropped later pair leaves the approved proposal with the accepted pairs only
+        ...(row.translation_pairs_trimmed === true ? { dropped_translations: row.translation_pairs_result.dropped } : {}),
         reviewed_at: new Date().toISOString(),
         approved_proposal: {context: JSON.parse(input.context), missing: [...input.missing],
-          answer: JSON.parse(JSON.stringify(input.answer))} });
+          answer: JSON.parse(JSON.stringify(row.translation_pairs_trimmed === true
+            ? trimAnswerToPairs(input.answer, row.translation_pairs_result.accepted) : input.answer))} });
     }
   }
   return decisions;

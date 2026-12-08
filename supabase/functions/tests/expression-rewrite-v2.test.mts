@@ -13,7 +13,7 @@ test('each quality dimension must be true; identity and missing verdict fail clo
  const context=expressionContext(row);
  const input={ref:0,lemma:row.lemma,pos:'expression',context,missing:['translation_ua'],answer:{translation_ua:['витратити значну суму']}};
  const good={ref:0,lemma:row.lemma,meaning_uk:true,meaning_en:true,natural_uk:true,example_sense:true,example_translation:true,highlights:true,reason:'Fits definition',
-   uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,same_selected_sense:true,quality_reason:''};
+   uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,same_selected_sense:true,quality_reason:'', translation_pairs:[{index:0,sense_ref:'',uk_supported:true,uk_well_formed:true,en_supported:true,same_sense:true,reason:''}] /* C-1207-06: the reviewer's pair verdict */};
  try{
   globalThis.fetch=async()=>new Response(JSON.stringify({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({items:[{...good,reason:''}]})}]}]}));
   assert.equal((await reviewExpressions([input])).get(0),null,'all checks passing needs no rejection reason');

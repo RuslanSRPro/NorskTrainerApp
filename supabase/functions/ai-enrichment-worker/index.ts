@@ -3,6 +3,8 @@ import { reviewRefusalDetail } from './review-refusal-detail.ts';
 import { latestExpressionCheck } from './expression-source-check.ts';
 import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview, highlightScopeEvidence } from './example-target.ts';
+// C-1207-06 (A): a write uses only the translation pairs the review accepted
+import { acceptedTranslations } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
@@ -39,8 +41,11 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
   if (!inputs.length) return accepted;
   const trace = new Map<number, Record<string, unknown>>(inputs.map(i => [i.ref, { at: new Date().toISOString() }]));
   const note = (ref: number, key: string, value: unknown) => { const t = trace.get(ref); if (t) t[key] = value; };
+  // C-1207-06 (D): a refused repair keeps the reviewer's own reason and the highlight checks (was: decision code only)
   const reviewNote = (decision: unknown, review: any) => ({
     decision: typeof decision === 'string' ? decision.slice(0, 300) : decision === null ? 'accepted' : null,
+    review_reason: typeof review?.reason === 'string' ? review.reason.slice(0, 600) : null,
+    highlight_checks: review?.highlight_checks ?? null,
     highlight: review?.highlight_review ? { status: review.highlight_review.status, reason: review.highlight_review.reason,
       diagnostic: review.highlight_review.diagnostic ?? null } : null });
   try {
@@ -50,7 +55,7 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
       note(input.ref, 'literal', { skipped: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200) }); }
     if(structural.length) {
       const evidence=new Map<number,any>();
-      const decisions=await reviewAll(structural,(ref,review)=>evidence.set(ref,review),undefined,'openai');
+      const decisions=await reviewAll(structural,(ref,review)=>evidence.set(ref,review),(ref,review)=>evidence.set(ref,review),'openai');
       for(const input of structural)if(decisions.get(input.ref)===null&&evidence.get(input.ref)?.highlight_review?.status==='accepted')
         accepted.set(input.ref,{answer:input.answer,review:evidence.get(input.ref)});
         else note(input.ref, 'literal', { proposed_nb: input.answer?.example_highlights_nb ?? null,
@@ -75,7 +80,7 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
           proposal: repairs.get(input.ref) ?? null }); }
     }
     const evidence = new Map<number, any>();
-    const decisions = await reviewAll(proposed, (ref, review) => evidence.set(ref, review), undefined, 'openai');
+    const decisions = await reviewAll(proposed, (ref, review) => evidence.set(ref, review), (ref, review) => evidence.set(ref, review), 'openai');
     for (const input of proposed) {
       const review = evidence.get(input.ref);
       if (decisions.get(input.ref) === null && review?.highlight_review?.status === 'accepted') {
@@ -1933,9 +1938,11 @@ async function writeAiResult(
   missing: string[],
   needsReview: string[],
   existingEnglishTranslation: string | null,
-  ai: { translation_ua?: unknown; translation_en?: unknown; example_nb?: unknown; example_translation_ua?: unknown; notes_ua?: unknown },
+  aiProposed: { translation_ua?: unknown; translation_en?: unknown; example_nb?: unknown; example_translation_ua?: unknown; notes_ua?: unknown },
 ): Promise<Record<string, unknown>> {
   if (candidate.diagnoseOnly) throw new Error('DIAGNOSTIC_MODE_WRITE_BLOCKED');
+  // C-1207-06 (A): a pair the review dropped is never written (the evidence check would refuse it as well)
+  const ai = acceptedTranslations(aiProposed as Record<string, any>, candidate.qualityReview);
   if (missing.includes('example')) assertCurrentExampleReview(candidate.selectedContext!, ai, candidate.qualityReview);
   if (missing.includes('example')) reviewedHighlights(candidate.qualityReview, String(ai.example_nb ?? ''), typeof ai.example_translation_ua === 'string' ? ai.example_translation_ua : null);
   // C-1116-20 (G2): an expression with two own senses may carry two reviewed translations per language
@@ -2566,7 +2573,9 @@ async function processCandidatesBatch(
 
     for (let idx = 0; idx < chunk.length; idx++) {
       const p = chunk[idx];
-      const ai = byRef.get(idx);
+      // C-1207-06 (A): the answer with only the pairs the review accepted (homograph check, kept sense, write)
+      const proposedAi = byRef.get(idx);
+      const ai = proposedAi ? acceptedTranslations(proposedAi, p.candidate.qualityReview) : undefined;
 
       if (!ai) {
         errors.push({
@@ -2632,8 +2641,10 @@ async function processCandidatesBatch(
             errors.push({ id: p.candidate.id, lemma: p.candidate.lemma, error: 'TRANSLATION_SUBSET_WRITE_FAILED: ' + String(error) });
             continue;
           }
+          // C-1207-06 (A): the kept sense is the one of the written (accepted) pairs
+          const keptAi = acceptedTranslations(ai, translationOnlyReview);
           p.candidate.selectedContext = withKeptSense(p.candidate.selectedContext!,
-            Array.isArray(ai.translation_ua) ? ai.translation_ua : [], Array.isArray(ai.translation_en) ? ai.translation_en : []);
+            Array.isArray(keptAi.translation_ua) ? keptAi.translation_ua : [], Array.isArray(keptAi.translation_en) ? keptAi.translation_en : []);
           p.missing = ['example'];
           p.candidate.qualityReview = undefined;
           p.candidate.retryReason = 'Keep the accepted translations and repair only the example pair. ' + rejectionReason(p.candidate.qualityDiagnostic);

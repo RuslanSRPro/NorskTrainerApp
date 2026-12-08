@@ -10,7 +10,7 @@ const ctx = JSON.stringify({ dictionary: 'bm', article_id: '12345', lemma: 'fors
   definitions: ['avbryte noen i arbeid eller ro'], examples: [] });
 const mock = (reason: string, ok = true) => { (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ candidates: [{ finishReason: 'STOP',
   content: { parts: [{ text: JSON.stringify([{ ref: 0, lemma: 'forstyrre', pos: 'verb', translation_supported: ok,
-    uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,same_selected_sense:true,quality_reason:'',
+    uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,same_selected_sense:true,quality_reason:'', translation_pairs:[{index:0,sense_ref:'',uk_supported:true,uk_well_formed:true,en_supported:true,same_sense:true,reason:''}] /* C-1207-06: the reviewer's pair verdict */,
     example_supported: true, target_realized: true, form_supported: true, highlights_supported: true, supported: ok, reason }]) }] } }] }) }); };
 async function run(reason: string, missing: string[], answer: any, ok = true) {
   mock(reason, ok); let acc: any = null, rej: any = null;

@@ -50,3 +50,111 @@ export function translationQualityResult(input: { missing?: unknown }, verdict: 
       : '',
   };
 }
+// C-1207-06 (A, decided 07.12.2026, quality v4): ONE VERDICT PER TRANSLATION PAIR. The reviewers returned one set of
+// criteria for the whole list of translations, so a second translation of another sense could pass under the verdict
+// of the first (ha godt av: «være til pass for» rendered as «бути корисним для»). Now the reviewer judges every pair
+// (sense -> Ukrainian -> English) separately, the code checks that every requested pair is judged and bound to its named
+// sense, and decides: the first pair failed -> the translation is refused as before; a later pair failed -> it is
+// dropped with its reason and the first is kept; an answer without a complete pair list is refused (fail closed).
+export const TRANSLATION_PAIRS_RULE = `translation_pairs: one entry per requested translation index i (0 = the first).
+index = i; sense_ref = answer.sense_refs[i] (or answer.sense_ref for i = 0), "" when the answer names no sense.
+Judge pair i ONLY against its own named sense (without a named sense: the selected basis):
+uk_supported - translation_ua[i] renders that sense with the same scope; uk_well_formed - translation_ua[i] is idiomatic,
+grammatical Ukrainian usable as a learner-dictionary entry (judge it independently of the English);
+en_supported - translation_en[i] renders that sense; same_sense - translation_ua[i] and translation_en[i] are the same sense.
+A second pair must render a DIFFERENT standard sense: a repetition or shade of the first pair's meaning fails its own sense.
+Set the criteria of an unrequested language true. reason names what is wrong with that pair ("" when nothing).
+Return [] when no translation is requested. The overall criteria must agree with the pairs: a failure of one pair is
+reported in that pair.`;
+
+export function translationPairsProperties(provider: 'openai' | 'gemini') {
+  if (provider === 'gemini') {
+    const b = { type: 'BOOLEAN' }, s = { type: 'STRING' };
+    const properties = { index: { type: 'INTEGER' }, sense_ref: s, uk_supported: b, uk_well_formed: b, en_supported: b,
+      same_sense: b, reason: s };
+    return { translation_pairs: { type: 'ARRAY', items: { type: 'OBJECT', properties, required: Object.keys(properties) } } };
+  }
+  const b = { type: 'boolean' }, s = { type: 'string' };
+  const properties = { index: { type: 'integer' }, sense_ref: s, uk_supported: b, uk_well_formed: b, en_supported: b,
+    same_sense: b, reason: s };
+  return { translation_pairs: { type: 'array', items: { type: 'object', properties, required: Object.keys(properties),
+    additionalProperties: false } } };
+}
+
+type DroppedPair = { index: number; sense_ref: string | null; translation_ua: string | null; translation_en: string | null;
+  failed: string[]; reason: string };
+export type PairsResult = { applicable: boolean; error: string | null; accepted: number[]; dropped: DroppedPair[];
+  first: { uk_supported: boolean; uk_well_formed: boolean; en_supported: boolean; same_sense: boolean; failed: string[];
+    reason: string } | null };
+
+const refsOf = (answer: any): string[] => (Array.isArray(answer?.sense_refs) ? answer.sense_refs
+  : typeof answer?.sense_ref === 'string' ? [answer.sense_ref] : []).map((x: unknown) => String(x ?? '').trim());
+
+export function translationPairsResult(input: { missing?: unknown; answer?: any }, verdict: any): PairsResult {
+  const requested = Array.isArray(input.missing) ? input.missing : ['translation_ua', 'translation_en'];
+  const wantsUk = requested.includes('translation_ua');
+  const wantsEn = requested.includes('translation_en');
+  const uk: unknown[] = wantsUk && Array.isArray(input.answer?.translation_ua) ? input.answer.translation_ua : [];
+  const en: unknown[] = wantsEn && Array.isArray(input.answer?.translation_en) ? input.answer.translation_en : [];
+  const n = Math.max(uk.length, en.length);
+  const none: PairsResult = { applicable: false, error: null, accepted: [], dropped: [], first: null };
+  if (n === 0) return none;
+  const fail = (error: string): PairsResult => ({ ...none, applicable: true, error });
+  const pairs = verdict?.translation_pairs;
+  if (!Array.isArray(pairs)) return fail('TRANSLATION_PAIRS_MISSING');
+  if (pairs.length !== n) return fail(`TRANSLATION_PAIRS_COUNT: ${pairs.length} judged, ${n} requested`);
+  const refs = refsOf(input.answer);
+  const accepted: number[] = [];
+  const dropped: DroppedPair[] = [];
+  let first: PairsResult['first'] = null;
+  for (let i = 0; i < n; i++) {
+    const own = pairs.filter((p: any) => p?.index === i);
+    if (own.length !== 1) return fail(`TRANSLATION_PAIRS_INDEX: pair ${i + 1} judged ${own.length} times`);
+    const p = own[0];
+    if (String(p?.sense_ref ?? '').trim() !== (refs[i] ?? '')) {
+      return fail(`TRANSLATION_PAIRS_SENSE_MISMATCH: pair ${i + 1} judged against «${String(p?.sense_ref ?? '')}», named «${refs[i] ?? ''}»`);
+    }
+    const failed: string[] = [];
+    if (i < uk.length && p.uk_supported !== true) failed.push('uk_supported');
+    if (i < uk.length && p.uk_well_formed !== true) failed.push('uk_well_formed');
+    if (i < en.length && p.en_supported !== true) failed.push('en_supported');
+    if (i < uk.length && i < en.length && p.same_sense !== true) failed.push('same_sense');
+    const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 400) : '';
+    if (i === 0) first = { uk_supported: i >= uk.length || p.uk_supported === true,
+      uk_well_formed: i >= uk.length || p.uk_well_formed === true, en_supported: i >= en.length || p.en_supported === true,
+      same_sense: !(i < uk.length && i < en.length) || p.same_sense === true, failed, reason };
+    if (!failed.length) accepted.push(i);
+    else dropped.push({ index: i, sense_ref: refs[i] || null,
+      translation_ua: i < uk.length ? String(uk[i]) : null, translation_en: i < en.length ? String(en[i]) : null, failed, reason });
+  }
+  return { applicable: true, error: null, accepted, dropped, first };
+}
+
+// The pair decision in words for the refusal / evidence: null = the first pair passed.
+export function pairsRefusal(r: PairsResult): string | null {
+  if (!r.applicable) return null;
+  if (r.error) return `TRANSLATION_PAIRS_INVALID: ${r.error}`;
+  if (r.first && r.first.failed.length) {
+    return `TRANSLATION_PAIR_REJECTED: pair 1 ${r.first.failed.join(', ')}` + (r.first.reason ? ` — ${r.first.reason}` : '');
+  }
+  return null;
+}
+
+// The answer with only the accepted pairs (the first pair always among them when this is used).
+export function trimAnswerToPairs<T extends Record<string, any>>(answer: T, accepted: number[]): T {
+  const pick = (list: unknown) => Array.isArray(list) ? accepted.filter((i) => i < list.length).map((i) => list[i]) : list;
+  const refs = Array.isArray(answer?.sense_refs) ? pick(answer.sense_refs) : answer?.sense_refs;
+  return { ...answer, translation_ua: pick(answer?.translation_ua), translation_en: pick(answer?.translation_en),
+    ...(Array.isArray(answer?.sense_refs) ? { sense_refs: refs } : {}),
+    ...(typeof answer?.sense_ref === 'string' && Array.isArray(refs) && refs.length ? { sense_ref: refs[0] } : {}) };
+}
+
+// The translations a write may use: those of the approved proposal when the review dropped a pair (the dropped pair is
+// never written; the evidence check would refuse it anyway, this keeps the written rows and the review in step).
+export function acceptedTranslations<T extends Record<string, any>>(ai: T, review: any): T {
+  const approved = review?.approved_proposal?.answer;
+  if (!ai || !Array.isArray(review?.dropped_translations) || !review.dropped_translations.length || !approved) return ai;
+  return { ...ai, translation_ua: approved.translation_ua, translation_en: approved.translation_en,
+    ...(approved.sense_refs !== undefined ? { sense_refs: approved.sense_refs } : {}),
+    ...(approved.sense_ref !== undefined ? { sense_ref: approved.sense_ref } : {}) };
+}

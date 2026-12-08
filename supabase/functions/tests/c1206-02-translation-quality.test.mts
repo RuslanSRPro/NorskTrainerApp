@@ -5,7 +5,7 @@ import { reviewGenerated, noArticleContext, ARTICLE_WITHOUT_EXPLANATION } from '
 import { highlightScopeEvidence, targetHighlightError } from '../ai-enrichment-worker/example-target.ts';
 
 const quality = {uk_scope_supported:true,en_scope_supported:true,uk_well_formed:true,
-  same_selected_sense:true,quality_reason:''};
+  same_selected_sense:true,quality_reason:'', translation_pairs:[{index:0,sense_ref:'',uk_supported:true,uk_well_formed:true,en_supported:true,same_sense:true,reason:''}] /* C-1207-06: the reviewer's pair verdict */};
 const expression = {
   ref:0,lemma:'en sterk en',pos:'expression',missing:['translation_ua','translation_en'],
   context:JSON.stringify({basis:'expression',expression_id:'expr',lemma:'en sterk en',pos:'expression',

@@ -72,7 +72,11 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
   let source: any = {}; try { source = JSON.parse(input.context); } catch { /* source guard reports invalid JSON */ }
   const pattern = examplePattern(input.lemma, input.pos === 'expression');
   const morph: SourceMorphology | undefined = source.example_morphology;
-  const usable = morph?.status === 'available' && pattern[0]?.forms.includes(norm(morph.lemma)) &&
+  // C-1207-06 (D): the forms belong to the component they were read for - the first word (as before) or, for an
+  // expression, the word whose root card supplied them (example-source-context); never to another word
+  const headIndex = morph?.status === 'available'
+    ? pattern.findIndex(p => p.kind === 'fixed' && p.forms.includes(norm(morph.lemma))) : -1;
+  const usable = morph?.status === 'available' && headIndex >= 0 && (headIndex === 0 || input.pos === 'expression') &&
     (input.pos === 'expression' ? basePos(morph.pos) != null : basePos(morph.pos) === basePos(input.pos));
   const forms = usable ? morph!.forms ?? [] : [];
   const text = String(input.answer?.example_nb ?? ''); const tokens = words(text);
@@ -111,7 +115,7 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
     const part = pattern[n];
     if (part.kind === 'slot') { proven = false; continue; }
     const alternatives = new Set(part.forms);
-    if (n === 0 && usable) for (const f of forms) alternatives.add(norm(f.value));
+    if (n === headIndex && usable) for (const f of forms) alternatives.add(norm(f.value));
     let found: number[] = [];
     for (const alternative of alternatives) {
       const sequence = words(alternative).map(t => t.value);
@@ -122,7 +126,7 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
     if (found.length) { matched.push(...found); at=found[found.length-1]+1; continue; }
     if (part.optional) continue;
     aligned = false;
-    const certain = part.kind === 'reflexive' || (n === 0 && usable && morph!.complete) || part.forms.every(f => fixedWords.has(f));
+    const certain = part.kind === 'reflexive' || (n === headIndex && usable && morph!.complete) || part.forms.every(f => fixedWords.has(f));
     if (requested && input.pos === 'expression' && certain) error ??= 'AI_EXAMPLE_TARGET_NOT_REALIZED: a required component of this expression is absent.';
     proven = false;
   }
@@ -136,15 +140,23 @@ export function exampleTargetError(input: Parameters<typeof exampleTarget>[0]): 
   return input.missing.includes('example') ? exampleTarget(input).reason : null;
 }
 
-export function targetHighlightError(input: Parameters<typeof exampleTarget>[0]): string | null {
-  if (!input.missing.includes('example')) return null;
+// C-1207-06 (D): the code check of the Norwegian highlight geometry, with three outcomes. proven_ok / proven_error only
+// when every word of the expression is located in the sentence (aligned, proven, no slot): then the positions, order and
+// grouping (adjacent words one fragment, separated words separate fragments) are facts the code decides. Otherwise
+// unknown: the model judges, as before.
+export type TargetHighlightCheck = { status: 'proven_ok' | 'proven_error' | 'unknown'; error: string | null };
+export function targetHighlightCheck(input: Parameters<typeof exampleTarget>[0]): TargetHighlightCheck {
+  const unknown: TargetHighlightCheck = { status: 'unknown', error: null };
+  if (!input.missing.includes('example')) return unknown;
   const target = exampleTarget(input);
   // Slots or uncertain inflections need model review. Do not invent slot boundaries in code.
-  if (input.pos !== 'expression' || !target.aligned || !target.proven || target.pattern.some(p => p.kind === 'slot')) return null;
+  if (input.pos !== 'expression' || !target.aligned || !target.proven || target.pattern.some(p => p.kind === 'slot')) return unknown;
   const ranges = fragmentRanges(String(input.answer?.example_nb ?? ''), input.answer?.example_highlights_nb);
-  if (!ranges?.length) return null; // structural check owns malformed fragments
+  if (!ranges?.length) return unknown; // structural check owns malformed fragments
   const marked = target.tokens.flatMap((t,i) => ranges.some(r => r.start <= t.start && r.end >= t.end) ? [i] : []);
-  if (marked.length !== target.matched.length || marked.some(i => !target.matched.includes(i))) return 'target_words_or_slots_mismatch';
+  if (marked.length !== target.matched.length || marked.some(i => !target.matched.includes(i))) {
+    return { status: 'proven_error', error: 'target_words_or_slots_mismatch' };
+  }
   const groups: Array<{start:number;end:number;last:number}> = [];
   for (const i of target.matched) {
     const last=groups[groups.length-1];
@@ -152,8 +164,31 @@ export function targetHighlightError(input: Parameters<typeof exampleTarget>[0])
     else groups.push({start:target.tokens[i].start,end:target.tokens[i].end,last:i});
   }
   return ranges.length!==groups.length || ranges.some((r,i)=>r.start!==groups[i].start || r.end!==groups[i].end)
-    ? 'adjacent_target_words_split' : null;
+    ? { status: 'proven_error', error: 'adjacent_target_words_split' } : { status: 'proven_ok', error: null };
 }
+export function targetHighlightError(input: Parameters<typeof exampleTarget>[0]): string | null {
+  const check = targetHighlightCheck(input);
+  return check.status === 'proven_error' ? check.error : null;
+}
+// C-1207-06 (D): the highlight decision. The reviewer judges the Norwegian and the Ukrainian highlights separately.
+// Norwegian: the code decides when it can prove the geometry (proven_ok / proven_error); otherwise the model's
+// Norwegian verdict. Ukrainian: always the model (the counterpart is a question of meaning). An answer without the two
+// separate verdicts falls back to the joint one (older callers). The parts are kept for the evidence.
+export function highlightDecision(input: Parameters<typeof exampleTarget>[0],
+  model: { nb?: unknown; uk?: unknown; all?: unknown }) {
+  const check = targetHighlightCheck(input);
+  const split = typeof model.nb === 'boolean' && typeof model.uk === 'boolean';
+  const nb = check.status === 'proven_ok' ? true : check.status === 'proven_error' ? false
+    : split ? model.nb === true : model.all === true;
+  const uk = split ? model.uk === true : model.all === true;
+  return { supported: nb && uk, checks: { code: check.status, code_error: check.error,
+    model_nb: typeof model.nb === 'boolean' ? model.nb : null, model_uk: typeof model.uk === 'boolean' ? model.uk : null,
+    model_all: typeof model.all === 'boolean' ? model.all : null, nb, uk } };
+}
+export const HIGHLIGHT_SPLIT_RULE = `C-1207-06: return highlights_nb (ONLY example_highlights_nb marks the target words) and highlights_uk
+(ONLY example_highlights_uk marks the actual Ukrainian counterpart) separately; highlights = highlights_nb AND highlights_uk.
+Word positions, order and adjacency in the Norwegian sentence are checked by code: read the sentence carefully before
+calling fragments adjacent - words with another word between them are not adjacent and need separate fragments.`;
 
 export const EXAMPLE_TARGET_VERSION = 'd10_example_target_v2';
 const stable = (x: any): any => Array.isArray(x) ? x.map(stable) : x && typeof x === 'object'

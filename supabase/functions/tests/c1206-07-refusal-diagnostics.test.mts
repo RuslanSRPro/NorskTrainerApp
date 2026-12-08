@@ -90,7 +90,7 @@ const answer = { translation_ua: ['помилитися'], translation_en: ['go 
 const positive = { ref: 0, lemma, meaning_uk: true, meaning_en: true, natural_uk: true, example_sense: true,
   example_translation: true, target_realized: true, form_supported: true, highlights: true,
   reason: '', translation_reason: '', example_reason: '',
-  uk_scope_supported: true, en_scope_supported: true, uk_well_formed: true, same_selected_sense: true, quality_reason: '' };
+  uk_scope_supported: true, en_scope_supported: true, uk_well_formed: true, same_selected_sense: true, quality_reason: '', translation_pairs:[{index:0,sense_ref:'',uk_supported:true,uk_well_formed:true,en_supported:true,same_sense:true,reason:''}] /* C-1207-06: the reviewer's pair verdict */ };
 
 test('T3 control: one positive verdict with an empty reason is accepted (reason recorded, not empty)', async () => {
   stubReview([positive]);
