@@ -1,9 +1,20 @@
 import { MAIN_SENSE_RULE_WORD, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
+import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: cost of each call
 // D10 10.11.2026 (agreed): OpenAI structured call for the WORD retry (generation + review),
 // same model and settings as the expression path (expression-ai.ts). Key from OPENAI_API_KEY.
 export const OPENAI_WORD_MODEL = 'gpt-6-luna';
 
-export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string): Promise<any> {
+export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string, items: number | null = null): Promise<any> {
+  // C-1207-09: the cost row of this call (stage = the schema name: word_review / word generation)
+  const at = Date.now(), meta = { stage: name, items, provider: 'openai' as const, model: OPENAI_WORD_MODEL, effort: 'low' };
+  let answer: any = null;
+  try {
+    const parsed = await openAiJsonCall(prompt, schema, name, (a) => { answer = a; });
+    recordAiUsage(meta, at, 'ok', answer);
+    return parsed;
+  } catch (e) { recordAiUsage(meta, at, answer ? 'error' : failureOutcome(e), answer); throw e; }
+}
+async function openAiJsonCall(prompt: string, schema: Record<string, unknown>, name: string, seen: (a: any) => void): Promise<any> {
   const key = Deno.env.get('OPENAI_API_KEY');
   if (!key) throw new Error('WORD_RETRY_OPENAI_KEY_REQUIRED');
   const response = await fetch('https://api.openai.com/v1/responses', {
@@ -14,6 +25,7 @@ export async function openAiJson(prompt: string, schema: Record<string, unknown>
   });
   if (!response.ok) throw new Error(`WORD_OPENAI_HTTP_${response.status}`);
   const data = await response.json();
+  seen(data);
   if (data.status !== 'completed') throw new Error('WORD_OPENAI_INCOMPLETE');
   const text = (data.output ?? []).flatMap((x: any) => x.content ?? [])
     .filter((x: any) => x.type === 'output_text').map((x: any) => x.text).join('');

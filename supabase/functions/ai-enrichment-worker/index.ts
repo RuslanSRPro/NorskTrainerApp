@@ -18,6 +18,8 @@ import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } f
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
 import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS } from './review-risk.ts';
+// C-1207-09: the cost of every AI call of the request, written once at its end
+import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, type ContinuationStore } from './review-continuation.ts';
 import { resumeContinuation, settleContinuations, deferredItemError, type KeptReview } from './review-continuation-flow.ts';
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
@@ -1255,6 +1257,8 @@ For each requested example also return example_highlights_nb and example_highlig
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
+  const aiAt = Date.now();   // C-1207-09: the cost row of this generation
+  const usageMeta = { stage: 'generation_single', items: 1, provider: 'gemini' as const, model };
   const res = await sourceFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -1265,11 +1269,13 @@ For each requested example also return example_highlights_nb and example_highlig
   });
 
   if (!res.ok) {
+    recordAiUsage(usageMeta, aiAt, 'http_error');
     const text = await res.text().catch(() => '');
     throw new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 500)}`);
   }
 
   const data = await res.json();
+  recordAiUsage(usageMeta, aiAt, 'ok', data);
   return parseJsonFromText(extractGeminiText(data));
 }
 
@@ -1415,6 +1421,8 @@ For each requested example also return example_highlights_nb and example_highlig
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
+  const aiAt = Date.now();   // C-1207-09: the cost row of this generation
+  const usageMeta = { stage: 'generation_batch', items: items.length, provider: 'gemini' as const, model };
   const res = await sourceFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -1425,11 +1433,13 @@ For each requested example also return example_highlights_nb and example_highlig
   });
 
   if (!res.ok) {
+    recordAiUsage(usageMeta, aiAt, 'http_error');
     const text = await res.text().catch(() => '');
     throw new Error(`Gemini batch HTTP ${res.status}: ${text.slice(0, 500)}`);
   }
 
   const data = await res.json();
+  recordAiUsage(usageMeta, aiAt, 'ok', data);
   const parsed = parseJsonFromText(extractGeminiText(data));
 
   if (!Array.isArray(parsed)) {
@@ -3659,7 +3669,7 @@ async function processSingleCandidate(
   return writeAiResult(supabase, candidate, missing, needsReview, existingEnglishTranslation, ai);
 }
 
-serve(sourceHandler(async (req) => {
+async function handleRequest(req: Request): Promise<Response> {
   // C-1207-08: the review budget of this call counts from here
   const requestStartedAt = Date.now();
   try {
@@ -3672,6 +3682,9 @@ serve(sourceHandler(async (req) => {
     const limit = Math.min(Number(body.limit ?? 25), 100);
     const dryRun = body.dry_run !== false;
     const diagnoseOnly = body.diagnose_only === true;
+    // C-1207-09: the cost rows are written only for a real job run (never dry, never diagnostic)
+    const usageScope = currentAiUsage();
+    if (usageScope) { usageScope.jobId = jobId; usageScope.record = !!jobId && !dryRun && !diagnoseOnly; }
     if (diagnoseOnly && (!Array.isArray(body.lexeme_ids) || body.lexeme_ids.length < 1 ||
         body.lexeme_ids.length > 2 || body.lexeme_id || body.expression_id || body.expression_ids?.length)) {
       return jsonResponse({ ok: false, error: 'diagnose_only requires 1–2 explicit lexeme_ids' }, 400);
@@ -3969,6 +3982,24 @@ serve(sourceHandler(async (req) => {
       500,
     );
   }
+}
+
+// C-1207-09: every request collects the cost rows of its AI calls and writes them once at the end (one RPC); a failed
+// write is only logged - it never changes the answer of the call
+async function writeAiUsage(s: AiUsageScope): Promise<void> {
+  if (!s.record || !s.jobId || !s.rows.length) return;
+  const url = Deno.env.get('SUPABASE_URL'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return;
+  try {
+    const { error } = await createEnrichmentClient(url, key).rpc('d10_record_ai_usage_v1',
+      { p_job_id: s.jobId, p_function: 'ai-enrichment-worker', p_rows: s.rows });
+    if (error) console.warn('ai-enrichment-worker: AI usage not recorded', safeStringify(error));
+  } catch (e) { console.warn('ai-enrichment-worker: AI usage not recorded', String(e)); }
+}
+serve(sourceHandler(async (req) => {
+  const usage = newAiUsageScope();
+  try { return await withAiUsage(usage, () => handleRequest(req)); }
+  finally { await writeAiUsage(usage); }
 }));
 
 function createEnrichmentClient(url: string, key: string) {

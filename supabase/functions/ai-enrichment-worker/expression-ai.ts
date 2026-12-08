@@ -9,6 +9,7 @@ import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
 import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from './review-protocol.ts';   // C-1206-07
+import { recordAiUsage, failureOutcome, type UsageMeta } from './ai-usage.ts';   // C-1207-09: cost of each call
 // C-1207-08: effort high for the risky groups, inside the time budget of the outer call
 import { expressionReviewRisk, deferredDecision, riskReviewWindow, runLimited, isReviewTimeout, RISK_REVIEW_EFFORT,
   RISK_REVIEW_MAX_PARALLEL } from './review-risk.ts';
@@ -42,7 +43,19 @@ function geminiSchema(s: any): any {
   return out;
 }
 async function call(prompt: string, schema: Record<string, unknown>, name: string, run: ReviewRunOptions = PIPELINE_REVIEWER,
-  timeoutMs?: number): Promise<any> {
+  timeoutMs?: number, usage: UsageMeta = { stage: name }): Promise<any> {
+  // C-1207-09: every call adds its cost row (outcome and tokens) to the request's list
+  const at = Date.now();
+  const meta = { ...usage, provider: run.provider, model: run.model, effort: run.provider === 'openai' ? run.effort ?? 'low' : null };
+  let answer: any = null;
+  try {
+    const parsed = await callModel(prompt, schema, name, run, timeoutMs, (a) => { answer = a; });
+    recordAiUsage(meta, at, 'ok', answer);
+    return parsed;
+  } catch (e) { recordAiUsage(meta, at, answer ? 'error' : failureOutcome(e), answer); throw e; }
+}
+async function callModel(prompt: string, schema: Record<string, unknown>, name: string, run: ReviewRunOptions,
+  timeoutMs: number | undefined, seen: (answer: any) => void): Promise<any> {
   const started = Date.now();
   if (run.provider === 'gemini') {
     const key = Deno.env.get('GEMINI_API_KEY');
@@ -56,6 +69,7 @@ async function call(prompt: string, schema: Record<string, unknown>, name: strin
     });
     if (!response.ok) throw new Error(`EXPRESSION_GEMINI_HTTP_${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
     const data = await response.json();
+    seen(data);
     const candidate = data?.candidates?.[0];
     if (candidate?.finishReason !== 'STOP') throw new Error(`EXPRESSION_GEMINI_INCOMPLETE: ${candidate?.finishReason ?? 'missing_candidate'}`);
     const text = candidate?.content?.parts?.filter((x: any) => x.thought !== true).map((x: any) => x.text ?? '').join('') ?? '';
@@ -72,6 +86,7 @@ async function call(prompt: string, schema: Record<string, unknown>, name: strin
   });
   if (!response.ok) throw new Error(`EXPRESSION_OPENAI_HTTP_${response.status}`);
   const data = await response.json();
+  seen(data);
   if (data.status !== 'completed') throw new Error('EXPRESSION_OPENAI_INCOMPLETE');
   const text = (data.output ?? []).flatMap((x: any) => x.content ?? [])
     .filter((x: any) => x.type === 'output_text').map((x: any) => x.text).join('');
@@ -240,7 +255,8 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   const ordinaryTask = async () => {
     if (!ordinary.length) return;
     const started = Date.now();
-    const result = await call(promptFor(ordinary), schema, 'expression_quality', run);
+    const result = await call(promptFor(ordinary), schema, 'expression_quality', run, undefined,
+      { stage: 'expression_review', items: ordinary.length });
     apply(ordinary, result, run, { ...(risky.length || budget.deadlineAt ? { review_ms: Date.now() - started } : {}) });
   };
   const riskTasks = risky.map(input => async () => {
@@ -249,7 +265,8 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
     if (!window.start) { decisions.set(input.ref, deferredDecision('budget', 'too little time left in this call')); return; }
     const started = Date.now();
     try {
-      const result = await call(promptFor([input]), schema, 'expression_quality', RISK_REVIEWER, window.timeoutMs);
+      const result = await call(promptFor([input]), schema, 'expression_quality', RISK_REVIEWER, window.timeoutMs,
+        { stage: 'expression_review', items: 1, risk_group: expressionReviewRisk(input) });
       apply([input], result, RISK_REVIEWER, { risk_group: expressionReviewRisk(input), review_ms: Date.now() - started });
     } catch (e) {
       decisions.set(input.ref, deferredDecision(isReviewTimeout(e) ? 'timeout' : 'error',
@@ -296,7 +313,8 @@ one English equivalent. Only when the context has two or more senses, both are s
 nothing distinguishes them, return TWO in each language (same order in Ukrainian and English) with their two refs.
 The example illustrates the sense of the first equivalent.
 ${MAIN_SENSE_RULE_EXPRESSION}
-${noDefinitionNote(inputs)}${unconfirmedGenerationRule(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation');
+${noDefinitionNote(inputs)}${unconfirmedGenerationRule(inputs)}${JSON.stringify(inputs)}`, object({ items: array(item) }), 'expression_translation', PIPELINE_REVIEWER, undefined,
+    { stage: 'expression_generation', items: inputs.length });
   const out = new Map<number, any>();
   for (const input of inputs) {
     const matches = (result.items ?? []).filter((x: any) => x.ref === input.ref && x.lemma === input.lemma);

@@ -1,3 +1,4 @@
+import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemini word review
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
@@ -1057,9 +1058,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
       highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
-      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review');
+      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review', eligible.length);
     parsed = result?.items;
   } else {
+    const aiAt = Date.now();   // C-1207-09: the cost row of the Gemini word review
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal: AbortSignal.timeout(30000),
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -1080,8 +1082,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)
           },
         } }),
     });
-    if (!res.ok) throw new Error(`AI_POS_SENSE_REVIEW_HTTP_${res.status}`);
+    const usageMeta = { stage: 'word_review', items: eligible.length, provider: 'gemini' as const, model };
+    if (!res.ok) { recordAiUsage(usageMeta, aiAt, 'http_error'); throw new Error(`AI_POS_SENSE_REVIEW_HTTP_${res.status}`); }
     const data = await res.json();
+    recordAiUsage(usageMeta, aiAt, 'ok', data);
     const candidate = data?.candidates?.[0];
     if (candidate?.finishReason !== 'STOP') {
       throw new Error(`AI_REVIEW_INCOMPLETE: ${candidate?.finishReason ?? 'missing_candidate'}`);
