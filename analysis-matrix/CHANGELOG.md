@@ -3284,3 +3284,10 @@ M251-M253: explicit NAOB expression references; semantic review v3; correction o
 - Класс 2: отказ G7 в реально отправленном запросе генерации; повтор отклонённого перевода с другим примером — отказ без
   вызова модели; отказ только по примеру не блокирует (в т. ч. на настоящих функциях PostgreSQL).
 - ai-enrichment-worker (retire-policy.ts, index.ts); миграции нет. Решение: `decisions/C-1207-12-basis-identity-and-class2-proof.md`.
+
+## 08.12.2026 — C-1207-13: преемственность основания по проверенной идентичности или по содержанию (M276, D85)
+- NAOB: идентичность статьи на момент одобрения и сегодня (d10_naob_basis_identity_v1) + родной узел; без записанной
+  идентичности — тот же узел и то же толкование (пометки в скобках сохраняются), однозначно. Ordbøkene / Lexin /
+  Wiktionary — только по содержанию. Не доказано — AI_BASIS_LOST, своя причина отчёта ai_basis_continuity.
+- Миграция `20261208210000_d10_c1207_13_basis_continuity_v1`; ai-enrichment-worker; constants/reviewReasons.ts (со сборкой
+  приложения). Решение: `decisions/C-1207-13-verified-basis-continuity.md`.

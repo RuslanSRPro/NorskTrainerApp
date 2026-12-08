@@ -60,6 +60,10 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   // C-1114-13: the same reason as a review code of the completion check (was shown as the raw code)
   POS_NOT_CONFIRMED_BY_FRESH_SOURCES: { ua: 'частину мови не підтверджено свіжими джерелами', en: 'part of speech not confirmed by fresh sources', no: 'ordklasse ikke bekreftet av ferske kilder' },
   not_found: { ua: 'не знайдено в жодному джерелі', en: 'not found in any source', no: 'ikke funnet i noen kilde' },
+  // C-1207-13: the continuity of the meaning basis of an old AI translation was not proven (the dictionary article or the
+  // selected sense could not be shown to be the same); the old translation is kept and not re-checked - not a refusal,
+  // and not «the expression is not in the dictionary»
+  ai_basis_continuity: { ua: 'не вдалося підтвердити, що словникова основа значення та сама (стаття або вибране значення); старий переклад збережено, повторно не перевірено', en: 'could not confirm that the dictionary basis of the meaning is the same (article or selected sense); the old translation is kept, not re-checked', no: 'kunne ikke bekrefte at ordbokgrunnlaget for betydningen er det samme (artikkel eller valgt betydning); den gamle oversettelsen er beholdt, ikke kontrollert på nytt' },
   enrichment_error: { ua: 'помилка кроку обробки', en: 'processing step failed', no: 'behandlingssteg feilet' },
   not_processed: { ua: 'не оброблено: перевірку джерел не завершено', en: 'not processed: source checks not finished', no: 'ikke behandlet: kildesjekk ikke fullført' },
   step_skipped: { ua: 'крок обробки пропущено', en: 'processing step skipped', no: 'behandlingssteg hoppet over' },

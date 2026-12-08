@@ -19,7 +19,10 @@ function fakeSupabase(calls: string[]) {
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => { calls.push(`WRITE:${table}.${m}`); return b; };
     return b;
   };
-  return { from: q, rpc: (name: string) => { calls.push(`RPC:${name}`); return Promise.resolve({ data: null, error: null }); } } as any;
+  // C-1207-13: the NAOB identity of today's publication of fare_2 (the node is native and belongs to the verb article)
+  return { from: q, rpc: (name: string) => { calls.push(`RPC:${name}`); return Promise.resolve({ data: name === 'd10_naob_basis_identity_v1'
+    ? { 'cur|fare_2': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'y' } }
+    : null, error: null }); } } as any;
 }
 
 function candidate(context: unknown) {
@@ -60,6 +63,6 @@ test('AI_BASIS_LOST goes straight to problems: not retried as a transient failur
 });
 
 test('control: with a basis in today\'s context the guard does not fire (the review is attempted)', async () => {
-  const r = await run({ basis: 'expression', definitions: ['komme på avveie'], senses: [], sources: [{ ...naobSource, slug: 'fare_2' }] });
+  const r = await run({ basis: 'expression', definitions: ['komme på avveie (i religiøs henseende)'], senses: [], sources: [{ ...naobSource, slug: 'fare_2' }] });
   assert.ok(!r.errors.some((e) => /AI_BASIS_LOST/.test(String(e.error))));
 });

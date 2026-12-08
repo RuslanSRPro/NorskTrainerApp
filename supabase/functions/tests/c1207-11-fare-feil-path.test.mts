@@ -14,6 +14,10 @@ const row = (glosses: unknown[]) => ({ id: '7a1081ef-f2fd-4ac1-b409-bb8d4312d319
   verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: false } },
   raw_sources: { source: 'NAOB', source_type: 'uttrykk', glosses: [] }, naob_reference_glosses: glosses });
 // C-1207-12: the context the old translation was approved with (07.12): the same NAOB node, then under fare_1
+// C-1207-13: the NAOB identity of today's current publication (d10_naob_basis_identity_v1): the node is native and belongs
+// to the article; the old identity was not recorded -> the content path (same node, same explanation)
+const facts = { 'cur|fare_1': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'x' },
+  'cur|fare_2': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'y' } };
 const oldRows = [{ evidence: { review: { approved_proposal: { context: JSON.parse(expressionContext(row([{ ...lifted, naob_slug: 'fare_1' }]))) } } } }];
 
 test('before the lift: no explanation reaches the context (the empty basis of 08.12)', () => {
@@ -27,12 +31,12 @@ test('after the lift: NAOB\'s own explanation of the expression is the basis aga
   const parsed = JSON.parse(ctx);
   assert.deepEqual(parsed.definitions, [lifted.gloss_text]);
   assert.equal(contextHasBasis(ctx), true);
-  assert.equal(basisLostOf({ selectedContext: ctx }, oldRows), false);
+  assert.equal(basisLostOf({ selectedContext: ctx }, oldRows, facts), false);
 });
 
 test('with the basis back, the old content is not shielded by the basis rule (ordinary rules apply)', () => {
   const ctx = expressionContext(row([lifted]));
-  const candidate = { kind: 'expression', selectedContext: ctx, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' },
+  const candidate = { kind: 'expression', selectedContext: ctx, basisFacts: facts, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' },
     qualityDiagnostic: { sense_diagnostic: { refusal: { code: 'NOT_A_FIXED_EXPRESSION' } } } };
   assert.equal(retireReasonOf(candidate, 'AI_NO_TRANSLATION_RETURNED'), 'NOT_A_FIXED_EXPRESSION');
 });

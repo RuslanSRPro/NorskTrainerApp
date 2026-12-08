@@ -12,7 +12,12 @@ const naobSource = { provider: 'NAOB', slug: 'fare_1', anchor_id: '58063553', co
 const oldRows = [{ evidence: { review: { approved_proposal: { context: { basis: 'expression',
   definitions: ['komme på avveie (i religiøs henseende); avvike fra den rette tro'], sources: [naobSource] } } } } }];
 const noBasisContext = JSON.stringify({ basis: 'none', definitions: [], senses: [] });
-const basisContext = JSON.stringify({ basis: 'expression', definitions: ['komme på avveie'], senses: [], sources: [naobSource] });
+const basisContext = JSON.stringify({ basis: 'expression', definitions: ['komme på avveie (i religiøs henseende); avvike fra den rette tro'], senses: [], sources: [naobSource] });
+// C-1207-13: the NAOB identity of today's current publication (d10_naob_basis_identity_v1): the node is native and belongs
+// to the article; the old identity was not recorded -> the content path (same node, same explanation)
+const facts = { 'cur|fare_1': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'x' },
+  'cur|fare_2': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'y' } };
+
 const sensesContext = JSON.stringify({ basis: 'expression', definitions: [], senses: [{ ref: 'ordbokene:1:a', definition: 'x' }] });
 
 test('contextHasBasis: explanations or senses count, an empty context does not', () => {
@@ -34,7 +39,7 @@ test('evidenceHadBasis reads the approved proposal context or the review source'
 
 test('basis lost: old content had a basis, today none', () => {
   assert.equal(basisLostOf({ selectedContext: noBasisContext }, oldRows), true);
-  assert.equal(basisLostOf({ selectedContext: basisContext }, oldRows), false);
+  assert.equal(basisLostOf({ selectedContext: basisContext }, oldRows, facts), false);
   assert.equal(basisLostOf({ selectedContext: noBasisContext }, [{ evidence: {} }]), false);   // never had a basis: ordinary rules
 });
 
@@ -45,10 +50,10 @@ test('fare feil: a confirmed refusal of the generator without a basis does not r
 });
 
 test('ordinary rules are unchanged: a refusal WITH a basis retires, the double refusal retires', () => {
-  const withBasis = { kind: 'expression', selectedContext: basisContext, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' },
+  const withBasis = { kind: 'expression', selectedContext: basisContext, basisFacts: facts, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' },
     qualityDiagnostic: { sense_diagnostic: { refusal: { code: 'NOT_A_FIXED_EXPRESSION' } } } };
   assert.equal(retireReasonOf(withBasis, 'AI_NO_TRANSLATION_RETURNED'), 'NOT_A_FIXED_EXPRESSION');
-  const doubleRefusal = { kind: 'expression', selectedContext: basisContext, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' } };
+  const doubleRefusal = { kind: 'expression', selectedContext: basisContext, basisFacts: facts, g7Old: { rows: oldRows, code: 'AI_POS_SENSE_REVIEW_REJECTED' } };
   assert.equal(retireReasonOf(doubleRefusal, 'AI_POS_SENSE_REVIEW_REJECTED'), G7_DOUBLE_REFUSAL);
   // a card that never had a basis keeps today's behaviour even with an empty context
   const never = { kind: 'expression', selectedContext: noBasisContext, g7Old: { rows: [{ evidence: {} }], code: 'AI_POS_SENSE_REVIEW_REJECTED' } };

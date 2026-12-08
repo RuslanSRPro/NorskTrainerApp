@@ -140,7 +140,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
-import { retireReasonOf, basisLossOf, AI_BASIS_LOST } from './retire-policy.ts';   // C-1201-07, C-1207-11, C-1207-12
+import { retireReasonOf, basisContinuityOf, basisFactRequests, AI_BASIS_LOST, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
 // D10 27.10.2026 (agreed): two-gender nouns in AI examples
@@ -1529,7 +1529,10 @@ type EntityCandidate = {
   // C-1206-07: every generation request of this card in this call, as sent (one per attempt)
   generationRequests?: GenerationRequestRecord[];
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
-  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string }>; reason: string; code?: string };
+  g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string; updated_at?: string | null }>; reason: string; code?: string };
+  // C-1207-13: the NAOB article identities used for the basis comparison, and the proven continuity of the old basis
+  basisFacts?: NaobBasisFacts;
+  basisContinuity?: BasisContinuity;
   // C-1116-09: true while the kept translation is written again (its example is made right after, not removed)
   g7KeepingNow?: boolean;
   // C-1123-35: the card's own translation an example must illustrate (kept AI translation or a dictionary one);
@@ -2974,7 +2977,7 @@ export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candi
 async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
   const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   const { data, error } = await supabase.from('entity_translations')
-    .select('id, language_code, translation, source, translation_type, translation_rank, enrichment_evidence')
+    .select('id, language_code, translation, source, translation_type, translation_rank, enrichment_evidence, updated_at')   // C-1207-13: approval time fallback
     .eq(column, candidate.id).in('language_code', ['uk', 'en'])
     .in('translation_type', ['primary', 'expression_primary']);
   if (error) throw new Error(`G7_TRANSLATION_READ_FAILED: ${error.message}`);
@@ -3119,17 +3122,41 @@ export async function reviewExistingTranslations(
   // context has none: the review would judge it without a basis and the generation would be refused for the same reason
   // («fare feil»: «no meaning source was offered»). No verdict is asked, nothing is regenerated or retired; the item is
   // an explicit problem (AI_BASIS_LOST) with the old content intact, and the next analysis reads the sources again.
+  // C-1207-12 / C-1207-13: the continuity of the basis of the old selected sense is PROVEN (verified NAOB article identity,
+  // or content: the same native node / article / entry and the same explanation) - otherwise AI_BASIS_LOST. The NAOB
+  // identities come from the database (d10_naob_basis_identity_v1); a failed read is a deferral, never a loss (D73).
+  const oldRowsOf = (x: typeof eligible[number]) => [...x.old.uk, ...x.old.en].map((r: any) =>
+    ({ evidence: r.enrichment_evidence ?? {}, updated_at: r.updated_at ?? null }));
+  const factItems = new Map<string, { k: string; slug: string; at?: string }>();
+  for (const x of eligible) if (x.p.candidate.kind === 'expression') {
+    for (const it of basisFactRequests(oldRowsOf(x), x.p.candidate.selectedContext)) factItems.set(it.k, it);
+  }
+  let basisFacts: NaobBasisFacts = {};
+  let factsFailed: string | null = null;
+  if (factItems.size) {
+    try {
+      const { data, error } = await supabase.rpc('d10_naob_basis_identity_v1', { p_items: [...factItems.values()] });
+      if (error) factsFailed = error.message; else basisFacts = (data ?? {}) as NaobBasisFacts;
+    } catch (e) { throwIfSourceDeferred(); factsFailed = String(e); }
+  }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
     if (c.kind !== 'expression' || g7Out.has(ref)) continue;
-    // C-1207-12: by the IDENTITY of the basis of the old selected sense (NAOB node, Ordbøkene article, Lexin / Wiktionary
-    // entry), not by «any own explanation today»
-    const loss = basisLossOf(c, [...x.old.uk, ...x.old.en].map((r: any) => ({ evidence: r.enrichment_evidence ?? {} })));
-    if (!loss) continue;
+    const rows = oldRowsOf(x);
+    if (factsFailed && basisFactRequests(rows, c.selectedContext).length) {
+      g7Out.add(ref);
+      errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: 'AI_BASIS_IDENTITY_READ_FAILED: the NAOB article identity is ' +
+        `temporarily unavailable (${factsFailed.slice(0, 160)}); nothing is decided about the old translation` });
+      continue;
+    }
+    c.basisFacts = basisFacts;
+    const continuity = basisContinuityOf(c, rows, basisFacts);
+    if (continuity && !continuity.lost) { c.basisContinuity = continuity; continue; }
+    if (!continuity) continue;
     g7Out.add(ref);
-    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: `${AI_BASIS_LOST}: ${loss.reason}: the old AI translation was confirmed ` +
-      `against a meaning basis [${loss.old.join(', ').slice(0, 200)}] that today's context does not carry ` +
-      `[${loss.today.join(', ').slice(0, 200)}]; nothing is reviewed, regenerated or retired, the existing content is kept` });
+    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: `${AI_BASIS_LOST}: ${continuity.reason}: the continuity of the ` +
+      'meaning basis the old AI translation was approved with is not proven today; the existing content is kept, not ' +
+      `re-checked, not retired ${safeStringify(continuity.evidence).slice(0, 600)}` });
   }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
@@ -3232,6 +3259,10 @@ export async function reviewExistingTranslations(
           if (fixed) { keptAnswer = fixed.answer; c.qualityReview = fixed.review; }
           else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
         }
+        // C-1207-13: how the continuity of the basis was proven (it admitted the old translation to this review; the
+        // review, not the continuity, confirms the translation)
+        if (c.basisContinuity) c.qualityReview = { ...(c.qualityReview as any ?? {}), basis_continuity: { mode: c.basisContinuity.mode,
+          ...c.basisContinuity.evidence } } as any;
         // the same values with today's review (binding to the current context)
         c.g7KeepingNow = true;
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
@@ -3257,7 +3288,7 @@ export async function reviewExistingTranslations(
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {},
-          translation: typeof r.translation === 'string' ? r.translation : undefined })),
+          translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null })),
         reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
         // C-1201-07: the verdict code - only a real review verdict (not a missing review) may later retire the old content
         code: String(decisions.get(ref) ?? '') };
