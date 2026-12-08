@@ -78,6 +78,18 @@ export async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: numbe
   return out;
 }
 
+// C-1207-10 (decided 08.12.2026, query 1051: the same ha godt av input - with the kept marks high accepted the wrong
+// second pair 3/3, without them it dropped it 3/3): when a translation is requested the reviewer gets no marks of
+// origin or earlier approval - an old translation is judged like any proposal. The basis, the selected senses, the
+// requested fields and the equivalents stay; the marks stay for the code (risk group, card translation, sense checks).
+export const ORIGIN_MARKS = ['kept_translation', 'kept_example', 'duplicate_content_origin'] as const;
+export function reviewInputForModel<T extends { missing: unknown; answer?: any }>(input: T): T {
+  if (!asksTranslation(input.missing) || !input.answer || typeof input.answer !== 'object') return input;
+  const answer = { ...input.answer };
+  for (const k of ORIGIN_MARKS) delete answer[k];
+  return { ...input, answer };
+}
+
 /** An abort of the review call by its own time limit (fetch AbortSignal.timeout). */
 export function isReviewTimeout(e: unknown): boolean {
   const name = (e as any)?.name, text = String((e as any)?.message ?? e);

@@ -17,7 +17,7 @@ export type ContinuationIdentity = { prefixKey: string; contextSha: string; jobI
   entityId: string; path: ContinuationPath; missing: string[]; policy: string; reviewer: Record<string, unknown> };
 export type ContinuationRow = { id: string; status: string; proposal: any; proposal_sha: string; context: any;
   generation_requests: unknown[]; timeout_count: number; review_decision: string | null; review_evidence: any;
-  claimed?: boolean };
+  claimed?: boolean; claimed_until?: string | null; refusal_code?: string | null };
 type Rpc = (name: string, args: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>;
 
 export function canonicalJson(value: unknown): string {
@@ -84,6 +84,12 @@ export function continuationStore(rpc: Rpc) {
       Number(await call('d10_ai_review_continuation_release_v1', { p_id: rowId, p_token: token, p_timed_out: timedOut })),
     close: async (rowId: string, token: string, status: 'closed' | 'failed' | 'superseded', note: string): Promise<boolean> =>
       (await call('d10_ai_review_continuation_close_v1', { p_id: rowId, p_token: token, p_status: status, p_note: note })) === true,
+    // C-1207-10: a semantic G7 refusal of exactly this proposal and basis is kept (closed with its code and evidence)
+    refused: async (rowId: string, token: string, code: string, evidence: unknown): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_refused_v1', { p_id: rowId, p_token: token, p_code: code, p_evidence: evidence ?? {} })) === true,
+    /** the kept semantic refusal of this identity and proposal, or null */
+    refusal: async (id: ContinuationIdentity, proposal: unknown): Promise<ContinuationRow | null> =>
+      (await call('d10_ai_review_continuation_refusal_v1', { p_prefix_key: id.prefixKey, p_proposal_sha: await proposalSha(proposal) })) ?? null,
   };
 }
 export type ContinuationStore = ReturnType<typeof continuationStore>;

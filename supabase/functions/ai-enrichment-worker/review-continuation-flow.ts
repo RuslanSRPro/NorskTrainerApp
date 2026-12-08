@@ -4,6 +4,7 @@
 // proposal of a deferred review and the accepted verdict before the publish; the caller closes the row after a
 // confirmed write. Diagnostic and dry runs never come here (continuationEnabled).
 import { throwIfSourceDeferred } from '../_shared/source-request.ts';
+import { AI_REVIEW_PROTOCOL_ERROR } from './review-protocol.ts';
 import { RISK_REVIEWER, EXPRESSION_POLICY } from './expression-ai.ts';
 import { reviewDeferral, deferredDecision, AI_REVIEW_TIMEOUT } from './review-risk.ts';
 import { continuationIdentity, rowIntact, proposalSha, afterDeferral, type ContinuationStore, type ContinuationRow,
@@ -33,13 +34,19 @@ export async function resumeContinuation(store: ContinuationStore, token: string
     await store.close(row.id, token, 'superseded', 'the proposal changed or the row is not intact');
     return {};
   }
-  if (!(await store.claim(row.id, token))) return { skip: deferredDecision('claimed', 'another call is reviewing this proposal') };
+  if (!(await store.claim(row.id, token))) {
+    // C-1207-10: the retry waits for the other call's claim (the batch worker reads retry_after_s; no attempt is spent)
+    const left = row.claimed_until ? Math.max(1, Math.ceil((Date.parse(row.claimed_until) - Date.now()) / 1000)) : 60;
+    return { skip: deferredDecision('claimed', `another call is reviewing this proposal; retry_after_s=${left}`) };
+  }
   row.claimed = true;
   return { kept: { row, ident } };
 }
 export type SettleItem = { ref: number; candidate: { jobId?: string | null; kind: string; id: string; lemma: string;
   selectedContext?: string | null; generationRequests?: unknown[]; qualityReview?: unknown }; path: ContinuationPath;
-  missing: string[]; proposal: any; risky: boolean; decision: string | null | undefined; kept?: KeptReview };
+  missing: string[]; proposal: any; risky: boolean; decision: string | null | undefined; kept?: KeptReview;
+  // C-1207-10: the evidence of a refusal (G7 keeps a semantic refusal of exactly this proposal and basis)
+  refusalEvidence?: unknown };
 // after the review: a deferred risky item keeps its proposal (and leaves this call), an accepted one keeps its verdict
 // before the publish, a refused one closes its row. A database error never counts as a review timeout.
 export async function settleContinuations(store: ContinuationStore, token: string, items: SettleItem[],
@@ -65,6 +72,11 @@ export async function settleContinuations(store: ContinuationStore, token: strin
         if (row.claimed !== false && await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {
           accepted.set(it.ref, { row, ident });
         }
+      } else if (it.path === 'g7' && isSemanticRefusal(it.decision)) {
+        // C-1207-10: a semantic refusal of the old translation is kept for this proposal and basis - the next call goes
+        // straight to generation; a protocol error, a timeout or a lack of time never becomes such a refusal
+        if (!row) row = await open();
+        if (row.claimed !== false) await store.refused(row.id, token, String(it.decision), it.refusalEvidence ?? {});
       } else if (row) {
         await store.close(row.id, token, 'closed', `refused: ${String(it.decision).slice(0, 200)}`);
       }
@@ -76,4 +88,17 @@ export async function settleContinuations(store: ContinuationStore, token: strin
     }
   }
   return { out, accepted };
+}
+
+// C-1207-10: a review verdict about the content itself (not a deferral, not a protocol error of the model answer)
+export function isSemanticRefusal(decision: string | null | undefined): decision is string {
+  return typeof decision === 'string' && decision.length > 0 && reviewDeferral(decision) === null &&
+    !decision.startsWith(AI_REVIEW_PROTOCOL_ERROR);
+}
+/** C-1207-10: the kept semantic G7 refusal of exactly this old proposal and basis (code + evidence), or null. */
+export async function rememberedRefusal(store: ContinuationStore,
+  c: { jobId?: string | null; kind: string; id: string; selectedContext?: string | null }, missing: string[],
+  proposal: unknown): Promise<{ code: string; evidence: unknown } | null> {
+  const row = await store.refusal(await continuationIdentityFor(c, 'g7', missing), proposal);
+  return row?.refusal_code ? { code: row.refusal_code, evidence: row.review_evidence ?? null } : null;
 }

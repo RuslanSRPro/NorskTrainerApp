@@ -1,3 +1,25 @@
+## 08.12.2026 — контроль C-1207-08 не пройден; C-1207-10 подготовлен (M273, D81). Начать отсюда.
+- eb103e84: 5 продолжений open (ожидания съели попытки), ha godt av пара 2 принята high в G7; 1051: с метками kept AAA,
+  вслепую DDD. Стоимость (1048): $0.149 за задачу, high 66 %, kept_recheck 63 %, 10 таймаутов high.
+- Порядок: SQL 1052 (миграция C-1207-10, строки проверки), скрипт 1053 (тесты, deno check, выкладка ai-enrichment-worker,
+  lexical-worker, lexin-example-translation-worker, ai-review-experiment, job-enrichment-batch-worker; коммит).
+- Затем малый контроль: ha godt av, fint skal det være, en sterk en, fare feil + sterk bøyning, den sterke mann,
+  sterke saker, tyv i lyset, som et tent lys; 1045, 1048, 1049 — без открытых продолжений, проверка опубликованных
+  переводов. 50 / 200 — только после этого. Двойную проверку high не добавлять.
+
+## 08.12.2026 — C-1207-08 (2e5df6f) и C-1207-09 (e5e7c0d) выложены; идёт контрольный анализ. Начать отсюда.
+- Применены SQL 1043 (продолжение проверки) и 1046 (расход ИИ). Выложены ai-enrichment-worker, lexical-worker,
+  lexin-example-translation-worker, ai-review-experiment, job-enrichment-batch-worker (C-1207-08) и снова первые четыре
+  (C-1207-09).
+- Сейчас: повторный анализ ha godt av, fint skal det være, en sterk en, fare feil. Затем 1045 (публикация удаляет старую
+  вторую пару; effort / risk_group в свидетельстве; строки продолжения; доля рискованных групп) и 1048 (стоимость задачи
+  по low / high и группам). После них — M271 / M272 verified или разбор.
+- Решить по 1045 / 1048: сужать ли kept_recheck при полном аудите (все выражения с ИИ-переводом идут на high); затем
+  малый контроль, 50, после оценки 200.
+- Открыто: первая генерация на gemini-2.5-flash-lite (у Google объявлен вывод из обращения — проверить, не падает ли
+  и не уходит ли всё на OpenAI); spille sine kort fint (se kort); bringe for dagens lys; TRANSLATION_REVIEW / AMBIGUOUS_POS;
+  новый контрольный набор эксперимента (c12 — спорный).
+
 ## 08.12.2026 — C-1207-08 выложен (2e5df6f, SQL 1043 применён); C-1207-09 подготовлен (расход ИИ, M272). Начать отсюда.
 - Порядок: SQL 1046 (миграция расхода, 2 строки проверки), скрипт 1047 (тесты, deno check, выкладка ai-enrichment-worker,
   lexical-worker, lexin-example-translation-worker, ai-review-experiment; коммит).

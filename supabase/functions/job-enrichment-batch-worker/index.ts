@@ -3,6 +3,8 @@ import { sourceFetch, sourceHandler, throwIfSourceDeferred, onSourceDeferred, is
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {isResidueRetryable,residueRetryDelaySeconds} from '../_shared/d10-enrichment-residue-policy.ts';
+// C-1207-10: waiting for a review continuation is not a failed attempt
+import {continuationWaitOf,CONTINUATION_WAIT_LIMIT} from '../_shared/d10-enrichment-residue-policy.ts';
 import { rateLimitRetrySeconds } from '../_shared/d10-rate-limit.ts';
 import {aggregateItemOutcome,enrichmentWorkerPageLimit,selectAggregateBatch} from '../_shared/d10-enrichment-page-contract.ts';
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
@@ -518,6 +520,19 @@ async function writeBatchOutcome(
   if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
 }
 
+// C-1207-10: an item whose every error is a continuation wait - retry without spending an attempt (the wait limit is
+// counted only for real deferred runs; at the limit the item and its continuation are closed together, failed)
+async function writeBatchWait(jobId: string, chain: Chain, itemId: string,
+  wait: { kind: string; counts: boolean; retryAfter: number }, detail: unknown): Promise<string> {
+  const { data, error } = await supabase.rpc('d10_record_enrichment_wait_v1', {
+    p_job_id: jobId, p_chain: chain, p_item_id: itemId, p_kind: wait.kind, p_counts: wait.counts,
+    p_limit: CONTINUATION_WAIT_LIMIT, p_retry_after_seconds: wait.retryAfter,
+    p_error: boundedErrorText(safeStringify(withoutGenerationRequests(detail))),
+  });
+  if (error) throw new Error(`ENRICHMENT_WAIT_WRITE_FAILED:${safeStringify(error)}`);
+  return String((data as any)?.status ?? 'retry');
+}
+
 // C-1123-34 (25.11.2026): one AI pass per card per analysis. Only the primary item of a card goes to the AI chain;
 // another item of the same card in this job (a duplicate redirected to its main card, a word and its form in one
 // text) is recorded done / same_card_other_item without an AI call. Before: both were sent (one page -> [bry, bry],
@@ -657,6 +672,14 @@ async function runAggregateResidue<T extends { id: string }>(params: {
     const unknownWholeBatch=!result.ok || (rawErrors.length>0 && matching.length===0 &&
       Number(result.data?.error_count??result.data?.failed??0)>=claimed.length);
     const itemDetail=matching.length?matching:result.data;
+    // C-1207-10: a continuation wait (budget / next call / claimed / review timeout) is not a failed attempt
+    const wait=matching.length>0?continuationWaitOf(matching):null;
+    if(wait){
+      failed++;
+      const waitStatus=await writeBatchWait(params.jobId,params.chain,item.id,wait,itemDetail);
+      if(waitStatus==='failed')permanent++;else retryable++;
+      continue;
+    }
     const retry=isRetryable(result.status,itemDetail);
     // An unattributed failure of a multi-item batch never fails its members:
     // they are retried in a smaller batch (see aggregateItemOutcome).
@@ -1151,6 +1174,9 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   }), { successful: 0, failed: 0, retryable: 0, permanent: 0, errors: [] as Record<string, unknown>[],
     residueWaiting: 0, residueFailed: 0 });
   stats.successful += same.twinsDone;
+  // C-1207-10: review continuations of items that already have a final outcome are closed (they never hold the job)
+  const { error: reconcileError } = await supabase.rpc('d10_ai_review_continuation_reconcile_v1', { p_job_id: jobId });
+  if (reconcileError) console.error('job-enrichment-batch-worker: continuation reconcile failed', safeStringify(reconcileError));
 
   return buildResult(items.length, stats, count, offset, limit);
 }

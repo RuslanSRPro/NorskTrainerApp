@@ -12,7 +12,7 @@ import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from '.
 import { recordAiUsage, failureOutcome, type UsageMeta } from './ai-usage.ts';   // C-1207-09: cost of each call
 // C-1207-08: effort high for the risky groups, inside the time budget of the outer call
 import { expressionReviewRisk, deferredDecision, riskReviewWindow, runLimited, isReviewTimeout, RISK_REVIEW_EFFORT,
-  RISK_REVIEW_MAX_PARALLEL } from './review-risk.ts';
+  RISK_REVIEW_MAX_PARALLEL, reviewInputForModel } from './review-risk.ts';
 export const EXPRESSION_POLICY = EXPRESSION_SEMANTIC_REVIEW_VERSION;
 const model = 'gpt-6-luna';
 // C-1206-07: the generation request record names the model that generated the expression (attempt > 0)
@@ -145,7 +145,9 @@ export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: 
     translation_reason: string, example_reason: string, ...translationQualityProperties('openai'),
     ...translationPairsProperties('openai') })) });
   // C-1207-08: one prompt builder for the ordinary batch and for each risky item
-  const promptFor = (eligible: any[]): string => {
+  const promptFor = (items: any[]): string => {
+  // C-1207-10: a requested translation is reviewed blind (no marks of origin / earlier approval reach the model)
+  const eligible = items.map(reviewInputForModel);
   // C-1123-36: the KEPT TRANSLATION rule only when an input carries a kept translation (see pos-sense-guard)
   const keptNote = eligible.some(input => input.answer?.kept_translation === true)
     ? `KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows

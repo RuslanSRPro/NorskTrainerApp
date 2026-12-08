@@ -25,6 +25,32 @@ const NETWORK_TRANSIENT=/error sending request|connection closed before message 
 // D10 15.10.2026: Ordbøkene 5xx in a nested error text.
 const ORDBOKENE_SERVER_ERROR=/ordbokene returned http 5\d\d/i;
 
+// C-1207-10 (decided 08.12.2026): waiting for a continuation is not a failed attempt. An item whose every matched error
+// is a wait goes to d10_record_enrichment_wait_v1 (retry without attempt_count):
+//   budget / next_call (AI_RETRY_NEXT_CALL) - a real deferred run: counts towards the wait limit (8);
+//   claimed - another call holds the proposal: does not count, the retry waits for the claim (retry_after_s);
+//   timeout - a real review timeout: counted by the continuation itself (2 -> AI_REVIEW_TIMEOUT), not here.
+// A model error ('error'), a continuation the database could not keep, or any other error: the ordinary policy.
+export type ContinuationWait = { kind: 'budget' | 'next_call' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
+export const CONTINUATION_WAIT_LIMIT = 8;
+export function continuationWaitOf(texts: readonly string[]): ContinuationWait | null {
+  if (!texts.length) return null;
+  const kinds: ContinuationWait[] = [];
+  for (const t of texts) {
+    if (/continuation not kept/i.test(t)) return null;
+    const m = /AI_REVIEW_DEFERRED: (budget|claimed|timeout)\b/.exec(t);
+    if (m) {
+      const after = Number(/retry_after_s=(\d+)/.exec(t)?.[1]);
+      kinds.push(m[1] === 'claimed'
+        ? { kind: 'claimed', counts: false, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
+        : { kind: m[1] as 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
+    } else if (/AI_RETRY_NEXT_CALL/.test(t)) kinds.push({ kind: 'next_call', counts: true, retryAfter: 30 });
+    else return null;
+  }
+  const counting = kinds.find(k => k.counts);
+  return counting ?? kinds.reduce((a, b) => (b.retryAfter > a.retryAfter ? b : a));
+}
+
 export function residueRetryDelaySeconds(result:ResidueWorkerResult):number {
   const data=result.data as Record<string,unknown>|null;
   const supplied=Number(data?.retry_after_seconds??data?.retry_after);

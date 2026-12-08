@@ -21,7 +21,7 @@ import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS } from './r
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, type ContinuationStore } from './review-continuation.ts';
-import { resumeContinuation, settleContinuations, deferredItemError, type KeptReview } from './review-continuation-flow.ts';
+import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, type KeptReview } from './review-continuation-flow.ts';
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
 import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
 import { OPENAI_WORD_MODEL } from './openai-json.ts';
@@ -3074,9 +3074,20 @@ async function reviewExistingTranslations(
   // old pairs) reviewed again, a kept accepted verdict reused, a proposal held by another call left alone
   const g7Kept = new Map<number, KeptReview>();
   const g7Out = new Set<number>();
+  // C-1207-10: a semantic refusal of exactly this old proposal and basis, kept earlier in this job - the old translation
+  // is not reviewed again (the next step is the generation, with the refusal code for the retire rules)
+  const g7Remembered = new Map<number, { code: string; evidence: unknown }>();
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
     if (c.kind !== 'expression' || !continuationEnabled(c, ctx.dryRun)) continue;
+    try {
+      // the refusal may have been kept after the translation-only second review (C-1117-36: the old example failed)
+      const translationOnly = { ...x.answer };
+      for (const k of ['kept_example', 'example_nb', 'example_translation_ua', 'example_highlights_nb', 'example_highlights_uk']) delete (translationOnly as any)[k];
+      const remembered = await rememberedRefusal(ctx.store, c, x.reviewed, x.answer) ??
+        (x.reviewed.includes('example') ? await rememberedRefusal(ctx.store, c, ['translation_ua', 'translation_en'], translationOnly) : null);
+      if (remembered) { g7Remembered.set(ref, remembered); continue; }
+    } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 refusal lookup failed', c.id, String(e)); }
     try {
       const r = await resumeContinuation(ctx.store, ctx.claimToken, c, 'g7', x.reviewed, x.answer);
       if (r.skip) { g7Out.add(ref); errors.push(deferredItemError(c, r.skip)); }
@@ -3085,7 +3096,8 @@ async function reviewExistingTranslations(
   }
   let decisions = new Map<number, string | null>();
   try {
-    decisions = await reviewAll(eligible.flatMap((x, ref) => g7Out.has(ref) || g7Kept.get(ref)?.row.status === 'reviewed' ? [] :
+    decisions = await reviewAll(eligible.flatMap((x, ref) => g7Out.has(ref) || g7Remembered.has(ref) ||
+        g7Kept.get(ref)?.row.status === 'reviewed' ? [] :
         [{ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
         context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer }]),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
@@ -3093,6 +3105,10 @@ async function reviewExistingTranslations(
     for (const [ref, k] of g7Kept) if (k.row.status === 'reviewed') {
       decisions.set(ref, null);
       eligible[ref].p.candidate.qualityReview = k.row.review_evidence;
+    }
+    for (const [ref, r] of g7Remembered) {
+      decisions.set(ref, r.code);
+      eligible[ref].p.candidate.qualityDiagnostic = r.evidence as any;
     }
     for (const [ref, x] of eligible.entries()) {
       if (x.p.candidate.kind === 'lexeme' && x.oldExample) {
@@ -3122,10 +3138,10 @@ async function reviewExistingTranslations(
   }
   // C-1207-08: keep / close the continuation; a deferred card leaves this call (no regeneration, nothing written)
   const g7Settled = await settleContinuations(ctx.store, ctx.claimToken, eligible.flatMap((x, ref) =>
-    g7Out.has(ref) || x.p.candidate.kind !== 'expression' || !continuationEnabled(x.p.candidate, ctx.dryRun) ? [] :
+    g7Out.has(ref) || g7Remembered.has(ref) || x.p.candidate.kind !== 'expression' || !continuationEnabled(x.p.candidate, ctx.dryRun) ? [] :
       [{ ref, candidate: x.p.candidate, path: 'g7' as const, missing: x.reviewed, proposal: x.answer,
         risky: expressionReviewRisk({ context: x.p.candidate.selectedContext, missing: x.reviewed, answer: x.answer }) !== null,
-        decision: decisions.get(ref), kept: g7Kept.get(ref) }]), errors);
+        decision: decisions.get(ref), kept: g7Kept.get(ref), refusalEvidence: x.p.candidate.qualityDiagnostic }]), errors);
   for (const ref of g7Settled.out) g7Out.add(ref);
   for (let ref = 0; ref < eligible.length; ref++) {
     const d = decisions.get(ref);

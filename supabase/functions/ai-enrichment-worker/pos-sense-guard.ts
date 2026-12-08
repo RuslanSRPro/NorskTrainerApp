@@ -1,4 +1,5 @@
 import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemini word review
+import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
@@ -958,7 +959,9 @@ parenthesis («bok (ei bok)», «boken (boka)», C-1119-02); that is not an extr
     : '';
   // C-1123-36 (26.11.2026): the KEPT TRANSLATION rule only when an input carries a kept translation - as an always-on
   // paragraph it made the review of Lexin example translations refuse every example ("not supported by the article")
-  const keptNote = eligible.some(input => input.answer?.kept_translation === true)
+  // C-1207-10: what the model sees - a requested translation without marks of origin / earlier approval
+  const forModel = eligible.map(reviewInputForModel);
+  const keptNote = forModel.some(input => input.answer?.kept_translation === true)
     ? `KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
 that translation next to the example. The Norwegian example must use the lemma in exactly the sense of
 answer.translation_ua / translation_en, and the Ukrainian example translation must render the target by the kept
@@ -1048,7 +1051,7 @@ true when no example was requested. A highlight problem never sets translation_s
 The reason must name what failed: the translation, the example sense, the example translation or the highlights. A decision is an AI review, not source verification.
 Write reason as one short English sentence. Do not quote or reproduce input wording.
 Apostrophes do not need escaping in JSON. Return schema-conforming JSON only.
-${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(eligible)}`;
+${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)}`;
   let parsed: unknown;
   let reviewModel = model;
   if (provider === 'openai') {
