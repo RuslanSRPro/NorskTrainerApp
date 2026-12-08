@@ -1,0 +1,101 @@
+// supabase/functions/ai-enrichment-worker/review-continuation.ts
+// C-1207-08 (decided 08.12.2026): the continuation of a risky expression review across calls. reviewExpressions only
+// decides the risk and reviews; the CALLER (the batch path and G7 of processCandidatesBatch) keeps the proposal here
+// when the high review was deferred, and the verdict when it was accepted, so
+//  - the next call reviews the SAME proposal (no new generation) and a slow item is not lost;
+//  - a failed publish after an accepted verdict does not repeat the review (the verdict is reused);
+//  - two calls never review the same proposal at once (a claim for a limited time);
+//  - only real review timeouts count towards the limit (CONTINUATION_TIMEOUT_LIMIT); a deferral for lack of time,
+//    a claim held by another call or a database error do not.
+// The key binds the job, the card, the path, the basis (context), missing, the policy, the reviewer and the proposal
+// itself; the row keeps the basis, the proposal and the generation history - the published answer is provably the
+// reviewed one. Diagnostic and dry runs never touch it (continuationEnabled).
+export const CONTINUATION_CLAIM_TTL_S = 120;
+export const CONTINUATION_TIMEOUT_LIMIT = 2;
+export type ContinuationPath = 'generation' | 'g7';
+export type ContinuationIdentity = { prefixKey: string; contextSha: string; jobId: string; entityKind: string;
+  entityId: string; path: ContinuationPath; missing: string[]; policy: string; reviewer: Record<string, unknown> };
+export type ContinuationRow = { id: string; status: string; proposal: any; proposal_sha: string; context: any;
+  generation_requests: unknown[]; timeout_count: number; review_decision: string | null; review_evidence: any;
+  claimed?: boolean };
+type Rpc = (name: string, args: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>;
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as any).filter(k => (value as any)[k] !== undefined).sort()
+      .map(k => `${JSON.stringify(k)}:${canonicalJson((value as any)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+export async function sha256Hex(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const parsed = (context: unknown) => { try { return typeof context === 'string' ? JSON.parse(context) : context; } catch { return context; } };
+export const proposalSha = (proposal: unknown) => sha256Hex(canonicalJson(proposal));
+
+export async function continuationIdentity(i: { jobId: string; entityKind: string; entityId: string; path: ContinuationPath;
+  context: unknown; missing: string[]; policy: string; reviewer: Record<string, unknown> }): Promise<ContinuationIdentity> {
+  const contextSha = await sha256Hex(canonicalJson(parsed(i.context)));
+  const missing = [...i.missing].sort();
+  const prefixKey = await sha256Hex(canonicalJson([i.jobId, i.entityKind, i.entityId, i.path, contextSha, missing, i.policy, i.reviewer]));
+  return { prefixKey, contextSha, jobId: i.jobId, entityKind: i.entityKind, entityId: i.entityId, path: i.path, missing,
+    policy: i.policy, reviewer: i.reviewer };
+}
+
+/** Continuation only for a real job run: never in a dry run, a diagnostic run or without a job. */
+export function continuationEnabled(candidate: { jobId?: string | null; diagnoseOnly?: boolean }, dryRun: boolean): boolean {
+  return !dryRun && candidate.diagnoseOnly !== true && typeof candidate.jobId === 'string' && candidate.jobId.length > 0;
+}
+
+/** A stored row is used only when its proposal still has its own fingerprint. */
+export async function rowIntact(row: ContinuationRow | null): Promise<boolean> {
+  return !!row && row.proposal !== undefined && (await proposalSha(row.proposal)) === row.proposal_sha;
+}
+
+export function continuationStore(rpc: Rpc) {
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { data, error } = await rpc(name, args);
+    if (error) throw new Error(`${name}: ${error.message ?? JSON.stringify(error)}`);
+    return data;
+  };
+  return {
+    /** the open or reviewed row of this identity (latest), or null */
+    find: async (id: ContinuationIdentity): Promise<ContinuationRow | null> =>
+      (await call('d10_ai_review_continuation_find_v1', { p_prefix_key: id.prefixKey })) ?? null,
+    /** stores the proposal (once per key) and claims it for this call; claimed false = another call holds it */
+    open: async (id: ContinuationIdentity, p: { proposal: unknown; context: unknown; generationRequests?: unknown[];
+      senseRefs?: string[] }, token: string): Promise<ContinuationRow> => {
+      const sha = await proposalSha(p.proposal);
+      return await call('d10_ai_review_continuation_open_v1', { p_row: {
+        job_id: id.jobId, entity_kind: id.entityKind, entity_id: id.entityId, path: id.path, prefix_key: id.prefixKey,
+        continuation_key: `${id.prefixKey}:${sha}`, context_sha: id.contextSha, missing: id.missing, policy_version: id.policy,
+        reviewer: id.reviewer, sense_refs: p.senseRefs ?? [], proposal_sha: sha, proposal: p.proposal,
+        context: parsed(p.context), generation_requests: p.generationRequests ?? [] }, p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S });
+    },
+    claim: async (rowId: string, token: string): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_claim_v1', { p_id: rowId, p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S })) === true,
+    /** the accepted verdict, kept before the publish (a failed publish reuses it) */
+    reviewed: async (rowId: string, token: string, evidence: unknown): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_reviewed_v1', { p_id: rowId, p_token: token, p_evidence: evidence ?? {} })) === true,
+    /** gives the row back; timedOut counts a real review timeout; returns the timeout count */
+    release: async (rowId: string, token: string, timedOut: boolean): Promise<number> =>
+      Number(await call('d10_ai_review_continuation_release_v1', { p_id: rowId, p_token: token, p_timed_out: timedOut })),
+    close: async (rowId: string, token: string, status: 'closed' | 'failed' | 'superseded', note: string): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_close_v1', { p_id: rowId, p_token: token, p_status: status, p_note: note })) === true,
+  };
+}
+export type ContinuationStore = ReturnType<typeof continuationStore>;
+
+/** After a deferred review: a real timeout counts; at the limit the row fails (AI_REVIEW_TIMEOUT), else it is released. */
+export async function afterDeferral(store: ContinuationStore, rowId: string, token: string,
+  cause: 'budget' | 'timeout' | 'error' | 'claimed'): Promise<{ final: boolean; timeouts: number }> {
+  if (cause === 'claimed') return { final: false, timeouts: 0 };   // another call holds it: nothing of ours to release
+  const timeouts = await store.release(rowId, token, cause === 'timeout');
+  if (cause === 'timeout' && timeouts >= CONTINUATION_TIMEOUT_LIMIT) {
+    await store.close(rowId, token, 'failed', `${timeouts} review timeouts`);
+    return { final: true, timeouts };
+  }
+  return { final: false, timeouts };
+}

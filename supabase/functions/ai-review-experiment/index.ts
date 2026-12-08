@@ -1,0 +1,98 @@
+// supabase/functions/ai-review-experiment/index.ts
+// C-1207-07 (decided 08.12.2026, quality v4): the review experiment. Runs the pipeline's own expression review
+// (reviewExpressions, the same prompt and code checks) on FIXED inputs with a reviewer from a closed list, and returns
+// every verdict with its tokens and time. No database client: nothing can be written here. Nothing is generated.
+// Only a call with this project's secret key (or the legacy service role key) is accepted (the AI costs money).
+// Body: { variant: <key of VARIANTS>, repeats: 1..3, batch_size: 1..5, dry_run?: boolean,
+//         only?: [case ids], first_repeat?: 1..3 (the number of the first repeat: the order seed), cases: [{ id, group, input: { lemma, pos, context (string), missing, answer } }] (at most 30) }
+// dry_run: only the code checks before the model (sourceSenseError) - no AI call.
+import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { reviewExpressions, type ReviewRunOptions } from '../ai-enrichment-worker/expression-ai.ts';
+import { sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
+import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
+
+const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
+  'luna-low': { provider: 'openai', model: 'gpt-6-luna', effort: 'low' },
+  'luna-medium': { provider: 'openai', model: 'gpt-6-luna', effort: 'medium' },
+  'luna-high': { provider: 'openai', model: 'gpt-6-luna', effort: 'high' },
+  // gemini-2.5-pro answered 404 on 08.12.2026 (retired); the current Pro is a preview, the current stable is Flash
+  'gemini-3.1-pro': { provider: 'gemini', model: 'gemini-3.1-pro-preview' },
+  'gemini-3.7-flash': { provider: 'gemini', model: 'gemini-3.7-flash' },
+};
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+
+// a fixed order per repeat (seeded), so a rerun gives the same order and the order differs between repeats
+function shuffled<T>(list: T[], seed: number): T[] {
+  const out = [...list];
+  let s = (seed * 2654435761) >>> 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+serve(async (req) => {
+  if (req.method !== 'POST') return json({ ok: false, error: 'Use POST' }, 405);
+  // the project's internal authorization (as naob-forms-worker): a secret key (sb_secret_) in apikey, or the legacy service key
+  if (!hasInternalSecretApiKey(req.headers.get('apikey'), Deno.env.get('SUPABASE_SECRET_KEYS')) &&
+      !hasInternalServiceAuthorization(req.headers.get('authorization'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '')) {
+    return json({ ok: false, error: 'FORBIDDEN' }, 403);
+  }
+  const body = await req.json().catch(() => null);
+  const variant = VARIANTS[String(body?.variant ?? '')];
+  const cases = Array.isArray(body?.cases) ? body.cases : null;
+  const repeats = Number(body?.repeats ?? 1);
+  const batchSize = Number(body?.batch_size ?? 3);
+  const firstRepeat = Number(body?.first_repeat ?? 1); // lets one run be split into several calls (the time limit of a call)
+  if (!variant && body?.dry_run !== true) return json({ ok: false, error: 'UNKNOWN_VARIANT', allowed: Object.keys(VARIANTS) }, 400);
+  if (!cases || cases.length < 1 || cases.length > 30 || !Number.isInteger(repeats) || repeats < 1 || repeats > 3 ||
+      !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 5 || !Number.isInteger(firstRepeat) || firstRepeat < 1 || firstRepeat > 3) return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
+  for (const c of cases) {
+    const i = c?.input;
+    if (typeof c?.id !== 'string' || typeof i?.lemma !== 'string' || typeof i?.context !== 'string' || !Array.isArray(i?.missing) ||
+        typeof i?.answer !== 'object' || i.answer === null) return json({ ok: false, error: 'INVALID_CASE', id: c?.id ?? null }, 400);
+    try { JSON.parse(i.context); } catch { return json({ ok: false, error: 'INVALID_CONTEXT', id: c.id }, 400); }
+  }
+  // only: run just these case ids (one request per model call keeps a request under the gateway limit of 150 s)
+  const only = Array.isArray(body?.only) ? new Set(body.only.map(String)) : null;
+  const selected = only ? cases.filter((c: any) => only.has(c.id)) : cases;
+  if (!selected.length) return json({ ok: false, error: 'NO_CASES_SELECTED' }, 400);
+  if (body.dry_run === true) {
+    return json({ ok: true, dry_run: true, checks: cases.map((c: any) => ({ id: c.id,
+      source_error: sourceSenseError({ ref: 0, lemma: c.input.lemma, pos: c.input.pos ?? 'expression', context: c.input.context,
+        missing: c.input.missing, answer: c.input.answer }) })) });
+  }
+  const results: any[] = [];
+  const calls: any[] = [];
+  for (let r = 0; r < repeats; r++) {
+    const order = shuffled(selected, firstRepeat + r);
+    for (let at = 0; at < order.length; at += batchSize) {
+      const batch = order.slice(at, at + batchSize);
+      const inputs = batch.map((c: any, ref: number) => ({ ref, lemma: c.input.lemma, pos: c.input.pos ?? 'expression',
+        context: c.input.context, missing: c.input.missing, answer: c.input.answer }));
+      const evidence = new Map<number, any>();
+      const usage: any[] = [];
+      let decisions = new Map<number, string | null>();
+      let error: string | null = null;
+      try {
+        decisions = await reviewExpressions(inputs, (ref, e) => evidence.set(ref, e), (ref, e) => evidence.set(ref, e),
+          { ...variant, onUsage: (u) => usage.push(u) });
+      } catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
+      calls.push({ repeat: firstRepeat + r, cases: batch.map((c: any) => c.id), usage, error });
+      batch.forEach((c: any, ref: number) => {
+        const e = evidence.get(ref);
+        results.push({ id: c.id, group: c.group ?? null, repeat: firstRepeat + r, decision: error ? `CALL_FAILED: ${error}` : decisions.get(ref) ?? null,
+          reason: e?.reason ?? null, checks: e?.checks ? {
+            meaning_uk: e.checks.meaning_uk, meaning_en: e.checks.meaning_en, natural_uk: e.checks.natural_uk,
+            uk_scope_supported: e.checks.uk_scope_supported, uk_well_formed: e.checks.uk_well_formed,
+            en_scope_supported: e.checks.en_scope_supported, same_selected_sense: e.checks.same_selected_sense,
+            translation_pairs: e.checks.translation_pairs ?? null, dropped: e.checks.translation_pairs_result?.dropped ?? null,
+            translation_reason: e.checks.translation_reason ?? null } : null });
+      });
+    }
+  }
+  return json({ ok: true, variant: body.variant, repeats, batch_size: batchSize, results, calls });
+});

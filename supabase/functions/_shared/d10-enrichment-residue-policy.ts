@@ -2,6 +2,9 @@ export type ResidueWorkerResult={status:number;data:unknown};
 
 export function isResidueRetryable(status:number,data:unknown):boolean {
   const text=JSON.stringify(data??'').toLowerCase();
+  // C-1207-08: the final AI_REVIEW_TIMEOUT (two real review timeouts of the same proposal) is a technical failure that
+  // is NOT retried again - its text names "timeouts", which the rules below would otherwise read as transient
+  if(text.includes('ai_review_timeout:'))return false;
   return status===0||status===429||(status>=500&&status<=599)||
     /"status"\s*:\s*5\d\d/.test(text)||text.includes('timeout')||
     text.includes('temporarily')||text.includes('unavailable')||

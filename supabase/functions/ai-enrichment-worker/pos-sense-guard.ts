@@ -964,6 +964,9 @@ answer.translation_ua / translation_en, and the Ukrainian example translation mu
 Ukrainian translation (a suitable grammatical form) or, only where that would be unnatural, by a close synonym of the
 same sense. An example of another sense of the article, or a fixed phrase with its own meaning, is wrong:
 example_supported false, and say which sense the example shows. Do not judge the kept translation itself.
+C-1207-08: missing alone decides what is judged. When missing requests translation_ua / translation_en, a kept translation
+(an earlier AI translation reviewed again) is judged exactly like a new one, with translation_pairs for every pair; the
+kept mark never exempts a requested translation.
 `
     : '';
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
