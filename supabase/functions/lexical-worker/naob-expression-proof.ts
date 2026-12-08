@@ -158,6 +158,14 @@ export async function refreshNaobExpressionProof(db: any, expression: string, jo
       if (publishedError || published !== true) throw new Error('NAOB_PUBLICATION_INCOMPLETE');
     }
 
+    // C-1207-11 (query 1057, «fare feil»): the page was read fresh and its publication is complete. A row of this very
+    // address held only by an obsolete «found elsewhere» mark (the expression was once found at another address that later
+    // turned into another article) is current again: lifted by the database after it checks the cached snapshot, the
+    // current publication, the article identity and the row's own anchor in the page. A failure is retried, never a
+    // negative registration (D73).
+    const { error: liftError } = await db.rpc('d10_naob_lift_found_elsewhere_v1', {
+      p_slug: slug, p_fetched_at: page.fetched_at, p_sha256: snapshot.source_html_sha256, p_forms: [bare, 'å ' + bare] });
+    if (liftError) throw new Error('NAOB_STALE_LIFT_FAILED');
     const { data: glosses, error: glossError } = await db.from('naob_expression_glosses')
       .select('expression_lemma,anchor_id,anchor_id_source,source_fetched_at,source_html_sha256,extracted_at')
       .eq('naob_slug', slug).is('stale_at', null).eq('source_html_sha256', snapshot.source_html_sha256)

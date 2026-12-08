@@ -10,6 +10,7 @@
 // The key binds the job, the card, the path, the basis (context), missing, the policy, the reviewer and the proposal
 // itself; the row keeps the basis, the proposal and the generation history - the published answer is provably the
 // reviewed one. Diagnostic and dry runs never touch it (continuationEnabled).
+import type { RefusedTranslation } from './refused-translations.ts';
 export const CONTINUATION_CLAIM_TTL_S = 120;
 export const CONTINUATION_TIMEOUT_LIMIT = 2;
 export type ContinuationPath = 'generation' | 'g7';
@@ -87,6 +88,12 @@ export function continuationStore(rpc: Rpc) {
     // C-1207-10: a semantic G7 refusal of exactly this proposal and basis is kept (closed with its code and evidence)
     refused: async (rowId: string, token: string, code: string, evidence: unknown): Promise<boolean> =>
       (await call('d10_ai_review_continuation_refused_v1', { p_id: rowId, p_token: token, p_code: code, p_evidence: evidence ?? {} })) === true,
+    /** C-1207-11: the translations a semantic review refused for this card, basis and rules version in this job */
+    refusedTranslations: async (id: ContinuationIdentity): Promise<RefusedTranslation[]> => {
+      const rows = await call('d10_ai_review_refused_translations_v1', { p_job_id: id.jobId, p_entity_id: id.entityId,
+        p_context_sha: id.contextSha, p_policy: id.policy });
+      return Array.isArray(rows) ? rows : [];
+    },
     /** the kept semantic refusal of this identity and proposal, or null */
     refusal: async (id: ContinuationIdentity, proposal: unknown): Promise<ContinuationRow | null> =>
       (await call('d10_ai_review_continuation_refusal_v1', { p_prefix_key: id.prefixKey, p_proposal_sha: await proposalSha(proposal) })) ?? null,

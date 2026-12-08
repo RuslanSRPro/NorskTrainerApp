@@ -160,6 +160,12 @@ function fakeDb() {
         if (!r || !live(r) || r.claim_token !== a.p_token) return { data: -1, error: null };
         r.claim_token = null; r.claimed_until = null; if (a.p_timed_out) r.timeout_count++; return { data: r.timeout_count, error: null };
       }
+      case 'd10_ai_review_continuation_refused_v1': {   // C-1207-11: a refusal of the generation path is kept like the G7 one
+        const r = rows.find(r => r.id === a.p_id);
+        if (!r || !live(r) || r.claim_token !== a.p_token) return { data: false, error: null };
+        r.status = 'closed'; r.refusal_code = a.p_code; r.review_evidence = a.p_evidence; r.claim_token = null; r.claimed_until = null;
+        return { data: true, error: null };
+      }
       case 'd10_ai_review_continuation_close_v1': {
         const r = rows.find(r => r.id === a.p_id);
         if (!r || !live(r) || !(r.claim_token == null || r.claim_token === a.p_token || !r.claimed_until || r.claimed_until <= now())) return { data: false, error: null };
@@ -285,6 +291,7 @@ test('flow: an accepted verdict is kept before the publish; a refusal closes the
   const k = (await resumeContinuation(store2, 'c2', c, 'generation', T)).kept!;
   await settle(store2, 'c2', c, 'AI_POS_SENSE_REVIEW_REJECTED', k.row.proposal, k);
   assert.equal(db2.rows[0].status, 'closed');
+  assert.equal(db2.rows[0].refusal_code, 'AI_POS_SENSE_REVIEW_REJECTED');   // C-1207-11: the generation refusal is kept too
   const db3 = fakeDb(); const store3 = continuationStore(db3.rpc);
   await settle(store3, 'c1', c, deferredDecision('budget'), { translation_ua: ['old pair'] }, undefined, 'g7');
   const r = await resumeContinuation(store3, 'c2', c, 'g7', T, { translation_ua: ['changed pair'] });

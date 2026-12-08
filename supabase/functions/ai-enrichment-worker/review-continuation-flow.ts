@@ -7,6 +7,7 @@ import { throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { AI_REVIEW_PROTOCOL_ERROR } from './review-protocol.ts';
 import { RISK_REVIEWER, EXPRESSION_POLICY } from './expression-ai.ts';
 import { reviewDeferral, deferredDecision, AI_REVIEW_TIMEOUT } from './review-risk.ts';
+import { repeatedRefusedTranslation, repeatedRefusalDecision } from './refused-translations.ts';   // C-1207-11
 import { continuationIdentity, rowIntact, proposalSha, afterDeferral, type ContinuationStore, type ContinuationRow,
   type ContinuationIdentity, type ContinuationPath } from './review-continuation.ts';
 
@@ -72,7 +73,7 @@ export async function settleContinuations(store: ContinuationStore, token: strin
         if (row.claimed !== false && await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {
           accepted.set(it.ref, { row, ident });
         }
-      } else if (it.path === 'g7' && isSemanticRefusal(it.decision)) {
+      } else if ((it.path === 'g7' || it.path === 'generation') && isSemanticRefusal(it.decision)) {
         // C-1207-10: a semantic refusal of the old translation is kept for this proposal and basis - the next call goes
         // straight to generation; a protocol error, a timeout or a lack of time never becomes such a refusal
         if (!row) row = await open();
@@ -94,6 +95,14 @@ export async function settleContinuations(store: ContinuationStore, token: strin
 export function isSemanticRefusal(decision: string | null | undefined): decision is string {
   return typeof decision === 'string' && decision.length > 0 && reviewDeferral(decision) === null &&
     !decision.startsWith(AI_REVIEW_PROTOCOL_ERROR);
+}
+/** C-1207-11: the generated answer repeats a translation already refused for this card, basis and senses in this job. */
+export async function repeatedRefusal(store: ContinuationStore,
+  c: { jobId?: string | null; kind: string; id: string; selectedContext?: string | null }, missing: string[],
+  answer: unknown): Promise<{ code: string; evidence: unknown } | null> {
+  const refused = await store.refusedTranslations(await continuationIdentityFor(c, 'generation', missing));
+  const hit = repeatedRefusedTranslation(answer, refused);
+  return hit ? repeatedRefusalDecision(hit) : null;
 }
 /** C-1207-10: the kept semantic G7 refusal of exactly this old proposal and basis (code + evidence), or null. */
 export async function rememberedRefusal(store: ContinuationStore,
