@@ -165,7 +165,15 @@ export type BasisLossReason = 'no_basis_today' | 'selected_sense_unaddressed' | 
   'node_not_verified_today' | 'article_conflict' | 'article_headword_differs' | 'explanation_differs' | 'ambiguous_candidates';
 export type BasisContinuity = { lost: boolean; mode: 'identity' | 'content' | null; reason: BasisLossReason | null;
   evidence: Record<string, unknown> };
-const slugHeadword = (slug: string) => normalizeWord(String(slug).replace(/_\d+$/, ''));
+// C-1207-16 (query 1071 B: «(for)», «(for)_3» -> headword «for»): the headword of an ADDRESS - its homograph number
+// removed and, only when the whole address base is wrapped in one pair of parentheses (NAOB's notation of a headword
+// written in parentheses), that pair. Nothing else is removed, and expressions / explanations are never touched by this.
+export function addressHeadword(slug: string): string {
+  const base = String(slug).replace(/_\d+$/, '');
+  const wrapped = /^\(([^()]+)\)$/.exec(base);
+  return normalizeWord(wrapped ? wrapped[1] : base);
+}
+const slugHeadword = addressHeadword;
 /** Whether the basis one old row was approved with is today's basis, proven by identity or by content (see above). */
 export function basisContinuity(evidence: unknown, todayContext: unknown, facts: NaobBasisFacts = {},
   rowUpdatedAt: string | null = null, rank: number | null = null): BasisContinuity {

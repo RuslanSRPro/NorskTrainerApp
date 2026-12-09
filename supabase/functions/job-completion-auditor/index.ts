@@ -1,4 +1,4 @@
-import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
+import { aiChainRoute, type AiChainState, type AiRoute } from './ai-chain-route.ts';   // C-1207-16
 import { buildAuditReport, evaluateAuditCompletion, type ReviewItem } from "../_shared/completion-contract/v1/audit-report.ts";
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -676,60 +676,27 @@ serve(async (req) => {
     // ai-enrichment-worker их всё равно не починит) ──────────────────────
     const toHeal = workItems.filter((w) => !w.isComplete && !w.onlyMissingIsForms);
 
-    const healResultById = new Map<string, { healed: boolean; heal_error?: string }>();
+    const healResultById = new Map<string, { healed: boolean; heal_error?: string; route?: AiRoute['route']; decided?: boolean }>();
 
-    if (heal && toHeal.length > 0) {
-      const healLexemeIds = toHeal.filter((w) => w.kind === 'lexeme').map((w) => w.id);
-      const healExpressionIds = toHeal.filter((w) => w.kind === 'expression').map((w) => w.id);
-
-      const healResult = await callAiEnrichmentWorker({
-        job_id: jobId,
-        lexeme_ids: healLexemeIds,
-        expression_ids: healExpressionIds,
-        dry_run: false,
+    // C-1207-16: no AI generation here any more (it ran outside the journal of the AI chains: job 4bde3706). Every item
+    // to heal is routed by the journal of THIS job (ai-chain-route.ts): a final outcome of its AI chain is the decision,
+    // listed with its reason; no final outcome -> back to the chains (pipeline-supervisor, ai_chain_required_items).
+    // A failed read of the journal decides nothing: the audit call fails and is retried (D73).
+    let aiChainRequired = 0;
+    if (toHeal.length > 0) {
+      const { data: states, error: statesError } = await supabase.rpc('d10_job_ai_chain_states_v1', {
+        p_job_id: jobId, p_item_ids: eligibleItems.map((item: PageItem) => item.id),
       });
-
-      const healedEntries = Array.isArray(healResult.data?.processed) ? healResult.data.processed : [];
-      const healErrorEntries = Array.isArray(healResult.data?.errors) ? healResult.data.errors : [];
-
+      if (statesError || !Array.isArray(states)) {
+        throw new Error(`AI_CHAIN_STATES_READ_FAILED:${safeStringify(statesError ?? states)}`);
+      }
       for (const w of toHeal) {
-        const matchedProcessed = healedEntries.find(
-          (p: any) => p && (p.id === w.id || p.expression_id === w.id || p.lexeme_id === w.id),
-        );
-        const matchedError = healErrorEntries.find(
-          (e: any) => e && (e.id === w.id || e.expression_id === w.id || e.lexeme_id === w.id),
-        );
-
-        if (matchedError) {
-          healResultById.set(w.id, { healed: false, heal_error: safeStringify(matchedError.error ?? matchedError) });
-        } else if (
-          matchedProcessed &&
-          (!matchedProcessed.write_errors || matchedProcessed.write_errors.length === 0)
-        ) {
-          const healedOk =
-            Boolean(matchedProcessed.skipped) ||
-            (matchedProcessed.translations_written ?? 0) > 0 ||
-            Boolean(matchedProcessed.example_written);
-
-          healResultById.set(w.id, {
-            healed: healedOk,
-            heal_error: healedOk
-              ? undefined
-              : 'ai-enrichment-worker processed the item but wrote nothing (unexpected empty result)',
-          });
-        } else if (matchedProcessed?.write_errors?.length) {
-          healResultById.set(w.id, { healed: false, heal_error: safeStringify(matchedProcessed.write_errors) });
-        } else if (!healResult.ok) {
-          healResultById.set(w.id, {
-            healed: false,
-            heal_error: safeStringify(healResult.data ?? healResult.status),
-          });
-        } else {
-          healResultById.set(w.id, {
-            healed: false,
-            heal_error: 'target id not found in ai-enrichment-worker batch response (neither processed nor errors)',
-          });
-        }
+        const itemIds = new Set(eligibleItems.filter((item: PageItem) =>
+          (w.kind === 'expression' ? item.expression_id : item.lexeme_id) === w.id).map((item: PageItem) => item.id));
+        const route = aiChainRoute(w.kind, w.missingFields,
+          (states as AiChainState[]).filter((s) => itemIds.has(String(s.item_id))));
+        if (route.route === 'required') aiChainRequired++;
+        healResultById.set(w.id, { healed: false, heal_error: route.reason, route: route.route, decided: route.complete });
       }
     }
 
@@ -748,14 +715,10 @@ serve(async (req) => {
         if (healOutcome) {
           entry.healed = healOutcome.healed;
           entry.heal_error = healOutcome.heal_error;
-          // D10 11.11.2026 (agreed after 445): an EXPRESSION whose heal ended with a review decision
-          // (AI rejected, no own definition, example highlights ...) and that misses only translations /
-          // example is a decision about that expression, not an incomplete job (same rule as the review
-          // marks of words). It stays in the problem list; the job is no longer "needs manual review".
-          if (w.kind === 'expression' && healOutcome.healed === false &&
-              ENRICHMENT_REVIEW_PATTERN.test(String(healOutcome.heal_error ?? '')) &&
-              w.missingFields.length > 0 &&
-              w.missingFields.every((f) => f === 'translation_ua' || f === 'translation_en' || f === 'example')) {
+          // C-1207-16 (replaces the D10 11.11.2026 rule that ran after a heal): the AI chain of this job decided (done /
+          // no_data) and only translations / example are missing -> a decision about the item, not an incomplete job;
+          // it stays in the problem list with the reason of its chain
+          if (healOutcome.route === 'decision' && healOutcome.decided) {
             entry.complete = true;
             entry.missing = undefined;
             entry.healed = undefined;
@@ -811,6 +774,7 @@ serve(async (req) => {
           review_marked_items: reviewMarkedIds.length,
           batch_healed: healedCount,
           batch_still_incomplete_after_heal: stillIncompleteAfterHeal.length,
+          ai_chain_required_items: aiChainRequired,   // C-1207-16
           unpromoted_items_remaining: unpromotedItemsRemaining,
           admission_blocked_items: admissionBlockedItems,
           gray_family_items: grayFamilyItems,
@@ -854,6 +818,8 @@ serve(async (req) => {
       review_marked_items: reviewMarkedIds.length,
       items_healed: healedCount,
       items_still_incomplete_after_heal: stillIncompleteAfterHeal.length,
+      // C-1207-16: items without a final outcome of their AI chain - the supervisor routes them back to the chains
+      ai_chain_required_items: aiChainRequired,
       unpromoted_items_remaining: unpromotedItemsRemaining,
       admission_blocked_items: admissionBlockedItems,
       gray_family_items: grayFamilyItems,

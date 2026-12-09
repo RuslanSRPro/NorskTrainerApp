@@ -680,6 +680,18 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
     out.sense_ref = ownSenses[0].ref;
     notes.push('single_main_sense_named_by_code');
   }
+  // C-1207-16 (decided 09.12.2026, «som et tent lys»: the model named the NAOB node 62078163 as a sense of a context with
+  // ONE explanation and no senses -> AI_SENSE_REF_UNKNOWN). The named reference is dropped (kept in ignored_sense_refs,
+  // the answer then goes to the ordinary review) ONLY when nothing can be chosen: exactly one own explanation, addressed
+  // to one source (one NAOB node / Ordbøkene article / Lexin or Wiktionary entry), no senses offered, no
+  // no_definition / unconfirmed / usage-only basis, one translation per language. Anything else: the refusal as before.
+  const unknownRefs = suppliedUnknownSenseRefs(source, out);
+  if (unknownRefs.length && singleAddressedExplanation(source) &&
+      (uk?.length ?? 0) <= 1 && (en?.length ?? 0) <= 1) {
+    out.ignored_sense_refs = unknownRefs;
+    delete out.sense_refs; delete out.sense_ref;
+    notes.push('unknown_sense_ref_dropped_single_explanation');
+  }
   const refs = answerSenseRefs(out);
   const many = (uk?.length ?? 0) > 1 || (en?.length ?? 0) > 1;
   if (many) {
@@ -703,6 +715,31 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
   if (!notes.length) return answer;
   out.normalized_by = [...(Array.isArray(answer.normalized_by) ? answer.normalized_by : []), ...notes];
   return out;
+}
+
+// C-1207-16: the references an answer names that the context does not offer
+function suppliedUnknownSenseRefs(source: any, answer: any): string[] {
+  const basis = basisSenses(source);
+  const offered = basis.senses.length ? new Set(basis.senses.map((s) => s.ref)) : contextSenseRefs(source);
+  return answerSenseRefs(answer).filter((r) => !offered.has(r));
+}
+// C-1207-16: exactly one own explanation addressed to exactly one source, nothing to choose (see normalizeSenseAnswer)
+export function singleAddressedExplanation(source: any): boolean {
+  if (!source || typeof source !== 'object') return false;
+  if (source.no_definition === true || source.unconfirmed_unit === true || source.usage_context_only === true) return false;
+  if (basisSenses(source).senses.length > 0 || contextSenseRefs(source).size > 0) return false;
+  const defs = (Array.isArray(source.definitions) ? source.definitions : []).filter((d: unknown) => typeof d === 'string' && d.trim());
+  if (defs.length !== 1) return false;
+  const identity = (a: any): string | null => {
+    const p = String(a?.provider ?? '');
+    if (p === 'NAOB') return a?.anchor_id != null && String(a.anchor_id).trim() ? `naob#${String(a.anchor_id).trim()}` : null;
+    if (p === 'Ordbokene') return /^\d+$/.test(String(a?.article_id ?? '')) ? `ordbokene#${String(a.article_id)}` : null;
+    if (p === 'Lexin' || p === 'Wiktionary') return a?.entry_id != null && String(a.entry_id).trim() ? `${p}#${String(a.entry_id)}` : null;
+    return null;
+  };
+  const sources = Array.isArray(source.sources) ? source.sources : [];
+  const keys = new Set(sources.map(identity));
+  return sources.length > 0 && keys.size === 1 && !keys.has(null);
 }
 
 // C-1130 T-3: an absent field, an empty list or a list of blank strings = no translation returned

@@ -206,6 +206,11 @@ const ORCHESTRATOR_EXHAUSTED_STAGE2_KEY = '__d10_orchestrator_exhausted_stage2_v
 // C-1204-02: the auditor may send unpromoted items back to the orchestrator at most this many times per job.
 const AUDIT_REROUTE_COUNT_KEY = '__d10_audit_reroute_count_v1__';
 const MAX_AUDIT_REROUTES = 2;
+// C-1207-16: items the completion audit found without a final outcome of their AI chain (summed over the audit pages of
+// one pass) and the one reroute of the AI chains per job that takes them through the journal (never a direct heal)
+const AI_CHAIN_REQUIRED_KEY = '__d10_ai_chain_required_v1__';
+const AI_CHAIN_REROUTE_KEY = '__d10_ai_chain_reroute_v1__';
+const AI_CHAINS_FOR_REROUTE = ['expression_ai_fallback', 'authoritative_ai_fallback'] as const;
 // D10 14.11.2026 (C-1114-03, decided 13.11 / 14.11): a job runs in TWO stages. Stage 1 — the words and expressions
 // of the request and their homonyms (the family step is deferred); stage 2 — family 360 of the stage-1 words
 // (Ordbøkene + NAOB, from this analysis' cache) and the synonym targets of the stage-1 items (C-1114-05,
@@ -1209,6 +1214,20 @@ async function finalizeWithCompletionEnforcement(
 // or the family step is switched off for this job (failed 3 times / light mode).
 // C-1114-03 / C-1114-07: the chains, the admission and the second audit pass start again (new items of stage 2);
 // items already done are skipped by the per-item ledger
+// C-1207-16: back to the AI chains only (their pages from the first, their coverage sweeps cleared); the chains after them
+// run their end checks again (their offsets stay at the end); items with a final outcome are skipped by the journal
+export function rerouteAiChains(state: SupervisorState): void {
+  for (const chain of AI_CHAINS_FOR_REROUTE) {
+    delete state.enrichment_offsets[chain];
+    delete state.enrichment_offsets[`${COVERAGE_SWEEP_PREFIX}${chain}`];
+  }
+  delete state.enrichment_offsets['__d10_audit_heal_pass'];
+  state.enrichment_chain_index = ENRICHMENT_CHAINS.indexOf('expression_ai_fallback');
+  state.audit_offset = 0;
+  state.stage = 'enrichment';
+  state.last_error = null;
+}
+
 function resetChainsForStage2(state: SupervisorState): void {
   for (const chain of ENRICHMENT_CHAINS) delete state.enrichment_offsets[chain];
   delete state.enrichment_offsets[ADMISSION_COMPLETE_KEY];
@@ -2022,6 +2041,9 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
     }
 
     delete state.enrichment_offsets[auditRetryKey('completion', state.audit_offset)];
+    // C-1207-16: items of this page without a final AI chain outcome, summed over the pages of this audit pass
+    state.enrichment_offsets[AI_CHAIN_REQUIRED_KEY] = (state.audit_offset === 0 ? 0 : Number(state.enrichment_offsets[AI_CHAIN_REQUIRED_KEY] ?? 0)) +
+      Math.max(0, Number(result.data?.ai_chain_required_items ?? 0) || 0);
 
     const hasMore = Boolean(result.data?.has_more);
     const nextOffset = Number(result.data?.next_offset ?? state.audit_offset);
@@ -2081,6 +2103,18 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
           unpromoted_items_remaining: unpromotedRemaining,
           note: 'audit found unpromoted items invisible to its own query — routing back to orchestrator stage to finish verification/promotion',
         };
+      }
+
+      // C-1207-16: items without a final outcome of their AI chain go back through the chains once (journal, job_id,
+      // attempts, refusal memory) - the audit no longer heals them directly; after that they are listed as problems
+      const aiChainRequired = Number(state.enrichment_offsets[AI_CHAIN_REQUIRED_KEY] ?? 0);
+      delete state.enrichment_offsets[AI_CHAIN_REQUIRED_KEY];
+      if (aiChainRequired > 0 && Number(state.enrichment_offsets[AI_CHAIN_REROUTE_KEY] ?? 0) < 1) {
+        state.enrichment_offsets[AI_CHAIN_REROUTE_KEY] = 1;
+        rerouteAiChains(state);
+        await saveState(state);
+        return { job_id: jobId, stage: state.stage, step: 'job-completion-auditor', classification: 'success',
+          ai_chain_required_items: aiChainRequired, note: 'items without a final AI chain outcome: back to the AI chains' };
       }
 
       const admissionBlocked = Number(result.data?.admission_blocked_items ?? 0);

@@ -82,7 +82,8 @@ export async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: numbe
 // second pair 3/3, without them it dropped it 3/3): when a translation is requested the reviewer gets no marks of
 // origin or earlier approval - an old translation is judged like any proposal. The basis, the selected senses, the
 // requested fields and the equivalents stay; the marks stay for the code (risk group, card translation, sense checks).
-export const ORIGIN_MARKS = ['kept_translation', 'kept_example', 'duplicate_content_origin'] as const;
+// C-1207-16: ignored_sense_refs (a reference the code dropped, see normalizeSenseAnswer) is a mark of processing too
+export const ORIGIN_MARKS = ['kept_translation', 'kept_example', 'duplicate_content_origin', 'ignored_sense_refs'] as const;
 export function reviewInputForModel<T extends { missing: unknown; answer?: any }>(input: T): T {
   if (!asksTranslation(input.missing) || !input.answer || typeof input.answer !== 'object') return input;
   const answer = { ...input.answer };
