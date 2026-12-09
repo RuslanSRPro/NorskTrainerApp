@@ -38,11 +38,15 @@ export function continuationWaitOf(texts: readonly string[]): ContinuationWait |
   const kinds: ContinuationWait[] = [];
   for (const t of texts) {
     if (/continuation not kept/i.test(t)) return null;
-    const m = /AI_REVIEW_DEFERRED: (budget|claimed|timeout)\b/.exec(t);
+    const m = /AI_REVIEW_DEFERRED: (budget|claimed|short_timeout|timeout)\b/.exec(t);
     if (m) {
       const after = Number(/retry_after_s=(\d+)/.exec(t)?.[1]);
+      // C-1207-18: a timeout in the SHORT window is not counted by the continuation (not a real timeout); here it counts
+      // towards the wait limit (so a proposal that never gets the long step cannot wait forever) and is retried at once;
+      // it is recorded as kind 'timeout' (the database knows four kinds)
       kinds.push(m[1] === 'claimed'
         ? { kind: 'claimed', counts: false, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
+        : m[1] === 'short_timeout' ? { kind: 'timeout', counts: true, retryAfter: 5 }
         : { kind: m[1] as 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
     } else if (/AI_RETRY_NEXT_CALL/.test(t)) kinds.push({ kind: 'next_call', counts: true, retryAfter: 30 });
     else return null;

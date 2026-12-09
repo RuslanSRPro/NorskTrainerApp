@@ -30,7 +30,11 @@ export async function resumeContinuation(store: ContinuationStore, token: string
   missing: string[], currentProposal?: unknown): Promise<{ kept?: KeptReview; skip?: string }> {
   const ident = await continuationIdentityFor(c, path, missing);
   const row = await store.find(ident);
-  if (!row) return {};
+  if (!row) {
+    // C-1207-18: a changed basis makes the old continuation of this card inapplicable - it is closed, never published
+    try { await store.supersedeStale(ident); } catch (e) { throwIfSourceDeferred(); console.warn('continuation supersede failed', String(e)); }
+    return {};
+  }
   if (!(await rowIntact(row)) || (currentProposal !== undefined && row.proposal_sha !== await proposalSha(currentProposal))) {
     await store.close(row.id, token, 'superseded', 'the proposal changed or the row is not intact');
     return {};
@@ -43,6 +47,31 @@ export async function resumeContinuation(store: ContinuationStore, token: string
   row.claimed = true;
   return { kept: { row, ident } };
 }
+// C-1207-18: right before the publish of a kept verdict. 1) the row is still ours (live claim, extended) and of the
+// reviewed basis; 2) the CURRENT basis, read again from the database now, is the basis this call reviewed
+// (basisUnchanged: the caller rebuilds the source context and compares its fingerprint). A changed basis closes the row
+// as superseded (the old verdict is never published); a failed re-read releases it (retried). null = write.
+export type PublishBlock = 'not_owner' | 'basis_changed' | 'basis_unknown';
+export async function confirmBeforePublish(store: ContinuationStore, token: string, k: KeptReview,
+  basisUnchanged: () => Promise<boolean>): Promise<PublishBlock | null> {
+  try { if (!(await store.confirm(k.row.id, token, k.ident.contextSha))) return 'not_owner'; }
+  catch (e) { throwIfSourceDeferred(); console.warn('continuation confirm failed', String(e)); return 'not_owner'; }
+  let same: boolean;
+  try { same = await basisUnchanged(); }
+  catch (e) { throwIfSourceDeferred(); console.warn('basis re-read failed', String(e));
+    try { await store.release(k.row.id, token, false); } catch { throwIfSourceDeferred(); }
+    return 'basis_unknown'; }
+  if (same) return null;
+  try { await store.close(k.row.id, token, 'superseded', 'the basis changed during the review'); }
+  catch (e) { throwIfSourceDeferred(); console.warn('continuation supersede failed', String(e)); }
+  return 'basis_changed';
+}
+export const publishBlockedError = (c: { kind: string; id: string; lemma: string }, why: PublishBlock) =>
+  deferredItemError(c, why === 'not_owner'
+    ? deferredDecision('claimed', 'the continuation is no longer ours; retry_after_s=30')
+    : deferredDecision('budget', why === 'basis_changed'
+      ? 'the basis changed during the review - the verdict is not published, the item is reviewed again on the current basis'
+      : 'the current basis could not be read again - nothing written'));
 export type SettleItem = { ref: number; candidate: { jobId?: string | null; kind: string; id: string; lemma: string;
   selectedContext?: string | null; generationRequests?: unknown[]; qualityReview?: unknown }; path: ContinuationPath;
   missing: string[]; proposal: any; risky: boolean; decision: string | null | undefined; kept?: KeptReview;

@@ -22,11 +22,16 @@ export const RISK_REVIEW_MAX_MS = 30000;
 export const REVIEW_WRITE_MARGIN_MS = 4000;
 export const RISK_REVIEW_MAX_PARALLEL = 2;
 // a deferred review: retryable for the batch worker ("temporarily unavailable"), the item is not written
+import { AsyncLocalStorage } from 'node:async_hooks';
 export const AI_REVIEW_DEFERRED = 'AI_REVIEW_DEFERRED';
 // the final outcome after CONTINUATION_TIMEOUT_LIMIT real review timeouts of the same proposal: a technical failure,
 // not a refusal (no retire of old content). Not retryable: see d10-enrichment-residue-policy.ts.
 export const AI_REVIEW_TIMEOUT = 'AI_REVIEW_TIMEOUT';
-export type DeferCause = 'budget' | 'timeout' | 'error' | 'claimed';
+// C-1207-18: 'short_timeout' = a timeout inside a window shorter than COUNTED_TIMEOUT_MIN_WINDOW_MS (the short window of an
+// ordinary call): not a real timeout of the proposal, it is not counted towards the limit of two (the long continuation
+// step reviews it with the real window)
+export type DeferCause = 'budget' | 'timeout' | 'short_timeout' | 'error' | 'claimed';
+export const COUNTED_TIMEOUT_MIN_WINDOW_MS = 45000;
 
 function parsedContext(input: { context: unknown }): any {
   try { return typeof input.context === 'string' ? JSON.parse(input.context) : input.context ?? null; } catch { return null; }
@@ -51,17 +56,25 @@ export function deferredDecision(cause: DeferCause, detail = ''): string {
 export function reviewDeferral(decision: string | null | undefined): DeferCause | null {
   if (typeof decision !== 'string' || !decision.startsWith(`${AI_REVIEW_DEFERRED}: `)) return null;
   const cause = decision.slice(AI_REVIEW_DEFERRED.length + 2).split(/[\s-]/, 1)[0];
-  return (['budget', 'timeout', 'error', 'claimed'] as const).find(x => x === cause) ?? 'error';
+  return (['budget', 'timeout', 'short_timeout', 'error', 'claimed'] as const).find(x => x === cause) ?? 'error';
 }
 
 /** Whether a high review may start now, and its abort time: never past the outer call's deadline (minus the write
  * margin), never longer than RISK_REVIEW_MAX_MS. No deadline (a call outside the batch path): RISK_REVIEW_MAX_MS. */
 export function riskReviewWindow(deadlineAt: number | undefined, now: number): { start: boolean; timeoutMs: number } {
-  if (deadlineAt === undefined) return { start: true, timeoutMs: RISK_REVIEW_MAX_MS };
+  const max = currentRiskWindowMaxMs() ?? RISK_REVIEW_MAX_MS;
+  if (deadlineAt === undefined) return { start: true, timeoutMs: max };
   const left = deadlineAt - now - REVIEW_WRITE_MARGIN_MS;
   if (left < RISK_REVIEW_MIN_START_MS - REVIEW_WRITE_MARGIN_MS) return { start: false, timeoutMs: 0 };
-  return { start: true, timeoutMs: Math.min(RISK_REVIEW_MAX_MS, left) };
+  return { start: true, timeoutMs: Math.min(max, left) };
 }
+
+// C-1207-18: the long continuation step of a request (body.continuation_window_ms) reviews with a window up to this many
+// ms; the value is request scoped (parallel requests never mix), outside such a request the window is RISK_REVIEW_MAX_MS
+const riskWindowScope = new AsyncLocalStorage<{ maxMs: number }>();
+export const CONTINUATION_CALL_BUDGET_MS = 70000;   // preparation <= 5 s + window 60 s + write margin 4 s, with air
+export function withRiskWindow<T>(maxMs: number, fn: () => Promise<T>): Promise<T> { return riskWindowScope.run({ maxMs }, fn); }
+export function currentRiskWindowMaxMs(): number | undefined { return riskWindowScope.getStore()?.maxMs; }
 
 /** Runs the tasks with at most `limit` at a time; every task settles on its own (one failure never drops another). */
 export async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<PromiseSettledResult<T>[]> {

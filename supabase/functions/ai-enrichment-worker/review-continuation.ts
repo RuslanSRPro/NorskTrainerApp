@@ -77,6 +77,15 @@ export function continuationStore(rpc: Rpc) {
     },
     claim: async (rowId: string, token: string): Promise<boolean> =>
       (await call('d10_ai_review_continuation_claim_v1', { p_id: rowId, p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S })) === true,
+    /** C-1207-18: before the publish - the claim is still OURS and live, the basis is the reviewed one (extends the claim) */
+    confirm: async (rowId: string, token: string, contextSha: string): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_confirm_v1', { p_id: rowId, p_token: token, p_context_sha: contextSha,
+        p_ttl_s: CONTINUATION_CLAIM_TTL_S })) === true,
+    /** C-1207-18: continuations of an OLDER basis of the same card/path/fields that nobody holds are closed (superseded) */
+    supersedeStale: async (id: ContinuationIdentity): Promise<number> =>
+      Number(await call('d10_ai_review_continuation_supersede_stale_v1', { p_job_id: id.jobId, p_entity_kind: id.entityKind,
+        p_entity_id: id.entityId, p_path: id.path, p_missing: id.missing, p_policy: id.policy, p_reviewer: id.reviewer,
+        p_context_sha: id.contextSha })),
     /** the accepted verdict, kept before the publish (a failed publish reuses it) */
     reviewed: async (rowId: string, token: string, evidence: unknown): Promise<boolean> =>
       (await call('d10_ai_review_continuation_reviewed_v1', { p_id: rowId, p_token: token, p_evidence: evidence ?? {} })) === true,
@@ -103,7 +112,7 @@ export type ContinuationStore = ReturnType<typeof continuationStore>;
 
 /** After a deferred review: a real timeout counts; at the limit the row fails (AI_REVIEW_TIMEOUT), else it is released. */
 export async function afterDeferral(store: ContinuationStore, rowId: string, token: string,
-  cause: 'budget' | 'timeout' | 'error' | 'claimed'): Promise<{ final: boolean; timeouts: number }> {
+  cause: 'budget' | 'timeout' | 'short_timeout' | 'error' | 'claimed'): Promise<{ final: boolean; timeouts: number }> {
   if (cause === 'claimed') return { final: false, timeouts: 0 };   // another call holds it: nothing of ours to release
   const timeouts = await store.release(rowId, token, cause === 'timeout');
   if (cause === 'timeout' && timeouts >= CONTINUATION_TIMEOUT_LIMIT) {

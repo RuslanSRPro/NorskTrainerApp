@@ -97,12 +97,12 @@ test('budget exhausted before the call: no high request is sent (deferred, budge
   assert.ok(w.start && w.timeoutMs <= 21000);   // the abort never passes the outer deadline minus the write margin
 });
 
-test('a real timeout and a model error are deferred (timeout / error); a parallel success is kept', async () => {
+test('a short-window timeout (not counted) and a model error are deferred; a parallel success is kept', async () => {
   const inputs = [mk(0, 'fint skal det være', { no_definition: true }), mk(1, 'fare feil', {}, { kept_translation: true }), mk(2, 'x', { no_definition: true })];
   const accepted: number[] = [];
   await withModel({ verdicts: inputs.map(i => verdict(i.ref, i.lemma)), fail: { 'fint skal det være': 'timeout', x: 'http' } }, async () => {
     const d = await reviewExpressions(inputs as any, (r) => accepted.push(r), undefined, undefined, { deadlineAt: Date.now() + 30000 });
-    assert.equal(reviewDeferral(d.get(0)), 'timeout'); assert.equal(d.get(1), null); assert.equal(reviewDeferral(d.get(2)), 'error');
+    assert.equal(reviewDeferral(d.get(0)), 'short_timeout'); assert.equal(d.get(1), null); assert.equal(reviewDeferral(d.get(2)), 'error');
   });
   assert.deepEqual(accepted, [1]);
 });

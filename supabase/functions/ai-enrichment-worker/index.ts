@@ -17,11 +17,11 @@ import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
-import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS } from './review-risk.ts';
+import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
-import { continuationStore, continuationEnabled, type ContinuationStore } from './review-continuation.ts';
-import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, type KeptReview } from './review-continuation-flow.ts';
+import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
+import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
 import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
@@ -433,6 +433,34 @@ function extractWiktionaryRawPreview(verificationEvidence: unknown): string | nu
 // (SELECTED_ARTICLE_DEFINITION_MISSING) is a decision about this word: it gets
 // the same "for review" mark as a translation rejected by the review (table of
 // 15.10.2026), so it does not stop the job. The error itself is unchanged.
+// C-1207-18: the basis of a card = its source context as the loaders build it from the database now
+async function basisShaOf(context: string | null | undefined): Promise<string | null> {
+  if (!context) return null;
+  return await sha256Hex(canonicalJson(JSON.parse(context)));
+}
+async function rememberBasis(candidate: EntityCandidate, missing: string[]): Promise<void> {
+  candidate.basisMissing = [...missing];
+  try { candidate.basisSha = await basisShaOf(candidate.selectedContext); } catch { candidate.basisSha = null; }
+}
+// rebuilds the source context of the card from the database (read only; the same loaders) and compares fingerprints
+export async function basisUnchanged(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate): Promise<boolean> {
+  if (!c.basisSha) return false;   // no remembered basis: never confirmed
+  const clone: EntityCandidate = { ...c, selectedContext: undefined };
+  if (c.kind === 'expression') {
+    await loadExpressionContext(supabase, clone);
+  } else {
+    const { data, error } = await supabase.from('lexemes').select('id, lemma, pos, verification_evidence').eq('id', c.id).single();
+    if (error || !data) throw new Error(`BASIS_RECHECK_READ_FAILED: ${error?.message ?? 'no row'}`);
+    if (data.lemma !== c.lemma) return false;
+    clone.pos = data.pos ?? null;
+    clone.verificationEvidence = data.verification_evidence;
+    clone.naobContext = extractNaobRawPreview(data.verification_evidence);
+    clone.lexinContext = extractLexinRawPreview(data.verification_evidence);
+    await loadLexemeContext(supabase, clone, [...(c.basisMissing ?? [])]);
+  }
+  return (await basisShaOf(clone.selectedContext)) === c.basisSha;
+}
+
 async function loadLexemeContextOrMark(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
@@ -1517,6 +1545,10 @@ type EntityCandidate = {
   // D10 07.11.2026: Lexin bokmål-russisk hint (undefined = not read yet)
   lexinRuHint?: string | null;
   selectedContext?: string;
+  // C-1207-18: the fingerprint of the source context as built from the database (before the per-call layers) and the
+  // fields it was built for; compared with a fresh rebuild right before a kept review verdict is published
+  basisSha?: string | null;
+  basisMissing?: string[];
   revalidateAi?: boolean;
   // D10 27.10.2026: two-gender noun rule for its AI example (undefined = not read)
   genderRule?: GenderRule | null;
@@ -2366,7 +2398,7 @@ async function processCandidatesBatch(
   // C-1123-13: start of this call, for the time budget of the in-call retry (see runChunk)
   const callStartedAt = Date.now();
   // C-1207-08: the deadline of the risky (high) reviews of this call, the continuation store and this call's claim token
-  const deadlineAt = requestStartedAt + CALL_REVIEW_BUDGET_MS;
+  const deadlineAt = requestStartedAt + (currentRiskWindowMaxMs() === undefined ? CALL_REVIEW_BUDGET_MS : CONTINUATION_CALL_BUDGET_MS);
   const store = continuationStore((name, args) => supabase.rpc(name, args));
   const claimToken = crypto.randomUUID();
   const pending: PendingItem[] = [];
@@ -2422,10 +2454,12 @@ async function processCandidatesBatch(
       let requested = missing;
       if (candidate.kind === 'lexeme') {
         requested = await loadLexemeContextOrMark(supabase, candidate, missing);
+        await rememberBasis(candidate, missing);   // C-1207-18
         // D10 27.10.2026 (agreed): homograph cards -> translation constraint
         await applyHomographConstraint(supabase, candidate, requested);
       } else {
         await loadExpressionContext(supabase, candidate);
+        await rememberBasis(candidate, missing);   // C-1207-18
       }
       // D10 26.10.2026: article without an explanation, translations present:
       // only the example is missing, which AI makes here only in the Audit
@@ -2823,6 +2857,14 @@ async function processCandidatesBatch(
         continue;
       }
 
+      const keptRow = acceptedRows.get(idx);
+      const blocked = keptRow ? await confirmBeforePublish(store, claimToken, keptRow,
+        () => basisUnchanged(supabase, p.candidate)) : null;   // C-1207-18
+      if (blocked) {
+        acceptedRows.delete(idx);
+        errors.push(publishBlockedError(p.candidate, blocked));
+        continue;
+      }
       try {
         const entry = await writeAiResult(supabase, p.candidate, p.missing, p.needsReview, p.existingEnglishTranslation, ai);
         processed.push(entry);
@@ -3282,6 +3324,13 @@ export async function reviewExistingTranslations(
         if (c.basisContinuity) c.qualityReview = { ...(c.qualityReview as any ?? {}), basis_continuity: { mode: c.basisContinuity.mode,
           ...c.basisContinuity.evidence } } as any;
         // the same values with today's review (binding to the current context)
+        const keptG7 = g7Settled.accepted.get(ref);
+        const blockedG7 = keptG7 ? await confirmBeforePublish(ctx.store, ctx.claimToken, keptG7,
+          () => basisUnchanged(supabase, c)) : null;   // C-1207-18
+        if (blockedG7) {
+          g7Settled.accepted.delete(ref); errors.push(publishBlockedError(c, blockedG7)); g7Out.add(ref); c.reviewDeferred = true;
+          c.qualityReview = undefined; c.qualityDiagnostic = undefined; continue;
+        }
         c.g7KeepingNow = true;
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
@@ -4117,9 +4166,17 @@ async function writeAiUsage(s: AiUsageScope): Promise<void> {
     if (error) console.warn('ai-enrichment-worker: AI usage not recorded', safeStringify(error));
   } catch (e) { console.warn('ai-enrichment-worker: AI usage not recorded', String(e)); }
 }
+// C-1207-18: the long continuation step - body.continuation_window_ms (30..60 s) is the window of the high reviews of THIS
+// request (the batch worker sends it for the items that wait for a review continuation); anything else = the short window
+export function continuationWindowOfBody(body: any): number | null {
+  const n = Number(body?.continuation_window_ms);
+  return Number.isInteger(n) && n >= 30000 && n <= 60000 ? n : null;
+}
 serve(sourceHandler(async (req) => {
   const usage = newAiUsageScope();
-  try { return await withAiUsage(usage, () => handleRequest(req)); }
+  const window = continuationWindowOfBody(await req.clone().json().catch(() => ({})));
+  const run = () => handleRequest(req);
+  try { return await withAiUsage(usage, () => window === null ? run() : withRiskWindow(window, run)); }
   finally { await writeAiUsage(usage); }
 }));
 

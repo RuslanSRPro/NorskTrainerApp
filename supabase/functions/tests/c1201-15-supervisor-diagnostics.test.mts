@@ -33,8 +33,10 @@ test('the last real error is kept; the marker of the second audit pass and an em
   assert.match(sup, /lastError === '__second_pass_incomplete__'\) return \{\};/);
   assert.match(sup, /last_error_kept: lastError\.slice\(0, 2000\), last_error_kept_at:/);
   assert.match(sup, /\.\.\.keptError\(state\.last_error\),/);
-  // without the column (SQL not applied yet) the state is saved as before
-  assert.match(sup, /\/last_error_kept\/\.test\(safeStringify\(error\)\)\) \{\s+keptErrorColumns = false;/);
+  // C-1207-18: the state is written only by the lock owner through d10_supervisor_save_state_v2 (it writes the kept
+  // columns; their existence is proven by that function's migration) - the unowned upsert fallback is gone
+  assert.match(sup, /supabase\.rpc\('d10_supervisor_save_state_v2',\s+\{ p_job_id: state\.job_id, p_token: run\.token, p_row: columns \}\)/);
+  assert.doesNotMatch(sup, /from\('pipeline_supervisor_state'\)\.upsert/);
 });
 
 // C-1204-02 replaced the ONE round after a skipped stage by at most MAX_AUDIT_REROUTES (2) returns per job; an older

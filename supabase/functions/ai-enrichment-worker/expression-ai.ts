@@ -11,7 +11,7 @@ import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE
 import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from './review-protocol.ts';   // C-1206-07
 import { recordAiUsage, failureOutcome, type UsageMeta } from './ai-usage.ts';   // C-1207-09: cost of each call
 // C-1207-08: effort high for the risky groups, inside the time budget of the outer call
-import { expressionReviewRisk, deferredDecision, riskReviewWindow, runLimited, isReviewTimeout, RISK_REVIEW_EFFORT,
+import { expressionReviewRisk, deferredDecision, riskReviewWindow, runLimited, isReviewTimeout, COUNTED_TIMEOUT_MIN_WINDOW_MS, RISK_REVIEW_EFFORT,
   RISK_REVIEW_MAX_PARALLEL, reviewInputForModel } from './review-risk.ts';
 export const EXPRESSION_POLICY = EXPRESSION_SEMANTIC_REVIEW_VERSION;
 const model = 'gpt-6-luna';
@@ -271,8 +271,10 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
         { stage: 'expression_review', items: 1, risk_group: expressionReviewRisk(input) });
       apply([input], result, RISK_REVIEWER, { risk_group: expressionReviewRisk(input), review_ms: Date.now() - started });
     } catch (e) {
-      decisions.set(input.ref, deferredDecision(isReviewTimeout(e) ? 'timeout' : 'error',
-        `${Date.now() - started} ms: ${String((e as any)?.message ?? e).slice(0, 160)}`));
+      // C-1207-18: a timeout counts as a real one only inside a window long enough to judge the proposal
+      const timedOut = isReviewTimeout(e);
+      decisions.set(input.ref, deferredDecision(!timedOut ? 'error' : window.timeoutMs >= COUNTED_TIMEOUT_MIN_WINDOW_MS ? 'timeout' : 'short_timeout',
+        `${Date.now() - started} ms (window ${window.timeoutMs} ms): ${String((e as any)?.message ?? e).slice(0, 160)}`));
     }
   });
   const [ordinaryOutcome] = await Promise.allSettled([ordinaryTask(),

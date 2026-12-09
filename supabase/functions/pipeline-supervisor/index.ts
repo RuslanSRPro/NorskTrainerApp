@@ -1,5 +1,6 @@
 import { sealStage2Synonyms } from '../_shared/stage2-synonym-scope.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
   buildCompletionEnforcementFailureSummary,
@@ -42,7 +43,9 @@ const MAX_JOBS_PER_TICK = 3;
 // Only this many jobs are active at once; the others wait. A job that waits for the infrastructure keeps its
 // place, so the jobs behind it wait too and add no load. Parallel work inside a job is unchanged.
 const MAX_ACTIVE_ANALYSIS_JOBS = 1;
-const LOCK_STALE_SECONDS = 60;
+// C-1207-18: one stale time for every way of claiming the job (cron, kick, manual): longer than the longest step (the
+// long continuation step is up to LONG_STEP_TIMEOUT_MS); the lock has an owner token (see the migration)
+const LOCK_STALE_SECONDS = 120;
 const WORKER_TIMEOUT_MS = 45000;
 const BATCH_LIMIT = 3;
 
@@ -61,6 +64,24 @@ const BATCH_LIMIT = 3;
 // of the minute was idle. A step started at 40 s ends within the 45 s worker
 // timeout; the lock is renewed before every step, the cron call waits 120 s.
 const STEP_START_BUDGET_MS = 40000;
+// C-1207-18 (decided 09.12.2026, queries 1084 / 1085: model time of a high review up to 43 s, ~8 ms per reasoning token):
+// the continuation of a risky review runs as its own LONG step - the review window is 60 s (a limit of waiting, a fast
+// answer goes on at once). Chain of limits: review window 60 s + preparation <= 5 s + write margin 4 s = the call to
+// ai-enrichment-worker 70 s; the batch worker waits 75 s; this step 80 s. Such a step starts only when the rest of the
+// tick (the cron / kick call waits 120 s) is at least the step plus a margin. The other steps keep their 45 s.
+const TICK_CALL_LIMIT_MS = 120000;
+const LONG_STEP_TIMEOUT_MS = 80000;
+const LONG_STEP_SAFETY_MS = 10000;
+const CONTINUATION_WINDOW_MS = 60000;
+/** C-1207-18: the page answer of a long step leaves items for the ordinary step (they wait for it, not for a retry) */
+export function longStepContinues(data: unknown): boolean {
+  const skipped = Number((data as any)?.long_step?.skipped_waiting);
+  return Number.isFinite(skipped) && skipped > 0;
+}
+export function longStepAllowed(o: { nowMs: number; tickStartMs: number; stepMs?: number; safetyMs?: number; tickLimitMs?: number }): boolean {
+  const left = (o.tickLimitMs ?? TICK_CALL_LIMIT_MS) - (o.nowMs - o.tickStartMs);
+  return left >= (o.stepMs ?? LONG_STEP_TIMEOUT_MS) + (o.safetyMs ?? LONG_STEP_SAFETY_MS);
+}
 const MAX_STEPS_PER_TICK = 30;
 // D10 12.11.2026 (tempo): when a tick used up its time budget with work left,
 // the next tick starts right away (d10_kick_pipeline_supervisor_v1, pg_net from
@@ -660,11 +681,11 @@ function safeStringify(value: unknown): string {
 
 // C-1123-16 (diagnostics only): the worker calls of the current step of each job (jobs of a tick run in parallel,
 // so per job id). processJobForTick resets it before a step and writes it into the step log as worker_calls.
-const stepWorkerCalls = new Map<string, Array<Record<string, unknown>>>();
+// C-1207-18: kept in the context of the run (runScope), not in a map shared by the runs of this process
 function recordWorkerCall(name: string, payload: Record<string, unknown>, startedAt: number, status: number,
   timedOut: boolean): void {
   const jobId = typeof payload.job_id === 'string' ? payload.job_id : null;
-  const calls = jobId ? stepWorkerCalls.get(jobId) : undefined;
+  const calls = jobId ? currentRun(jobId)?.workerCalls ?? undefined : undefined;
   if (!calls || calls.length >= 12) return;
   const endedAt = Date.now();
   const deadline = Date.parse(String(payload.deadline_at ?? ''));
@@ -857,17 +878,21 @@ async function saveState(state: SupervisorState): Promise<boolean> {
     updated_at: new Date().toISOString(),
     ...keptError(state.last_error),
   });
-  let { error } = await supabase.from('pipeline_supervisor_state').upsert(row());
-  if (error && keptErrorColumns && /last_error_kept/.test(safeStringify(error))) {
-    keptErrorColumns = false;
-    ({ error } = await supabase.from('pipeline_supervisor_state').upsert(row()));
-  }
-
-  if (error) {
-    console.error('pipeline-supervisor: failed to save state', state.job_id, safeStringify(error));
+  // C-1207-18: only the lock owner writes the state, with the token of ITS run (runScope: the context of this run,
+  // never re-read from anything shared by the runs of this process); a late handler of an old run keeps its old token
+  // and changes nothing. Outside a run nothing is written (every step runs inside a claimed run).
+  const run = currentRun(state.job_id);
+  if (!run) { console.error('pipeline-supervisor: state not saved, no claimed run of this job', state.job_id); return false; }
+  const { updated_at: _u, job_id: _j, ...columns } = row() as Record<string, unknown>;
+  if (!keptErrorColumns) { delete columns.last_error_kept; delete columns.last_error_kept_at; }
+  const { data: saved, error: saveError } = await supabase.rpc('d10_supervisor_save_state_v2',
+    { p_job_id: state.job_id, p_token: run.token, p_row: columns });
+  if (saveError) { console.error('pipeline-supervisor: failed to save state', state.job_id, safeStringify(saveError)); return false; }
+  if (saved !== true) {
+    run.lockLost = true;
+    console.error('pipeline-supervisor: state not saved, the lock belongs to another run', state.job_id);
     return false;
   }
-
   return true;
 }
 
@@ -1047,27 +1072,55 @@ async function countItemsAtStage(jobId: string, stage: string): Promise<number> 
   return count ?? 0;
 }
 
-async function claimJob(jobId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('claim_pipeline_supervisor_job', {
+// C-1207-18: one claimed run of one job (a tick or a manual step). The token comes from the claim and lives only in this
+// object; the run's code reaches it through runScope (AsyncLocalStorage), so a newer run of the same job in the same
+// process never changes the token an older (late) run uses.
+export type SupervisorRun = { jobId: string; token: string; longStep: boolean; lockLost: boolean;
+  infraWait: boolean; workerCalls: Array<Record<string, unknown>> | null };
+const runScope = new AsyncLocalStorage<SupervisorRun>();
+export function currentRun(jobId: string): SupervisorRun | undefined {
+  const run = runScope.getStore();
+  return run && run.jobId === jobId ? run : undefined;
+}
+export function withRun<T>(run: SupervisorRun, fn: () => Promise<T>): Promise<T> { return runScope.run(run, fn); }
+
+// the token of a new run, or null (another live run holds the job)
+async function claimJob(jobId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('d10_supervisor_claim_v2', {
     p_job_id: jobId,
     p_stale_seconds: LOCK_STALE_SECONDS,
   });
 
   if (error) {
     console.error('pipeline-supervisor: claim failed', jobId, safeStringify(error));
-    return false;
+    return null;
   }
-
-  return Boolean(data);
+  return typeof data === 'string' && data ? data : null;
+}
+export function newRun(jobId: string, token: string): SupervisorRun {
+  return { jobId, token, longStep: false, lockLost: false, infraWait: false, workerCalls: null };
 }
 
-async function releaseJob(jobId: string): Promise<void> {
-  const { error } = await supabase.rpc('release_pipeline_supervisor_job', {
-    p_job_id: jobId,
+// false: the lock is not ours any more (a newer run claimed it) - the caller stops and writes nothing
+async function renewJobLock(run: SupervisorRun): Promise<boolean> {
+  const { data, error } = await supabase.rpc('d10_supervisor_renew_v2', { p_job_id: run.jobId, p_token: run.token });
+  if (error) {
+    console.error('pipeline-supervisor: lock renewal failed', run.jobId, safeStringify(error));
+    return false;
+  }
+  if (data !== true) run.lockLost = true;
+  return data === true;
+}
+
+async function releaseJob(run: SupervisorRun): Promise<void> {
+  run.longStep = false;
+  const { error } = await supabase.rpc('d10_supervisor_release_v2', {
+    p_job_id: run.jobId,
+    p_token: run.token,
   });
 
   if (error) {
-    console.error('pipeline-supervisor: release failed', jobId, safeStringify(error));
+    console.error('pipeline-supervisor: release failed', run.jobId, safeStringify(error));
   }
 }
 
@@ -1348,12 +1401,24 @@ async function checkpointSourceWait(jobId:string,state:SupervisorState,data:any)
 }
 
 // C-1204-02: jobs that started this step inside an infrastructure wait; a successful step ends the wait.
-const infraWaitActive = new Set<string>();
+
+// C-1207-18: whether the next step of this job is the long continuation step: the job is in the AI expression chain and
+// some of its items wait for a review continuation. A read error means "no": the ordinary step runs.
+async function nextStepIsLong(jobId: string): Promise<boolean> {
+  try {
+    const state = await loadState(jobId);
+    if (state.stage !== 'enrichment' || ENRICHMENT_CHAINS[state.enrichment_chain_index] !== 'expression_ai_fallback') return false;
+    const { data, error } = await supabase.rpc('d10_job_open_review_continuations_v1', { p_job_id: jobId });
+    if (error) { console.warn('pipeline-supervisor: continuation probe failed', jobId, safeStringify(error)); return false; }
+    return Array.isArray(data) && data.length > 0;
+  } catch (e) { console.warn('pipeline-supervisor: continuation probe failed', jobId, safeStringify(e)); return false; }
+}
 
 async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
-  infraWaitActive.delete(jobId);
+  const run = currentRun(jobId);
+  if (run) run.infraWait = false;
   const result = await processOneStepInner(jobId);
-  if (infraWaitActive.has(jobId) && result?.classification === 'success' && result?.infra_wait !== true) {
+  if (run?.infraWait && result?.classification === 'success' && result?.infra_wait !== true) {
     try {
       const fresh = await loadState(jobId);
       if (clearInfraWait(fresh.enrichment_offsets)) await saveState(fresh);
@@ -1361,7 +1426,7 @@ async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
       console.warn('[infra-wait] clear failed', jobId, safeStringify(clearError));
     }
   }
-  infraWaitActive.delete(jobId);
+  if (run) run.infraWait = false;
   return result;
 }
 
@@ -1372,7 +1437,7 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
     return { job_id: jobId, stage: state.stage, classification: 'success', retry_after_cooldown: true,
       infra_wait: true, retry_at: new Date(infraUntil).toISOString() };
   }
-  if (state.enrichment_offsets[INFRA_WAIT_SINCE_KEY] !== undefined) infraWaitActive.add(jobId);
+  if (state.enrichment_offsets[INFRA_WAIT_SINCE_KEY] !== undefined) { const run = currentRun(jobId); if (run) run.infraWait = true; }
   const sourceWait = state.enrichment_offsets.__source_wait_until_ms_v1 ?? 0;
   if (sourceWait > Date.now()) return {job_id:jobId,stage:state.stage,classification:'success',retry_after_cooldown:true,source_deferred:true,retry_at:new Date(sourceWait).toISOString()};
   delete state.enrichment_offsets.__source_wait_until_ms_v1;
@@ -1731,15 +1796,19 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
         classification: 'success', skipped_page: offset, detail: state.last_error };
     }
 
+    // C-1207-18: the long continuation step - the batch worker reviews the items that wait for a continuation with the
+    // 60 s window (one call each, two at a time) next to the ordinary parts of the page; this call waits for it
+    const longStep = chain === 'expression_ai_fallback' && currentRun(jobId)?.longStep === true;
     const result = await callWorker('job-enrichment-batch-worker', {
       job_id: jobId,
       chain,
       offset,
       limit: effectiveLimit,
+      ...(longStep ? { continuation_window_ms: CONTINUATION_WINDOW_MS } : {}),
       // C-1123-09: ordbokene too (query 659: max 48 s); its worker takes the deadline through sourceHandler
       ...(['naob','naob_synonyms','forms','ordbokene'].includes(chain)
         ? {deadline_at:new Date(Date.now()+37000).toISOString()} : {}),
-    });
+    }, longStep ? LONG_STEP_TIMEOUT_MS : WORKER_TIMEOUT_MS);
 
     if (result.data?.source_deferred === true) return await checkpointSourceWait(jobId,state,result.data);
 
@@ -1763,9 +1832,15 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
       const firstError = Array.isArray(result.data?.errors) ? result.data.errors[0] : null;
       const errorSample = firstError == null ? null : safeStringify(
         firstError?.data?.error ?? firstError?.error ?? firstError?.data ?? firstError).slice(0, 300);
+      // C-1207-18: after a long continuation step the rest of the page waits only for the ordinary step - it goes on at
+      // once (the long items themselves are not due again before their retry time, so this never loops on them)
+      if (longStep && longStepContinues(result.data)) {
+        return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`, classification: 'success',
+          long_step: result.data?.long_step, residue_waiting: verdict.waiting, error_sample: errorSample };
+      }
       return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`,
         classification: 'retryable_error', residue_waiting: verdict.waiting,
-        retry_after_cooldown: true, error_sample: errorSample };
+        retry_after_cooldown: true, error_sample: errorSample, ...(longStep ? { long_step: result.data?.long_step ?? null } : {}) };
     }
     if (verdict.kind === 'page_done' && verdict.failed > 0) {
       state.enrichment_offsets[`${FAILED_PAGE_PREFIX}${chain}__${offset}`] = verdict.failed;
@@ -2260,9 +2335,9 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
 }
 
 async function processOneStepWithLock(jobId: string): Promise<Record<string, unknown>> {
-  const claimed = await claimJob(jobId);
+  const token = await claimJob(jobId);
 
-  if (!claimed) {
+  if (!token) {
     return {
       job_id: jobId,
       action: 'skipped',
@@ -2270,11 +2345,15 @@ async function processOneStepWithLock(jobId: string): Promise<Record<string, unk
     };
   }
 
-  try {
-    return await processOneStep(jobId);
-  } finally {
-    await releaseJob(jobId);
-  }
+  const run = newRun(jobId, token);
+  return await withRun(run, async () => {
+    try {
+      run.longStep = await nextStepIsLong(jobId);
+      return await processOneStep(jobId);
+    } finally {
+      await releaseJob(run);
+    }
+  });
 }
 
 type StepLogRow = {
@@ -2334,12 +2413,17 @@ async function nearestSourceRetryMs(jobId: string): Promise<number | null> {
 }
 
 // All steps of one job within one tick (under one lock, renewed per step).
-async function processJobForTick(jobId: string, tickId: string, tickStart: number):
+export async function processJobForTick(jobId: string, tickId: string, tickStart: number):
   Promise<Record<string, unknown>> {
-  const claimed = await claimJob(jobId);
-  if (!claimed) {
+  const token = await claimJob(jobId);
+  if (!token) {
     return { job_id: jobId, action: 'skipped', reason: 'locked by another in-flight tick' };
   }
+  return await withRun(newRun(jobId, token), () => processClaimedJobForTick(jobId, tickId, tickStart));
+}
+async function processClaimedJobForTick(jobId: string, tickId: string, tickStart: number):
+  Promise<Record<string, unknown>> {
+  const run = currentRun(jobId)!;
   const steps: Record<string, unknown>[] = [];
   const log: StepLogRow[] = [];
   // D10 13.11.2026 (agreed): an orchestrator answer "incomplete" with the same
@@ -2348,6 +2432,9 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   // calling the orchestrator twice a second (job c0452b5a: ~60 calls in 1 min).
   let lastRemaining: number | null = null;
   let stalled = false;
+  let lockLost = false;
+  // C-1207-18: an open continuation waits for a long step that did not fit into this tick -> the next tick starts at once
+  let longStepWaits = false;
   // C-1123-25: when the lock was last renewed (claimJob at the start of the tick), for the in-tick wait
   let lastLockRenewMs = Date.now();
   let inTickWaits = 0;
@@ -2356,14 +2443,18 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
     for (let stepNo = 1; stepNo <= MAX_STEPS_PER_TICK; stepNo++) {
       if (stepNo > 1) {
         if (Date.now() - tickStart > STEP_START_BUDGET_MS) break;
-        // renew the lock: the next tick must not take the job while a step runs
-        const { error: renewError } = await supabase.from('pipeline_supervisor_state')
-          .update({ locked_at: new Date().toISOString() }).eq('job_id', jobId);
-        if (renewError) break;
+        // renew the lock: the next tick must not take the job while a step runs; not renewed = not ours any more
+        if (!(await renewJobLock(run))) { lockLost = true; break; }
         lastLockRenewMs = Date.now();
       }
+      // C-1207-18: the continuation of a risky review is its own long step; it starts only with enough tick time left
+      run.longStep = false;
+      if (await nextStepIsLong(jobId)) {
+        if (!longStepAllowed({ nowMs: Date.now(), tickStartMs: tickStart })) { longStepWaits = true; break; }
+        run.longStep = true;
+      }
       const startedAt = Date.now();
-      stepWorkerCalls.set(jobId, []);
+      run.workerCalls = [];
       let result: Record<string, unknown>;
       try {
         result = await processOneStep(jobId);
@@ -2371,8 +2462,8 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
         result = { job_id: jobId, error: safeStringify(stepError) };
       }
       // C-1123-16: worker calls of this step, start relative to the step start (diagnostics only)
-      const workerCalls = (stepWorkerCalls.get(jobId) ?? []).map(c => ({ ...c, started_at: Number(c.started_at) - startedAt }));
-      stepWorkerCalls.delete(jobId);
+      const workerCalls = (run.workerCalls ?? []).map(c => ({ ...c, started_at: Number(c.started_at) - startedAt }));
+      run.workerCalls = null;
       steps.push(result);
       log.push({
         job_id: jobId, tick_id: tickId, step_no: stepNo,
@@ -2406,9 +2497,10 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
       } else {
         lastRemaining = null;
       }
+      if (run.lockLost) { lockLost = true; break; }   // C-1207-18: a state save was refused - the job is not ours
     }
   } finally {
-    await releaseJob(jobId);
+    await releaseJob(run);
     await writeStepLog(log);
   }
   // C-1123-25: wait inside the tick when the moment is close enough (see waitInsideTickMs); the wait is recorded
@@ -2428,8 +2520,9 @@ async function processJobForTick(jobId: string, tickId: string, tickStart: numbe
   // D10 12.11.2026 (tempo): the last step allowed another one, so the tick
   // stopped only on its time / step budget - this job has work right now.
   const lastStep = steps[steps.length - 1];
-  const moreWork = !stalled && Boolean(lastStep) && continueAfterStep(lastStep);
+  const moreWork = !lockLost && (longStepWaits || (!stalled && Boolean(lastStep) && continueAfterStep(lastStep)));
   return { ...(lastStep ?? { job_id: jobId }), steps_this_tick: steps.length, more_work: moreWork,
+    long_step_waits: longStepWaits || undefined,
     orchestrator_stalled: stalled || undefined,
     steps: steps.length > 1 ? steps.map(compactResult) : undefined };
 }

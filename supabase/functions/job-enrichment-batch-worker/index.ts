@@ -1127,7 +1127,19 @@ async function enqueueExpressionTranslationEnrichment(jobId: string, offset: num
 // внутри батчит вызовы к Gemini (см. ai-enrichment-worker v2), экономя на
 // промпт-оверхеде.
 // ----------------------------------------------------------------------------
-async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
+// C-1207-18: the long continuation step - the batch worker calls ai-enrichment-worker with this review window ONLY for the
+// items that wait for a review continuation (one call each, at most LONG_CONTINUATION_ITEMS at a time = at most two high
+// reviews at once, the parallelism measured in 1085); the other items of the page are NOT called in this step - they are
+// reported as waiting (never page_done) and go in the next ordinary step. The call waits for the window, the preparation
+// and the write margin.
+const LONG_CONTINUATION_ITEMS = 2;
+const LONG_CONTINUATION_CALL_TIMEOUT_MS = 75000;
+export function continuationWindowOf(raw: unknown): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 30000 && n <= 60000 ? n : null;
+}
+export async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: number, limit: number,
+  continuationWindowMs: number | null = null): Promise<ChainResult> {
   let promotedItems: Array<{ id: string; expression_id: string;
     normalized_lemma: string | null; surface_form: string | null; match_type: string; current_stage: string }>;
   let count: number;
@@ -1157,15 +1169,32 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   // (runAggregateResidue); the parts hold different items.
   // C-1123-34: one AI pass per card per analysis - before, twins could even run in two parallel parts
   const same = await settleSameCardItems(jobId, 'expression_ai_fallback', items);
-  const primaryItems = same.primary;
+  let primaryItems = same.primary;
+  // C-1207-18: items that wait for a review continuation go to their own long calls (the first LONG_CONTINUATION_ITEMS);
+  // a read error of the list means "none": the page runs as before
+  let longItems: typeof items = [];
+  let waitingForOrdinary: typeof items = [];
+  if (continuationWindowMs !== null) {
+    const { data: openIds, error: openError } = await supabase.rpc('d10_job_open_review_continuations_v1', { p_job_id: jobId });
+    if (openError) console.warn('job-enrichment-batch-worker: open continuations unavailable', safeStringify(openError));
+    const open = new Set<string>(Array.isArray(openIds) ? openIds.map(String) : []);
+    ({ longItems, waitingForOrdinary } = splitLongStep(primaryItems, open));
+    if (longItems.length) primaryItems = [];   // a long step runs only the continuations
+  }
   const parts: typeof items[] = [];
   for (let i = 0; i < primaryItems.length; i += AI_EXPRESSION_CALL_SIZE) parts.push(primaryItems.slice(i, i + AI_EXPRESSION_CALL_SIZE));
-  const partStats = await Promise.all(parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
+  const partStats = await Promise.all([...parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
     // C-1201-15: job_id as for the words - the AI content retire history (C-1201-07) and review marks name the job
     invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
       expression_ids:selected.map((item)=>item.expression_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
-      usage_contexts:usageContextsOf(selected,'expression_id')}, 40000)})));
+      usage_contexts:usageContextsOf(selected,'expression_id')}, 40000)})),
+    ...longItems.map((item) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:[item],
+      identity:(x)=>x.expression_id,
+      invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
+        expression_ids:selected.map((x)=>x.expression_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
+        continuation_window_ms:continuationWindowMs,
+        usage_contexts:usageContextsOf(selected,'expression_id')}, LONG_CONTINUATION_CALL_TIMEOUT_MS)}))]);
   const stats = partStats.reduce((sum, s) => ({
     successful: sum.successful + s.successful, failed: sum.failed + s.failed,
     retryable: sum.retryable + s.retryable, permanent: sum.permanent + s.permanent,
@@ -1174,11 +1203,28 @@ async function enqueueExpressionAiFallbackEnrichment(jobId: string, offset: numb
   }), { successful: 0, failed: 0, retryable: 0, permanent: 0, errors: [] as Record<string, unknown>[],
     residueWaiting: 0, residueFailed: 0 });
   stats.successful += same.twinsDone;
+  // C-1207-18: the items left for the next ordinary step keep the page open (their real residue; a read error = all wait)
+  let longStep: Record<string, unknown> | null = null;
+  if (longItems.length) {
+    let waiting = waitingForOrdinary.length, failed = 0;
+    try { ({ waiting, failed } = await residueCounts(jobId, 'expression_ai_fallback', waitingForOrdinary.map((item) => item.id))); }
+    catch (e) { throwIfSourceDeferred(); console.warn('job-enrichment-batch-worker: residue of the skipped items unknown', safeStringify(e)); }
+    stats.residueWaiting += waiting; stats.residueFailed += failed;
+    longStep = { items: longItems.length, skipped_waiting: waiting };
+  }
   // C-1207-10: review continuations of items that already have a final outcome are closed (they never hold the job)
   const { error: reconcileError } = await supabase.rpc('d10_ai_review_continuation_reconcile_v1', { p_job_id: jobId });
   if (reconcileError) console.error('job-enrichment-batch-worker: continuation reconcile failed', safeStringify(reconcileError));
 
-  return buildResult(items.length, stats, count, offset, limit);
+  const built = buildResult(items.length, stats, count, offset, limit);
+  return longStep ? { ...built, long_step: longStep } as ChainResult : built;
+}
+/** C-1207-18: the long step takes at most LONG_CONTINUATION_ITEMS items with an open continuation; the rest of the page
+ * waits for the ordinary step. No open continuation on this page -> nothing is long (the page runs as an ordinary step). */
+export function splitLongStep<T extends { expression_id: string | null }>(items: T[], open: Set<string>):
+  { longItems: T[]; waitingForOrdinary: T[] } {
+  const longItems = items.filter((item) => open.has(String(item.expression_id))).slice(0, LONG_CONTINUATION_ITEMS);
+  return { longItems, waitingForOrdinary: longItems.length ? items.filter((item) => !longItems.includes(item)) : [] };
 }
 
 // ----------------------------------------------------------------------------
@@ -1802,7 +1848,7 @@ serve(sourceHandler(async (req) => {
       case 'naob_synonyms': result = await enqueueNaobSynonymsEnrichment(jobId, offset, limit); break;
       case 'lexeme_translation': result = await enqueueLexemeTranslationEnrichment(jobId, offset, limit); break;
       case 'expression_translation': result = await enqueueExpressionTranslationEnrichment(jobId, offset, limit); break;
-      case 'expression_ai_fallback': result = await enqueueExpressionAiFallbackEnrichment(jobId, offset, limit); break;
+      case 'expression_ai_fallback': result = await enqueueExpressionAiFallbackEnrichment(jobId, offset, limit, continuationWindowOf(body.continuation_window_ms)); break;
       case 'authoritative': result = await enqueueAuthoritativeEnrichment(jobId, offset, limit); break;
       case 'authoritative_ai_fallback': result = await enqueueAiFallbackEnrichment(jobId, offset, limit); break;
       case 'translation_reorder': result = await enqueueTranslationReorderEnrichment(jobId, offset, limit); break;
