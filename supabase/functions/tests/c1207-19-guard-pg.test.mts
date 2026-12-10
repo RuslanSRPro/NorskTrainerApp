@@ -110,6 +110,7 @@ CREATE FUNCTION public.d10_publish_expression_example_v1(uuid, jsonb) RETURNS js
   psql(mig('20261210100000_d10_c1207_19_guarded_publication_v1.sql'));
   psql(mig('20261210110000_d10_c1207_19_guard_fixes_v1.sql'));
   psql(mig('20261210120000_d10_c1207_21_naob_snapshot_history_v1.sql'));
+  psql(mig('20261210130000_d10_c1207_21_gloss_ids_sha_v1.sql'));
   reset();
 });
 
@@ -338,4 +339,15 @@ test('the guarded publication writes the reviewed snapshot of each NAOB address 
     assert.equal(t.enrichment_evidence.basis_snapshots[0].slug, 's1');
     assert.equal(t.enrichment_evidence.basis_snapshots[0].source_html_sha256, 'h1');
   }
+});
+test('a gloss read by id stays current while its address moves A -> B: the old manifest -> AI_BASIS_CHANGED, nothing written', { skip }, () => {
+  reset();
+  const m = manifest([['expression_row', { id: E1 }], ['naob_gloss_ids', { ids: ['00000000-0000-0000-0000-00000000aa01'] }]]);
+  psql(`UPDATE public.naob_expression_glosses SET source_html_sha256 = 'h1B' WHERE id = '00000000-0000-0000-0000-00000000aa01';
+    UPDATE private.naob_gloss_publications_v1 SET source_html_sha256 = 'h1B' WHERE slug = 's1';`);
+  const still = JSON.parse(psql(`SELECT public.d10_basis_read_v1('naob_gloss_ids', ${q({ ids: ['00000000-0000-0000-0000-00000000aa01'] })})::text`));
+  assert.equal(still.rows[0].current, true, 'the gloss is still current on B');
+  const r = publish(m);
+  assert.match(r.err, /AI_BASIS_CHANGED: naob_gloss_ids/);
+  assert.equal(psql(`SELECT string_agg(translation, ',') FROM public.entity_translations`), 'гаммель');
 });
