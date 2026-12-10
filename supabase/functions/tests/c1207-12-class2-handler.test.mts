@@ -6,6 +6,7 @@
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-12-class2-handler.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
 
 const env: Record<string, string> = { GEMINI_API_KEY: 'test-key', OPENAI_API_KEY: 'test-key' };
 (globalThis as any).Deno.env.get = (k: string) => env[k];
@@ -32,7 +33,7 @@ function fakeSupabase() {
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => b;
     return b;
   };
-  return { from: q, rpc: () => Promise.resolve({ data: null, error: null }) } as any;
+  return { from: q, rpc: (name: string, args: any) => name === 'd10_basis_read_v1' ? basisReadFromTables(q, args) : Promise.resolve({ data: null, error: null }) } as any;
 }
 // the reviewer's refusal of the translation (OpenAI Responses format, the expression review schema)
 const refusalVerdict = (lemma: string) => ({ status: 'completed', usage: {}, output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: [{

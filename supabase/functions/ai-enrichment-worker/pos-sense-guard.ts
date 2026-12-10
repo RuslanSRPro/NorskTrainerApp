@@ -372,8 +372,13 @@ export function isNoArticleContext(context: string | undefined | null): boolean 
 }
 
 const cache = new Map<string, Promise<any>>();
-export async function loadSelectedContext(evidence: any, lemma: string, pos: string | null): Promise<string> {
+// C-1207-19 stage B (decided 10.12.2026, variant a): the AI worker passes articleSource - the article is read through the
+// database cache (ordbokene_article_cache), so the snapshot the model gets is part of the checked basis. Without it (other
+// callers) the article is fetched as before.
+export async function loadSelectedContext(evidence: any, lemma: string, pos: string | null,
+  articleSource?: (articleId: string) => Promise<any>): Promise<string> {
   const id = selectedArticle(evidence, pos);
+  if (articleSource) return articleContext(await articleSource(id), id, lemma, pos, 'bm');
   if (!cache.has(id)) {
     const request = fetch(`https://ord.uib.no/bm/article/${id}.json`, {
       signal: AbortSignal.timeout(8000),

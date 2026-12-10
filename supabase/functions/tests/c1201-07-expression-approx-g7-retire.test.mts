@@ -73,7 +73,8 @@ test('a failure never retires: missing review, exception text, identity problem,
 
 test('worker: G7 records the verdict code; the retire RPC v2 targets the expression and its own card', () => {
   assert.match(index, /code: String\(decisions\.get\(ref\) \?\? ''\) \};/);
-  assert.match(index, /rpc\('d10_retire_refused_ai_content_v2', \{\s+p_lexeme_id: isExpression \? \(candidate\.lexemeId \?\? null\) : candidate\.id,\s+p_expression_id: isExpression \? candidate\.id : null,/);
+  // C-1207-19 stage B: the same arguments through the guarded retirement (basis + the refused content rechecked)
+  assert.match(index, /rpc\('d10_retire_refused_ai_content_guarded_v1', \{\s+p_lexeme_id: isExpression \? \(candidate\.lexemeId \?\? null\) : candidate\.id,\s+p_expression_id: isExpression \? candidate\.id : null,/);
 });
 
 test('SQL v2: closed reason list, only ai_fallback rows, backup for both kinds, service role only', () => {

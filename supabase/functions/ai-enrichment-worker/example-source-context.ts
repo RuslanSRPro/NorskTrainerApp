@@ -30,7 +30,12 @@ export function componentMorphology(lemma: string, rows: any[]): SourceMorpholog
     complete: required.length > 0 && required.every(k => keys.has(k)), via: 'expression_root' } as SourceMorphology;
 }
 // Batched reads of source caches only. A lexeme_id, a saved card form or old AI approval is never required.
-export async function attachExampleSourceContext(client: any, items: Item[]): Promise<void> {
+// C-1207-19 stage B: with readerOf every read of a card goes through d10_basis_read_v1 of that card (its manifest), so the
+// forms the example review sees are part of the checked basis (stage A read them outside the manifest). NAOB pages are
+// read by their key (the slug), not by an address string.
+export type ExampleSourceReader = (kind: string, args: Record<string, unknown>, errorCode: string) => Promise<{ rows: any[]; meta: any }>;
+export async function attachExampleSourceContext(client: any, items: Item[],
+  readerOf?: (candidate: Item['candidate']) => ExampleSourceReader | null): Promise<void> {
   const prepared = items.filter(i => i.missing.includes('example') && i.candidate.selectedContext).map(i => {
     const context = JSON.parse(i.candidate.selectedContext!);
     const head = examplePattern(i.candidate.lemma,i.candidate.pos==='expression')[0]?.forms[0] ?? i.candidate.lemma;
@@ -56,10 +61,29 @@ export async function attachExampleSourceContext(client: any, items: Item[]): Pr
       for (const m of String(context.sources?.NAOB ?? '').matchAll(/NAOB ([^\s"|:()]+) \(/g)) slugs.add(m[1]);
     }
     if (typeof context.naob_choice?.slug === 'string') slugs.add(context.naob_choice.slug);
-    return { ...i, context, head, ids: [...ids], urls: [...slugs].filter(s => /^[\p{L}\p{N}_-]+$/u.test(s))
-      .map(s => `https://naob.no/ordbok/${s}`) };
+    const okSlugs = [...slugs].filter(s => /^[\p{L}\p{N}_-]+$/u.test(s));
+    return { ...i, context, head, ids: [...ids], slugs: okSlugs, urls: okSlugs.map(s => `https://naob.no/ordbok/${s}`) };
   });
   if (!prepared.length) return;
+  if (readerOf && prepared.every(i => readerOf(i.candidate))) {
+    for (const item of prepared) {
+      const read = readerOf(item.candidate)!;
+      const bmRows: any[] = [];
+      for (const id of item.ids) {
+        const r = await read('ordbokene_article', { dictionary_code: 'bm', article_id: Number(id) }, 'EXAMPLE_SOURCE_READ_FAILED');
+        if (r.rows.length && r.meta?.payload) bmRows.push({ article_id: id, payload: r.meta.payload, fetched_at: r.meta.fetched_at });
+      }
+      const naobRows: any[] = [];
+      for (const slug of item.slugs) {
+        const r = await read('naob_page', { slug }, 'EXAMPLE_SOURCE_READ_FAILED');
+        if (r.rows.length && typeof r.meta?.html === 'string') naobRows.push({ url: `https://naob.no/ordbok/${slug}`, html: r.meta.html, fetched_at: r.meta.fetched_at });
+      }
+      const component = item.candidate.pos === 'expression' && typeof item.candidate.id === 'string'
+        ? (await read('component_forms', { expression_id: item.candidate.id }, 'EXAMPLE_SOURCE_READ_FAILED')).rows : [];
+      attachOne(item, { data: bmRows, error: null }, { data: naobRows, error: null }, { data: component, error: null });
+    }
+    return;
+  }
   const ids = [...new Set(prepared.flatMap(i => i.ids))];
   const urls = [...new Set(prepared.flatMap(i => i.urls))];
   // C-1207-06 (D): component forms of the expressions in this batch (one call)
@@ -75,7 +99,12 @@ export async function attachExampleSourceContext(client: any, items: Item[]): Pr
     urls.length ? client.from('naob_article_cache').select('url,html,fetched_at').in('url',urls)
       : { data: [], error: null },
   ]);
-  for (const item of prepared) {
+  for (const item of prepared) attachOne(item, bm, naob, componentForms);
+}
+
+function attachOne(item: any, bm: { data: any[] | null; error: any }, naob: { data: any[] | null; error: any },
+  componentForms: { data: any[] | null; error: any }): void {
+  {
     // A phrase has no universal head POS. Only its own source article may establish it.
     const pos = item.candidate.pos === 'expression' ? null : item.candidate.pos;
     const sources: SourceMorphology[] = [];

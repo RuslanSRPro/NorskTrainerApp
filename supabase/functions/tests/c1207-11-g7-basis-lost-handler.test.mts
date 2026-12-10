@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExistingTranslations } from '../ai-enrichment-worker/index.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
 
 const naobSource = { provider: 'NAOB', slug: 'fare_1', anchor_id: '58063553', context: null };   // C-1207-12: identity
 const oldEvidence = { review: { approved_proposal: { context: { basis: 'expression',
@@ -20,7 +21,7 @@ function fakeSupabase(calls: string[]) {
     return b;
   };
   // C-1207-13: the NAOB identity of today's publication of fare_2 (the node is native and belongs to the verb article)
-  return { from: q, rpc: (name: string) => { calls.push(`RPC:${name}`); return Promise.resolve({ data: name === 'd10_naob_basis_identity_v1'
+  return { from: q, rpc: (name: string, args: any) => { calls.push(`RPC:${name}`); if (name === 'd10_basis_read_v1') return basisReadFromTables(q, args); return Promise.resolve({ data: name === 'd10_naob_basis_identity_v1'
     ? { 'cur|fare_2': { identity: { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'] }, native_anchors: ['58063553'], sha: 'y' } }
     : null, error: null }); } } as any;
 }
@@ -49,7 +50,8 @@ async function run(context: unknown) {
 test('basis lost: no model call, no write, no removal, card leaves the call with AI_BASIS_LOST', async () => {
   const r = await run({ basis: 'none', definitions: [], senses: [], hint_definitions: ['a foreign hint'] });
   assert.deepEqual(r.fetches, [], 'no model/HTTP call');
-  assert.deepEqual(r.calls.filter((x) => x.startsWith('WRITE') || x.startsWith('RPC')), [], 'no write, no rpc');
+  // C-1207-19 stage B: reading the old content through d10_basis_read_v1 is a read, not a side effect
+  assert.deepEqual(r.calls.filter((x) => x.startsWith('WRITE') || (x.startsWith('RPC') && x !== 'RPC:d10_basis_read_v1')), [], 'no write, no rpc');
   assert.equal(r.processed.length, 0, 'nothing kept or counted as fresh confirmation');
   assert.equal(r.c.reviewDeferred, true, 'the card leaves the call: no regeneration');
   assert.equal(r.errors.length, 1);

@@ -7,7 +7,7 @@ import { assertCurrentExampleReview, highlightScopeEvidence } from './example-ta
 import { acceptedTranslations } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
-import { basisReader, guardFailureOf, type BasisRead, type PublishVariant, type PublishContinuation } from './basis-manifest.ts';   // C-1207-19
+import { basisReader, basisReaderFull, recordRead, applyRefreshed, guardFailureOf, type BasisRead, type BasisReadResult, type PublishVariant, type PublishContinuation } from './basis-manifest.ts';   // C-1207-19
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
@@ -462,6 +462,151 @@ export async function basisUnchanged(supabase: ReturnType<typeof createEnrichmen
   return (await basisShaOf(clone.selectedContext)) === c.basisSha;
 }
 
+// ---------------------------------------------------------------- C-1207-19 stage B: the reads of a word basis
+// Every read of the word basis goes through d10_basis_read_v1 of the card's manifest (rows + fingerprint from one query);
+// the guarded writes recheck them in their transaction. Source pages come from the database caches (decided 10.12.2026,
+// variant a): fetched within this analysis (D15: from the start of the job) -> used; else fetched once, saved, read again.
+function cardReader(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+  if (!candidate.basisManifest) candidate.basisManifest = [];
+  return basisReaderFull((name, args) => supabase.rpc(name, args), candidate.basisManifest);
+}
+const jobStarts = new Map<string, Promise<string | null>>();
+function jobStartedAtOf(supabase: ReturnType<typeof createEnrichmentClient>, jobId: string | null | undefined): Promise<string | null> {
+  if (!jobId) return Promise.resolve(null);
+  if (!jobStarts.has(jobId)) {
+    jobStarts.set(jobId, (async () => {
+      const { data, error } = await supabase.from('lexeme_processing_jobs').select('created_at').eq('id', jobId).maybeSingle();
+      if (error) { jobStarts.delete(jobId); throw new Error(`JOB_START_READ_FAILED: ${error.message}`); }
+      return typeof (data as any)?.created_at === 'string' ? (data as any).created_at : null;
+    })());
+    if (jobStarts.size > 50) jobStarts.delete(jobStarts.keys().next().value!);
+  }
+  return jobStarts.get(jobId)!;
+}
+const freshSince = (fetchedAt: unknown, since: string | null) =>
+  !!since && Number.isFinite(Date.parse(String(fetchedAt ?? ''))) && Date.parse(String(fetchedAt)) >= Date.parse(since);
+/** a failure to get a source (fetch, cache, read): technical (D73), never a verdict about the word */
+function isSourceReadFailure(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  const name = error instanceof Error ? error.name : '';
+  return /^(SELECTED_ARTICLE_HTTP_|ORDBOKENE_ARTICLE_|WORD_BASIS_READ_FAILED|NAOB_BINDING_READ_FAILED|SIBLING_READ_FAILED|SOURCE_CHECK_INCOMPLETE)/.test(text) ||
+    name === 'TypeError' || name === 'AbortError' || name === 'TimeoutError';
+}
+class SourceCheckIncomplete extends Error {
+  constructor(message: string) { super(`SOURCE_CHECK_INCOMPLETE: ${message}`); this.name = 'SourceCheckIncomplete'; }
+}
+/** the Ordbøkene article for loadSelectedContext: from ordbokene_article_cache, fetched once per analysis when missing */
+function ordbokeneArticleSource(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+  return async (articleId: string): Promise<any> => {
+    const read = cardReader(supabase, candidate);
+    const args = { dictionary_code: 'bm', article_id: Number(articleId) };
+    let r = await read('ordbokene_article', args, 'ORDBOKENE_ARTICLE_READ_FAILED', false);
+    const since = await jobStartedAtOf(supabase, candidate.jobId);
+    if (!r.rows.length || !r.meta?.payload || !freshSince(r.meta?.fetched_at, since)) {
+      const response = await fetch(`https://ord.uib.no/bm/article/${articleId}.json`, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(`SELECTED_ARTICLE_HTTP_${response.status}`);
+      const payload = await response.json();
+      const { error } = await supabase.rpc('save_ordbokene_article_cache', { p_article_id: Number(articleId), p_dictionary_code: 'bm',
+        p_lemma: payload?.lemmas?.[0]?.lemma ?? null, p_word_class: payload?.word_class ?? null, p_payload: payload });
+      if (error) throw new Error(`ORDBOKENE_ARTICLE_CACHE_SAVE_FAILED: ${error.message}`);
+      r = await read('ordbokene_article', args, 'ORDBOKENE_ARTICLE_READ_FAILED', false);
+      if (!r.rows.length || !r.meta?.payload) throw new Error('ORDBOKENE_ARTICLE_READ_FAILED: not in the cache after the fetch');
+    }
+    recordRead(candidate.basisManifest!, r.entry);
+    const snapshot = { provider: 'Ordbokene' as const, dictionary: 'bm', article_id: String(articleId),
+      json_sha256: await sha256Hex(JSON.stringify(r.meta.payload)), fetched_at: r.meta.fetched_at ?? null };
+    candidate.ordbokeneSnapshots = [...(candidate.ordbokeneSnapshots ?? []).filter((x) => x.article_id !== snapshot.article_id), snapshot];
+    return r.meta.payload;
+  };
+}
+/** the key of a NAOB search: the path and every parameter that changes the listing, the query normalized */
+export function naobSearchKey(url: string): string {
+  const u = new URL(url);
+  const params = [...u.searchParams.entries()].map(([k, v]) => [k, k === 'q'
+    ? v.normalize('NFC').trim().toLocaleLowerCase('nb-NO').replace(/\s+/g, ' ') : v] as [string, string])
+    .sort((a, b) => (a[0] + '=' + a[1]).localeCompare(b[0] + '=' + b[1]));
+  return decodeURIComponent(u.pathname) + '?' + params.map(([k, v]) => `${k}=${v}`).join('&');
+}
+/** a NAOB page (search listing or article) for loadNaobArticles: from the database snapshots, fetched once per analysis.
+ *  The code parses exactly the stored page whose fingerprint goes into the manifest. A successful search with no hit is a
+ *  snapshot too (a later hit changes the basis). A network error, an HTTP error or a page that is not a NAOB page is a
+ *  technical outcome (D73: SOURCE_CHECK_INCOMPLETE, retried) and never replaces the last good snapshot. */
+export function cachedNaobFetch(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+  return async (url: string, init?: RequestInit): Promise<Response> => {
+    const read = cardReader(supabase, candidate);
+    const since = await jobStartedAtOf(supabase, candidate.jobId);
+    const u = new URL(url);
+    const article = u.pathname.startsWith('/ordbok/');
+    const kind = article ? 'naob_page' : 'naob_search';
+    const slug = article ? decodeURIComponent(u.pathname.slice('/ordbok/'.length)).toLowerCase() : '';
+    const args = article ? { slug } : { query: naobSearchKey(url) };
+    let r = await read(kind, args, 'NAOB_PAGE_READ_FAILED', false);
+    if (!r.rows.length || typeof r.meta?.html !== 'string' || !freshSince(r.meta?.fetched_at, since)) {
+      let html: string;
+      try {
+        const response = await fetch(url, init);
+        if (!response.ok) throw new Error(`NAOB returned HTTP ${response.status} for ${url}`);
+        html = await response.text();
+      } catch (error) { throwIfSourceDeferred();
+        throw new SourceCheckIncomplete(`NAOB page not read (${error instanceof Error ? error.message : String(error)})`.slice(0, 300));
+      }
+      if (!html.trim() || !/<html|<!doctype|__NEXT_DATA__/i.test(html)) throw new SourceCheckIncomplete(`NAOB page not a NAOB page: ${url}`);
+      if (article) {
+        const now = new Date().toISOString();
+        const { error } = await supabase.from('naob_article_cache').upsert(
+          { lemma: slug, normalized_key: slug, url: `https://naob.no/ordbok/${encodeURIComponent(slug)}`, html, fetched_at: now, updated_at: now },
+          { onConflict: 'normalized_key' });
+        if (error) throw new Error(`NAOB_PAGE_CACHE_SAVE_FAILED: ${error.message}`);
+      } else {
+        const { error } = await supabase.rpc('d10_naob_search_cache_put_v1', { p_query: (args as any).query, p_url: url, p_html: html });
+        if (error) throw new Error(`NAOB_SEARCH_CACHE_SAVE_FAILED: ${error.message}`);
+      }
+      r = await read(kind, args, 'NAOB_PAGE_READ_FAILED', false);
+      if (!r.rows.length || typeof r.meta?.html !== 'string') throw new Error('NAOB_PAGE_READ_FAILED: not in the cache after the fetch');
+    }
+    recordRead(candidate.basisManifest!, r.entry);
+    return new Response(r.meta.html, { status: 200 });
+  };
+}
+async function wordSiblings(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<any[]> {
+  if (candidate.siblingRows) return candidate.siblingRows;
+  const r = await cardReader(supabase, candidate)('word_siblings', { id: candidate.id, lemma: candidate.lemma, pos: candidate.pos ?? '' },
+    'SIBLING_READ_FAILED');
+  return (candidate.siblingRows = r.rows);
+}
+async function wordCard(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+  if (candidate.wordCardRows) return candidate.wordCardRows;
+  const r = await cardReader(supabase, candidate)('word_card', { lexeme_id: candidate.id }, 'WORD_BASIS_READ_FAILED');
+  return (candidate.wordCardRows = { translations: r.rows[0]?.translations ?? [], examples: r.rows[0]?.examples ?? [] });
+}
+/** the AI content of the card as the review sees it (also the version a refusal / retirement concerns) */
+async function cardAiContent(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<BasisReadResult> {
+  return await cardReader(supabase, candidate)('card_ai_content',
+    candidate.kind === 'expression' ? { expression_id: candidate.id } : { lexeme_id: candidate.id }, 'CARD_AI_CONTENT_READ_FAILED');
+}
+/** the card row: lemma, part of speech, homograph key, notes, source evidence - and a fresh manifest for this card */
+async function readWordBasis(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
+  candidate.basisManifest = [];
+  candidate.siblingRows = undefined; candidate.wordCardRows = undefined; candidate.ordbokeneSnapshots = undefined;
+  candidate.lexinRuHint = undefined; candidate.lexinRuOutcome = undefined; candidate.lexinRuEntry = undefined;
+  candidate.naobBinding = undefined; candidate.lexinOwnEntries = undefined; candidate.homographSiblings = undefined;
+  const read = cardReader(supabase, candidate);
+  const w = await read('word_row', { id: candidate.id }, 'WORD_BASIS_READ_FAILED');
+  const row = w.rows[0];
+  if (!row) throw new Error('WORD_BASIS_READ_FAILED: no row');
+  if (row.lemma !== candidate.lemma) throw new Error('AI_WORD_IDENTITY_MISMATCH');
+  candidate.pos = row.pos ?? null;
+  candidate.verificationEvidence = row.verification_evidence;
+  candidate.naobContext = extractNaobRawPreview(row.verification_evidence);
+  candidate.lexinContext = extractLexinRawPreview(row.verification_evidence);
+  candidate.wiktionaryContext = extractWiktionaryRawPreview(row.verification_evidence);
+  candidate.homographKey = row.homograph_key ?? '';
+  candidate.wordRowNotes = row.notes ?? null;
+  candidate.reviewMark = w.meta?.review_mark ?? null;
+  await cardAiContent(supabase, candidate);
+  await wordCard(supabase, candidate);
+}
+
 async function loadLexemeContextOrMark(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
@@ -487,8 +632,10 @@ async function loadLexemeContext(
   candidate: EntityCandidate,
   missing: string[],
 ): Promise<string[]> {
+  await readWordBasis(supabase, candidate);   // C-1207-19 stage B
   try {
-    candidate.selectedContext = await loadSelectedContext(candidate.verificationEvidence, candidate.lemma, candidate.pos);
+    candidate.selectedContext = await loadSelectedContext(candidate.verificationEvidence, candidate.lemma, candidate.pos,
+      ordbokeneArticleSource(supabase, candidate));
     return missing;
   } catch (error) { throwIfSourceDeferred();
     const message = error instanceof Error ? error.message : String(error);
@@ -498,6 +645,7 @@ async function loadLexemeContext(
       return await definitionMissingContext(supabase, candidate, missing, message, (error as any)?.subArticleUsage);
     }
     if (!message.startsWith('SELECTED_BM_ARTICLE_REQUIRED')) throw error;
+    // C-1207-19: no unique article in the evidence - it was not fetched; the paths below read only the database
     // D10 15.10.2026: the Ordbøkene check saw several articles (styr I/II),
     // but the card is already bound to ONE of them (homograph step
     // "main_article" / September binding). The bound article is used.
@@ -529,13 +677,7 @@ async function loadLexemeContext(
       return requestedNaob;
     }
     let hasSibling = false;
-    if (!candidate.homographKey) {
-      const { data: siblings, error: siblingError } = await supabase.from('lexemes')
-        .select('id').eq('lemma', candidate.lemma).eq('pos', candidate.pos ?? '')
-        .neq('id', candidate.id).limit(1);
-      if (siblingError) throw new Error(`${message}; no-article path: SIBLING_READ_FAILED ${siblingError.message}`);
-      hasSibling = (siblings ?? []).length > 0;
-    }
+    if (!candidate.homographKey) hasSibling = (await wordSiblings(supabase, candidate)).length > 0;   // C-1207-19
     const blocker = noArticleBlocker(candidate.verificationEvidence, candidate.pos,
       candidate.homographKey ?? null, hasSibling);
     // C-1116-03 (decided 16.11.2026): Ordbøkene has no article of THIS part of speech but has articles of other ones
@@ -559,12 +701,20 @@ async function loadLexemeContext(
       // C-1117-26: the Lexin entries bound to this card (R8/R9) before any source text is read; with a homograph card
       // the Russian Lexin hint is not used (its entries cannot be bound to one lexeme_id)
       await loadLexinOwnEntries(supabase, candidate);
-      const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(candidate);
+      const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(supabase, candidate);
       // C-1116-03 (decided 16.11.2026): only sources of the card's own part of speech; a page that merely mentions
       // the word (search hit, mention) is no basis - such a word gets no translation and goes for review
       const own = posScopedSources(candidate);
       const sources: Record<string, string | null> = { ...own, ...(lexinRu ? { Lexin_ru: lexinRu } : {}) };
       const publications = publicationProofs(candidate.verificationEvidence, candidate.lemma, candidate.pos);
+      // C-1207-19 (decided 10.12.2026): without an own source of the part of speech (and without a publication proof)
+      // the Lexin_ru hint decides the admission here, so on this path it is part of the basis; a Lexin that did not
+      // answer is a technical outcome (D73), never a refusal of the word
+      const ownPresent = Object.values(own).some((v) => typeof v === 'string' && v.trim());
+      if (!ownPresent && !(publications.length && !posBypass) && !candidate.lexinOwnEntries) {
+        if (candidate.lexinRuOutcome?.outcome === 'source_unavailable') throw new SourceCheckIncomplete('Lexin_ru did not answer and decides the admission');
+        if (lexinRu && candidate.lexinRuEntry) { recordRead(candidate.basisManifest!, candidate.lexinRuEntry); candidate.lexinRuOutcome!.basis = true; }
+      }
       if (posBypass && !Object.values(own).some((v) => typeof v === 'string' && v.trim()) && !lexinRu) {
         throw new Error(`${message}; no-article path: ${blocker}; POS_SCOPED_SOURCE_MISSING`);
       }
@@ -583,6 +733,7 @@ async function loadLexemeContext(
       candidate.selectedContext = noArticleContext(candidate.lemma, candidate.pos, sources,
         Object.keys(choice).length || Object.keys(published).length ? { ...published, ...choice } : undefined);
     } catch (contextError) { throwIfSourceDeferred();
+      if (contextError instanceof SourceCheckIncomplete || isSourceReadFailure(contextError)) throw contextError;   // C-1207-19 (D73)
       throw new Error(`${message}; no-article path: ${contextError instanceof Error ? contextError.message : String(contextError)}`);
     }
     return requested;
@@ -735,15 +886,20 @@ function chosenBySentence(row: any): boolean {
 // kept unless the sentence of this occurrence gives a concrete reason to change it
 // C-1117-19: with the sentence path off, a choice that was made BY a sentence (its saved answer quotes a fragment in
 // main_sense_evidence) is not kept: the card's own main sense is decided again
-async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
+export async function withPreviousMainSense(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
   if (!candidate.selectedContext) return;
   let parsed: any;
   try { parsed = JSON.parse(candidate.selectedContext); } catch { throwIfSourceDeferred(); return; }
   if (!parsed || typeof parsed !== 'object' || parsed.previous_main_sense !== undefined) return;
-  const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
-  const { data, error } = await supabase.from('entity_translations').select('translation_rank, enrichment_evidence')
-    .eq(column, candidate.id).eq('language_code', 'uk').eq('source', AI_SOURCE).order('translation_rank', { ascending: true }).limit(1);
-  if (error || !data?.length) return;
+  // C-1207-19 stage B: the earlier main sense comes from the AI content read with the basis (stage A read it outside the
+  // manifest): a change of that evidence before the publication stops it
+  let data: any[];
+  try {
+    const content = await cardAiContent(supabase, candidate);
+    data = ((content.rows[0]?.translations ?? []) as any[]).filter((t) => t.language_code === 'uk')
+      .sort((a, b) => Number(a.translation_rank ?? 999) - Number(b.translation_rank ?? 999)).slice(0, 1);
+  } catch { throwIfSourceDeferred(); return; }
+  if (!data?.length) return;
   const ref = oldSenseRef(data[0]);
   if (!ref) return;
   if (!MAIN_SENSE_BY_SENTENCE_ENABLED && chosenBySentence(data[0])) return;
@@ -799,11 +955,7 @@ async function definitionMissingContext(
   const refuse = (reason: string) => new Error(`${message}; definition-missing path: ${reason}`);
   if (!candidate.pos || !NORWEGIAN_POS[candidate.pos]) throw refuse('NO_ARTICLE_POS_REQUIRED');
   if (candidate.homographKey) throw refuse('NO_ARTICLE_NOT_FOR_SECOND_CARD');
-  const { data: siblings, error: siblingError } = await supabase.from('lexemes')
-    .select('id').eq('lemma', candidate.lemma).eq('pos', candidate.pos)
-    .neq('id', candidate.id).limit(1);
-  if (siblingError) throw refuse(`SIBLING_READ_FAILED ${siblingError.message}`);
-  if ((siblings ?? []).length > 0) throw refuse('NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP');
+  if ((await wordSiblings(supabase, candidate)).length > 0) throw refuse('NO_ARTICLE_NOT_FOR_HOMOGRAPH_GROUP');   // C-1207-19
   // D10 27.10.2026 (agreed, a2): in the Audit (audit_rewrite_ai) the example is
   // written again together with the translation, in the same meaning (one
   // NAOB article, see below), marked like the translation ("≈", low
@@ -837,7 +989,8 @@ async function definitionMissingContext(
   // 2. NAOB, the articles of the same part of speech (read from naob.no)
   const naobPos = NORWEGIAN_POS[candidate.pos];
   if (step === 'none') try {
-    const loaded = await loadNaobArticles(String(candidate.lemma ?? '').toLowerCase(), naobPos, fetch);
+    // C-1207-19: the search listing and the articles come from the database snapshots (fetched once per analysis)
+    const loaded = await loadNaobArticles(String(candidate.lemma ?? '').toLowerCase(), naobPos, cachedNaobFetch(supabase, candidate));
     if (loaded.status === 'ok') {
       // D10 27.10.2026 (agreed, variant B): an R8 group gives ONE article,
       // the same every run (sub-article word, else the lowest number)
@@ -858,6 +1011,8 @@ async function definitionMissingContext(
   } catch (naobError) { throwIfSourceDeferred();
     const text = naobError instanceof Error ? naobError.message : String(naobError);
     if (text.includes('NAOB_SEVERAL_MEANINGS')) throw naobError;
+    // C-1207-19 (decided 10.12.2026, D73): NAOB that did not answer is a technical outcome (retried), not "skip NAOB"
+    if (naobError instanceof SourceCheckIncomplete || isSourceReadFailure(naobError)) throw naobError;
     // NAOB not reachable: the next steps decide (never a wrong source)
     console.warn('ai-enrichment-worker: NAOB step skipped', candidate.id, text.slice(0, 200));
   }
@@ -883,7 +1038,7 @@ async function definitionMissingContext(
   // of this headword and POS is added as a hint whatever step gave the sources
   // (step 'lexin_ru' when it is the only one); "≈" stays.
   // C-1117-26: not for a homograph card (the Russian entries cannot be bound to one lexeme_id)
-  const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(candidate);
+  const lexinRu = candidate.lexinOwnEntries ? null : await lexinRuHintOf(supabase, candidate);
   if (lexinRu) sources.Lexin_ru = lexinRu;
   const evidenceStep: string = step === 'none' && lexinRu ? 'lexin_ru' : step;
   // 5. the sentence of the text: not used yet. 6. nothing: AI from lemma + POS.
@@ -908,23 +1063,42 @@ async function definitionMissingContext(
 // Read once per candidate; Lexin not reachable or nothing found = no hint
 // (the old behaviour). Only used on the "≈" paths.
 const LEXIN_FINDWORDS_URL = 'https://editorportal.oslomet.no/api/v1/findwords';
-async function lexinRuHintOf(candidate: EntityCandidate): Promise<string | null> {
+export async function lexinRuHintOf(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<string | null> {
   if (candidate.lexinRuHint !== undefined) return candidate.lexinRuHint;
   candidate.lexinRuHint = null;
   const lemma = String(candidate.lemma ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
-  if (!lemma) return null;
+  if (!lemma) { candidate.lexinRuOutcome = { outcome: 'no_result', sha256: null, basis: false }; return null; }
+  // C-1207-19 stage B: the answer is kept in d10_lexin_response_cache_v1 (fetched once per analysis) and read back with its
+  // content SHA; the outcome is recorded: received / no_result (Lexin answered without an entry) / source_unavailable
+  const args = { query: lemma, lang: 'ru_hint:' + LEXIN_RU_LANG, include_eng: false };
   try {
-    const response = await sourceFetch(lexinUrl(LEXIN_FINDWORDS_URL, lemma, LEXIN_RU_LANG, false), {
-      headers: { Accept: 'application/json, text/plain, */*', Origin: 'https://lexin.oslomet.no',
-        Referer: 'https://lexin.oslomet.no/', 'Cache-Control': 'no-cache',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) return null;
-    const text = await response.text();
-    if (!text || text.length < 5 || text === '[]' || text === '{}') return null;
-    candidate.lexinRuHint = russianHint(lexinNodes(JSON.parse(text)), lemma, cardPosForLexin(candidate.pos));
+    const read = cardReader(supabase, candidate);
+    let r = await read('lexin_response', args, 'LEXIN_RU_READ_FAILED', false);
+    const since = await jobStartedAtOf(supabase, candidate.jobId);
+    if (!r.rows.length || !freshSince(r.meta?.fetched_at, since)) {
+      const response = await sourceFetch(lexinUrl(LEXIN_FINDWORDS_URL, lemma, LEXIN_RU_LANG, false), {
+        headers: { Accept: 'application/json, text/plain, */*', Origin: 'https://lexin.oslomet.no',
+          Referer: 'https://lexin.oslomet.no/', 'Cache-Control': 'no-cache',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error(`LEXIN_RU_HTTP_${response.status}`);
+      const text = await response.text();
+      const value = !text || text.length < 5 || text === '[]' || text === '{}' ? null : JSON.parse(text);
+      const { error } = await supabase.rpc('d10_lexin_cache_put_v1', { p_query: lemma, p_lang: args.lang, p_include_eng: false,
+        p_response: { findwords: value } });
+      if (error) throw new Error(`LEXIN_RU_CACHE_SAVE_FAILED: ${error.message}`);
+      r = await read('lexin_response', args, 'LEXIN_RU_READ_FAILED', false);
+      if (!r.rows.length) throw new Error('LEXIN_RU_CACHE_SAVE_FAILED: not in the cache after the fetch');
+    }
+    candidate.lexinRuEntry = r.entry;
+    const value = r.meta?.response?.findwords ?? null;
+    candidate.lexinRuHint = value ? russianHint(lexinNodes(value), lemma, cardPosForLexin(candidate.pos)) : null;
+    candidate.lexinRuOutcome = { outcome: candidate.lexinRuHint ? 'received' : 'no_result',
+      sha256: candidate.lexinRuHint ? await sha256Hex(candidate.lexinRuHint) : null, basis: false };
   } catch (error) { throwIfSourceDeferred();
+    candidate.lexinRuHint = null;
+    candidate.lexinRuOutcome = { outcome: 'source_unavailable', sha256: null, basis: false };
     console.warn('ai-enrichment-worker: Lexin ru hint skipped', candidate.id,
       (error instanceof Error ? error.message : String(error)).slice(0, 200));
   }
@@ -938,17 +1112,12 @@ async function loadLexinOwnEntries(supabase: ReturnType<typeof createEnrichmentC
   if (candidate.lexinOwnEntries !== undefined) return;
   candidate.lexinOwnEntries = null;
   if (candidate.kind !== 'lexeme') return;
-  let homograph = !!candidate.homographKey;
-  if (!homograph) {
-    const { data: siblings, error: siblingError } = await supabase.from('lexemes').select('id')
-      .eq('lemma', candidate.lemma).eq('pos', candidate.pos ?? '').neq('id', candidate.id).limit(1);
-    homograph = !!siblingError || (siblings ?? []).length > 0;
-  }
+  // C-1207-19: the siblings and the card's Lexin rows from the reads of the word basis (a read failure is technical)
+  const homograph = !!candidate.homographKey || (await wordSiblings(supabase, candidate)).length > 0;
   if (!homograph) return;
-  const { data, error } = await supabase.from('entity_translations').select('source_entry_id')
-    .eq('lexeme_id', candidate.id).is('expression_id', null).eq('source', 'lexin').eq('translation_type', 'primary')
-    .not('source_entry_id', 'is', null).limit(200);
-  candidate.lexinOwnEntries = new Set(error ? [] : (data ?? []).map((r: any) => String(r.source_entry_id)));
+  const card = await wordCard(supabase, candidate);
+  candidate.lexinOwnEntries = new Set(card.translations.filter((r: any) => r.source === 'lexin' && r.translation_type === 'primary' &&
+    r.source_entry_id != null).slice(0, 200).map((r: any) => String(r.source_entry_id)));
 }
 
 // D10 24.10.2026: the NAOB article a card is bound to (division of a noun
@@ -960,9 +1129,11 @@ async function naobBindingOf(
 ): Promise<{ slug: string; definition: string | null } | null> {
   if (candidate.kind !== 'lexeme') return null;
   if (candidate.naobBinding !== undefined) return candidate.naobBinding;
-  const { data, error } = await supabase.rpc('d10_naob_card_binding_v1', { p_lexeme_id: candidate.id });
-  // C-1119-11 (W25): a read error throws (retry), it is never cached as "no binding"
-  candidate.naobBinding = naobBindingFromRpc(data, error);
+  // C-1119-11 (W25): a read error throws (retry), it is never cached as "no binding"; C-1207-19: read with the basis
+  let rows: any[];
+  try { rows = (await cardReader(supabase, candidate)('naob_binding', { lexeme_id: candidate.id }, 'NAOB_BINDING_READ_FAILED')).rows; }
+  catch (error) { throwIfSourceDeferred(); return (candidate.naobBinding = naobBindingFromRpc(null, error)); }
+  candidate.naobBinding = naobBindingFromRpc(rows, null);
   return candidate.naobBinding;
 }
 
@@ -996,16 +1167,17 @@ async function boundArticleContext(
   candidate: EntityCandidate,
 ): Promise<string | null> {
   if (candidate.kind !== 'lexeme') return null;
-  const { data, error } = await supabase.rpc('get_authoritative_morphology_article_bindings_v2',
-    { p_lexeme_ids: [candidate.id] });
-  if (error || !Array.isArray(data)) return null;
+  // C-1207-19: the bindings and the bound article are read with the basis; a failure to get them is technical (D73),
+  // never a reason to take another path (was: any error -> null -> the no-article path)
+  const data = (await cardReader(supabase, candidate)('morph_bindings', { lexeme_id: candidate.id }, 'WORD_BASIS_READ_FAILED')).rows;
   const ids = (data as any[]).filter((row) => row?.lexeme_id === candidate.id &&
     row?.dictionary_code === 'bm' && row?.pos === candidate.pos).map((row) => row.article_id);
   const evidence = evidenceWithBoundArticle(candidate.verificationEvidence, candidate.pos, ids);
   if (!evidence) return null;
   try {
-    return await loadSelectedContext(evidence, candidate.lemma, candidate.pos);
-  } catch { throwIfSourceDeferred();
+    return await loadSelectedContext(evidence, candidate.lemma, candidate.pos, ordbokeneArticleSource(supabase, candidate));
+  } catch (error) { throwIfSourceDeferred();
+    if (isSourceReadFailure(error)) throw error;
     return null;
   }
 }
@@ -1044,11 +1216,8 @@ async function scopeMissingForNoArticle(
   }
   let hasSibling = false;
   if (!candidate.homographKey) {
-    const { data: siblings, error } = await supabase.from('lexemes')
-      .select('id').eq('lemma', candidate.lemma).eq('pos', candidate.pos ?? '')
-      .neq('id', candidate.id).limit(1);
-    if (error) return missing; // cannot decide: unchanged behaviour
-    hasSibling = (siblings ?? []).length > 0;
+    try { hasSibling = (await wordSiblings(supabase, candidate)).length > 0; }
+    catch { throwIfSourceDeferred(); return missing; } // cannot decide: unchanged behaviour
   }
   return noArticleFieldScope(missing, candidate.verificationEvidence, candidate.pos,
     candidate.homographKey ?? null, hasSibling);
@@ -1554,6 +1723,16 @@ type EntityCandidate = {
   // published from (the guarded publication rechecks the reads and closes the continuation in its transaction)
   basisManifest?: BasisRead[];
   publishContinuation?: PublishContinuation | null;
+  // C-1207-19 stage B: what the word basis read gave (memo for this call; reset by the loader and by the recheck)
+  wordRowNotes?: string | null;
+  reviewMark?: { reason: string; recorded_at: string } | null;
+  siblingRows?: any[];
+  wordCardRows?: { translations: any[]; examples: any[] };
+  // the source snapshots given to the model (Ordbøkene article: dictionary, article_id, json_sha256 of the payload) and
+  // the Lexin_ru outcome (received / no_result / source_unavailable with the SHA of the hint actually passed)
+  ordbokeneSnapshots?: Array<{ provider: 'Ordbokene'; dictionary: string; article_id: string; json_sha256: string; fetched_at: string | null }>;
+  lexinRuOutcome?: { outcome: 'received' | 'no_result' | 'source_unavailable'; sha256: string | null; basis: boolean };
+  lexinRuEntry?: BasisRead;
   revalidateAi?: boolean;
   // D10 27.10.2026: two-gender noun rule for its AI example (undefined = not read)
   genderRule?: GenderRule | null;
@@ -1746,6 +1925,8 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
   }
   // the AI content of the card as the review sees it (G7 keeps old values - they must not overwrite a newer write)
   await read('card_content', { expression_id: data.id }, 'AI_EXPRESSION_CONTEXT_READ_FAILED');
+  // C-1207-19 stage B: the AI content with its evidence (the earlier main sense, the version a retirement concerns)
+  await read('card_ai_content', { expression_id: data.id }, 'AI_EXPRESSION_CONTEXT_READ_FAILED');
   candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos,
     ordbokene_own_records: ordbokeneOwnRecords, ordbokene_snapshot: ordbokeneSnapshot, naob_synonym_roots: naobSynonymRoots,
     naob_reference_glosses: naobReferenceGlosses });
@@ -1823,8 +2004,8 @@ function translationRows(
 
 }
 
-async function writeExample(
-  supabase: ReturnType<typeof createEnrichmentClient>,
+// C-1207-19 stage B: the AI example row of a word (published by d10_publish_word_guarded_v1 with the translations)
+function buildWordExampleRow(
   candidate: EntityCandidate,
   params: {
     exampleNb: string;
@@ -1832,7 +2013,7 @@ async function writeExample(
     writeLexemeId: string | null;
     writeExpressionId: string | null;
   },
-): Promise<{ written: boolean; error?: string }> {
+): Record<string, any> {
   // D10 27.10.2026 (a2): an example made without an Ordbøkene explanation has
   // no article to bind to; it carries the same low-reliability evidence as
   // its translation ("≈") and no example_binding (example audit: needs review)
@@ -1847,28 +2028,27 @@ async function writeExample(
           {lexemeId:candidate.id,exampleNb:params.exampleNb,translationUk:params.exampleTranslationUa}) }
     : expressionEvidence(candidate.selectedContext!, candidate.qualityReview, candidate.id,
       { example_text: params.exampleNb, translation_uk: params.exampleTranslationUa });
-  await applyOwnKeyEq(
-    supabase.from('entity_examples').delete().eq('source', AI_SOURCE),
-    candidate,
-  );
+  return {
+    lexeme_id: params.writeLexemeId,
+    expression_id: params.writeExpressionId,
+    language_code: 'nb',
+    example_text: params.exampleNb.trim(),
+    translation_uk: params.exampleTranslationUa?.trim() ?? null,
+    source: AI_SOURCE,
+    source_type: 'ai_example',
+    enrichment_evidence: { ...enrichmentEvidence,
+      example_highlights: reviewedHighlights(candidate.qualityReview, params.exampleNb, params.exampleTranslationUa) },
+  };
+}
 
-  const { error } = await supabase.from('entity_examples').upsert(
-    {
-      lexeme_id: params.writeLexemeId,
-      expression_id: params.writeExpressionId,
-      language_code: 'nb',
-      example_text: params.exampleNb.trim(),
-      translation_uk: params.exampleTranslationUa?.trim() ?? null,
-      source: AI_SOURCE,
-      source_type: 'ai_example',
-      enrichment_evidence: { ...enrichmentEvidence,
-        example_highlights: reviewedHighlights(candidate.qualityReview, params.exampleNb, params.exampleTranslationUa) },
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'lexeme_id,expression_id,language_code,source,example_text' },
-  );
-
-  return error ? { written: false, error: `example upsert failed: ${error.message}` } : { written: true };
+// C-1207-19 stage B: the source snapshots the model got (Ordbøkene article: dictionary, article_id, json_sha256) and the
+// Lexin_ru outcome (received / no_result / source_unavailable, the SHA of the hint actually passed, whether it was basis)
+function wordSourceRecord(candidate: EntityCandidate): Record<string, unknown> | null {
+  if (candidate.kind !== 'lexeme') return null;
+  const out: Record<string, unknown> = {};
+  if (candidate.ordbokeneSnapshots?.length) out.basis_snapshots = candidate.ordbokeneSnapshots;
+  if (candidate.lexinRuOutcome) out.lexin_ru = candidate.lexinRuOutcome;
+  return Object.keys(out).length ? out : null;
 }
 
 async function checkCandidateMissing(
@@ -2004,9 +2184,12 @@ export async function publishExpressionGuarded(supabase: ReturnType<typeof creat
   if (!candidate.basisManifest?.length) {
     return { data: null, error: { message: 'AI_BASIS_MANIFEST_REQUIRED: the basis of this expression was not read through the manifest' } };
   }
-  return await supabase.rpc('d10_publish_expression_guarded_v1', { p_expression_id: candidate.id, p_variant: variant,
+  const result = await supabase.rpc('d10_publish_expression_guarded_v1', { p_expression_id: candidate.id, p_variant: variant,
     p_translations: translations ?? null, p_example: example ?? null, p_manifest: candidate.basisManifest,
     p_continuation: candidate.publishContinuation ?? null });
+  // C-1207-19 stage B: a later write of this call compares with the result of this one
+  if (!result.error) applyRefreshed(candidate.basisManifest, (result.data as any)?.refreshed);
+  return result;
 }
 
 async function writeAiResult(
@@ -2189,51 +2372,61 @@ async function writeAiResult(
     }
   }
 
-  if (translationRowsToWrite.length) {
-    const { error: publishError } = await supabase.rpc('d10_publish_word_translations_v1', {
-      p_lexeme_id: candidate.id, p_rows: translationRowsToWrite });
-    if (publishError) writeErrors.push(`translations publish failed (old rows kept): ${publishError.message}`);
-    else translationsWritten += translationRowsToWrite.length;
-  }
-
-  let exampleWritten = false;
-
+  // C-1207-19 stage B (decided 10.12.2026): translations, example and notes of ONE answer are published by ONE guarded
+  // transaction (d10_publish_word_guarded_v1) with explicit actions only: the basis the review saw is rechecked, any
+  // failure leaves the whole card as it was. Was: translations, then delete + upsert of the example, then notes - three
+  // writes (a failed example upsert left the card without its example, a new translation could stand with an old example).
+  const sourceRecord = wordSourceRecord(candidate);
+  const withSources = (row: Record<string, any>) => sourceRecord
+    ? { ...row, enrichment_evidence: { ...(row.enrichment_evidence ?? {}), ...sourceRecord } } : row;
+  const actions: Record<string, unknown> = {};
+  if (translationRowsToWrite.length) actions.translations = { action: 'replace', rows: translationRowsToWrite.map(withSources) };
   if (missing.includes('example') && ai.example_nb && String(ai.example_nb).trim()) {
-    const result = await writeExample(supabase, candidate, {
+    actions.example = { action: 'replace', row: withSources(buildWordExampleRow(candidate, {
       exampleNb: String(ai.example_nb),
       exampleTranslationUa: (ai.example_translation_ua as string | null) ?? null,
       writeLexemeId,
       writeExpressionId,
-    });
-    exampleWritten = result.written;
-    if (result.error) writeErrors.push(result.error);
+    })) };
   }
-
-  // D10 27.10.2026 (agreed, a2): in the Audit an AI example is rewritten with
-  // its translation. A path that makes no example (no Ordbøkene article,
-  // R12 / NAOB-bound) removes the earlier AI example instead, which was made
-  // for another meaning (bare "only"). Only after the translations were written.
-  let staleExampleRemoved = false;
-  if (candidate.kind === 'lexeme' && candidate.revalidateAi === true && !missing.includes('example') && !candidate.g7KeepingNow &&
-      isNoArticleContext(candidate.selectedContext) && translationsWritten > 0 && writeErrors.length === 0) {
-    const { error: staleError } = await applyOwnKeyEq(
-      supabase.from('entity_examples').delete().eq('source', AI_SOURCE),
-      candidate,
-    );
-    if (staleError) writeErrors.push(`stale AI example delete failed: ${staleError.message}`);
-    else staleExampleRemoved = true;
+  // D10 27.10.2026 (agreed, a2): in the Audit an AI example is rewritten with its translation. A path that makes no
+  // example (no Ordbøkene article, R12 / NAOB-bound) removes the earlier AI example instead, which was made for another
+  // meaning (bare "only") - now in the same transaction as the new translations (never without them).
+  if (!actions.example && candidate.kind === 'lexeme' && candidate.revalidateAi === true && !missing.includes('example') &&
+      !candidate.g7KeepingNow && isNoArticleContext(candidate.selectedContext) && translationRowsToWrite.length > 0) {
+    actions.example = { action: 'remove_stale' };
   }
-
-  const updatedFields: string[] = [];
-
   if (candidate.kind === 'lexeme' && missing.includes('notes') && ai.notes_ua && String(ai.notes_ua).trim()) {
-    const { error: notesError } = await supabase
-      .from('lexemes')
-      .update({ notes: String(ai.notes_ua).trim(), updated_at: new Date().toISOString() })
-      .eq('id', candidate.id);
-
-    if (!notesError) updatedFields.push('notes');
-    else writeErrors.push(`notes update failed: ${notesError.message}`);
+    // written only while the card still has the notes the call read (a late answer never overwrites a newer edit)
+    actions.notes = { action: 'set', value: String(ai.notes_ua).trim(), expected_old: candidate.wordRowNotes ?? null };
+  }
+  // D10 15.10.2026 / C-1123-34: an accepted translation or example removes the "for review" mark - exactly the mark the
+  // basis read saw (a mark recorded later by another call stays)
+  if ((actions.translations || (actions.example as any)?.action === 'replace') && candidate.reviewMark?.recorded_at) {
+    actions.clear_mark = { recorded_at: candidate.reviewMark.recorded_at };
+  }
+  let exampleWritten = false;
+  let staleExampleRemoved = false;
+  let markCleared = false;
+  const updatedFields: string[] = [];
+  if (actions.translations || actions.example || actions.notes) {
+    if (!candidate.basisManifest?.length) throw new Error('AI_BASIS_MANIFEST_REQUIRED: the basis of this word was not read through the manifest');
+    const { data, error } = await supabase.rpc('d10_publish_word_guarded_v1', { p_lexeme_id: candidate.id, p_actions: actions,
+      p_manifest: candidate.basisManifest });
+    if (error) {
+      // a refused publication (basis changed / busy) is handled by the caller like the expression one (retried later)
+      if (guardFailureOf(error.message ?? error)) throw new Error(`WORD_PUBLISH_REFUSED: ${error.message}`);
+      writeErrors.push(`word publish failed (card unchanged): ${error.message}`);
+    } else {
+      const r = data as any;
+      applyRefreshed(candidate.basisManifest, r?.refreshed);
+      translationsWritten = Number(r?.translations_written ?? 0);
+      exampleWritten = r?.example_written === true;
+      staleExampleRemoved = (actions.example as any)?.action === 'remove_stale' && Number(r?.examples_removed ?? 0) > 0;
+      markCleared = r?.mark_cleared === true;
+      if (r?.notes_written === true) updatedFields.push('notes');
+      if (markCleared) candidate.reviewMark = null;
+    }
   }
 
   if (translationsWritten > 0) {
@@ -2264,6 +2457,7 @@ async function writeAiResult(
     translations_written: translationsWritten,
     example_written: exampleWritten,
     ...(staleExampleRemoved ? { stale_ai_example_removed: true } : {}),
+    ...(markCleared ? { review_mark_cleared: true } : {}),
     [fieldsKey]: updatedFields,
     write_errors: writeErrors.length ? writeErrors : undefined,
   };
@@ -2294,15 +2488,14 @@ async function attachGenderRules(
     nouns.splice(i,1);
   }
   if (!nouns.length) return;
-  const { data, error } = await supabase.from('lexeme_form_display_v2')
-    .select('lexeme_id, form_key, primary_values, alternative_values, accepted_articles')
-    .in('lexeme_id', nouns.map((c) => c.id)).eq('dictionary_code', 'bm');
-  if (error) {
-    console.warn('ai-enrichment-worker: gender forms read failed', safeStringify(error));
-    return;
-  }
+  // C-1207-19 stage B: the forms of each card are read with its basis (they shape the example the review sees)
   for (const candidate of nouns) {
-    const rows = ((data ?? []) as Array<V2FormRow & { lexeme_id: string }>).filter((r) => r.lexeme_id === candidate.id);
+    let rows: V2FormRow[];
+    try { rows = (await cardReader(supabase, candidate)('word_forms', { lexeme_id: candidate.id }, 'WORD_FORMS_READ_FAILED')).rows; }
+    catch (error) { throwIfSourceDeferred();
+      console.warn('ai-enrichment-worker: gender forms read failed', safeStringify(error));
+      continue;
+    }
     candidate.genderRule = genderRuleFromForms(rows);
   }
 }
@@ -2326,19 +2519,14 @@ async function loadHomographSiblings(
 ): Promise<SiblingCard[]> {
   if (candidate.homographSiblings) return candidate.homographSiblings;
   if (candidate.kind !== 'lexeme' || !candidate.pos) return (candidate.homographSiblings = []);
-  const { data: cards, error } = await supabase.from('lexemes')
-    .select('id, homograph_key, dictionary_status')
-    .eq('lemma', candidate.lemma).eq('pos', candidate.pos).neq('id', candidate.id);
-  if (error) throw new Error(`HOMOGRAPH_SIBLINGS_READ_FAILED ${error.message}`);
+  // C-1207-19 stage B: the sibling cards with their rank-1 translations come from one read of the basis (word_siblings)
+  let cards: any[];
+  try { cards = await wordSiblings(supabase, candidate); }
+  catch (error) { throwIfSourceDeferred(); throw new Error(`HOMOGRAPH_SIBLINGS_READ_FAILED ${error instanceof Error ? error.message : String(error)}`); }
   const others = (cards ?? []).filter((c: any) => c.dictionary_status !== 'excluded');
   if (!others.length) return (candidate.homographSiblings = []);
-  const { data: rows, error: trError } = await supabase.from('entity_translations')
-    .select('lexeme_id, language_code, translation')
-    .in('lexeme_id', others.map((c: any) => c.id)).is('expression_id', null)
-    .eq('translation_type', 'primary').eq('translation_rank', 1).in('language_code', ['uk', 'en']);
-  if (trError) throw new Error(`HOMOGRAPH_SIBLINGS_READ_FAILED ${trError.message}`);
   return (candidate.homographSiblings = others.map((c: any) => {
-    const own = (rows ?? []).filter((r: any) => r.lexeme_id === c.id && typeof r.translation === 'string' && r.translation.trim());
+    const own = ((c.translations ?? []) as any[]).filter((r: any) => typeof r.translation === 'string' && r.translation.trim());
     const pick = (lang: string) => [...new Set(own.filter((r: any) => r.language_code === lang).map((r: any) => r.translation.trim()))];
     return { id: c.id, label: c.homograph_key ? `card ${c.homograph_key}` : 'main card', uk: pick('uk'), en: pick('en') };
   }));
@@ -2494,7 +2682,7 @@ async function processCandidatesBatch(
     return { processed, errors };
   }
 
-  await attachExampleSourceContext(supabase, pending);
+  await attachExampleSourceContext(supabase, pending, (c) => (c as EntityCandidate).basisManifest ? cardReader(supabase, c as EntityCandidate) : null);
   await attachGenderRules(supabase, pending);
 
   // C-1116-09 (G7, decided 16.11.2026): in a full rewrite the translation that is already there is reviewed FIRST, with
@@ -2821,6 +3009,8 @@ async function processCandidatesBatch(
           const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
             p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: rejection,
             p_detail: { review: p.candidate.qualityDiagnostic ?? null, attempts: attempt + 1,
+              // C-1207-19 stage B: the history entry names the basis the refused proposal was reviewed on
+              basis_sha: p.candidate.basisSha ?? null,
               // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
               proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
                 example_nb: qd?.approved_proposal?.answer?.example_nb ?? null, example_uk: qd?.approved_proposal?.answer?.example_translation_ua ?? null },
@@ -2883,13 +3073,8 @@ async function processCandidatesBatch(
             ...(p.missing.includes('translation_en') ? { en: cleanList(ai.translation_en, maxVariants) } : {}),
           });
         }
-        // D10 15.10.2026: an accepted translation removes a "for review" mark.
-        // C-1123-34: an accepted example too (bry 25.11: only the example was missing; the accepted example did not
-        // remove the mark of an earlier refusal).
-        if (p.candidate.kind === 'lexeme' && (Number(entry.translations_written ?? 0) > 0 || entry.example_written === true)) {
-          const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: p.candidate.id });
-          if (clearError) console.error('ai-enrichment-worker: review mark clear failed', p.candidate.id, safeStringify(clearError));
-        }
+        // D10 15.10.2026 / C-1123-34: an accepted translation or example removes the "for review" mark - C-1207-19 stage
+        // B: in the transaction of the publication (exactly the mark the basis read saw), not as a separate write after it
 
         if (entry.write_errors) {
           errors.push({
@@ -3048,12 +3233,15 @@ export function withSnapshotIdentities(facts: NaobBasisFacts): NaobBasisFacts {
 }
 
 async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
-  const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
-  const { data, error } = await supabase.from('entity_translations')
-    .select('id, language_code, translation, source, translation_type, translation_rank, enrichment_evidence, updated_at')   // C-1207-13: approval time fallback
-    .eq(column, candidate.id).in('language_code', ['uk', 'en'])
-    .in('translation_type', ['primary', 'expression_primary']);
-  if (error) throw new Error(`G7_TRANSLATION_READ_FAILED: ${error.message}`);
+  // C-1207-19 stage B: the old content the review sees is read with the basis (card_ai_content): the version a refusal or
+  // a retirement concerns; updated_at (C-1207-13: approval time fallback) comes with the same read
+  let content: BasisReadResult;
+  try { content = await cardAiContent(supabase, candidate); }
+  catch (error) { throwIfSourceDeferred(); throw new Error(`G7_TRANSLATION_READ_FAILED: ${error instanceof Error ? error.message : String(error)}`); }
+  const versions = (content.meta?.translations ?? {}) as Record<string, string>;
+  const data = ((content.rows[0]?.translations ?? []) as any[])
+    .filter((r) => ['uk', 'en'].includes(r.language_code) && ['primary', 'expression_primary'].includes(r.translation_type))
+    .map((r) => ({ ...r, source: AI_SOURCE, updated_at: versions[r.id] ?? null }));
   const ai = (data ?? []).filter((r: any) => String(r.source ?? '').toLowerCase() === AI_SOURCE &&
     typeof r.translation === 'string' && r.translation.trim() &&
     (candidate.kind === 'expression' || r.translation_type === 'primary'));
@@ -3074,11 +3262,13 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
 // reviewed together with the old translation (one review call, cheaper than a new generation); kept when approved.
 async function existingAiExample(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate):
   Promise<{ example_nb: string; example_translation_ua: string; example_highlights_nb: string[]; example_highlights_uk: string[]; stored: { id: string; updatedAt: string }; borrowedFrom?: string } | null> {
-  const column = candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
-  const { data, error } = await supabase.from('entity_examples')
-    .select('id, updated_at, example_text, translation_uk, enrichment_evidence')
-    .eq(column, candidate.id).eq('language_code', 'nb').eq('source', AI_SOURCE).limit(2);
-  if (error) return null;
+  // C-1207-19 stage B: read with the basis (card_ai_content); the row version and the full evidence come with the same read
+  let content: BasisReadResult;
+  try { content = await cardAiContent(supabase, candidate); } catch { throwIfSourceDeferred(); return null; }
+  const meta = (content.meta?.examples ?? {}) as Record<string, { updated_at: string; enrichment_evidence: any }>;
+  const data = ((content.rows[0]?.examples ?? []) as any[]).filter((x) => x.language_code === 'nb').slice(0, 2)
+    .map((x) => ({ id: x.id, updated_at: meta[x.id]?.updated_at ?? null, example_text: x.example_text, translation_uk: x.translation_uk,
+      enrichment_evidence: meta[x.id]?.enrichment_evidence ?? null }));
   const row = data?.length === 1 ? data[0] : null;
   const answer = row ? oldAiExamplePair(row) : null;
   if (answer && row) return { ...answer, stored: { id: row.id, updatedAt: row.updated_at } };
@@ -3104,11 +3294,18 @@ async function recordOldExampleReview(
     reason: diagnostic?.reason ?? null,
   });
   if (!rejected) return;
-  const { error } = await supabase.rpc('d10_mark_old_word_example_rejected_v1', {
+  // C-1207-19 stage B: the mark changes which example the card shows - the basis and the row version are checked in the
+  // transaction of the mark (d10_mark_old_word_example_rejected_guarded_v1)
+  const { data, error } = await supabase.rpc('d10_mark_old_word_example_rejected_guarded_v1', {
     p_id: old.stored.id, p_updated_at: old.stored.updatedAt,
-    p_lexeme_id: candidate.id, p_reason: String(diagnostic.reason ?? '').slice(0, 800),
+    p_lexeme_id: candidate.id, p_reason: String(diagnostic.reason ?? '').slice(0, 800), p_manifest: candidate.basisManifest ?? [],
   });
-  if (error) errors.push({ id: candidate.id, error: 'OLD_EXAMPLE_REJECTION_WRITE_FAILED' });
+  if (error) {
+    const guard = guardFailureOf(error.message ?? error);
+    errors.push({ id: candidate.id, error: guard ? `OLD_EXAMPLE_REJECTION_DEFERRED: ${guard}` : 'OLD_EXAMPLE_REJECTION_WRITE_FAILED' });
+    return;
+  }
+  applyRefreshed(candidate.basisManifest, (data as any)?.refreshed);
 }
 
 export async function reviewExistingTranslations(
@@ -3385,10 +3582,7 @@ export async function reviewExistingTranslations(
         processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
         await finishG7(ref, !entry.write_errors);   // C-1207-08
         p.missing = p.missing.filter((f) => !reviewed.includes(f));
-        if (c.kind === 'lexeme') {
-          const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: c.id });
-          if (clearError) console.error('ai-enrichment-worker: review mark clear failed', c.id, safeStringify(clearError));
-        }
+        // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)
         if (p.missing.includes('example')) {
           // the new example must show the sense of the kept translation
           c.selectedContext = withKeptSense(c.selectedContext!, answer.translation_ua as string[], answer.translation_en as string[]);
@@ -3453,8 +3647,8 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
   if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return;
   const uk = missing.includes('translation_ua'), en = missing.includes('translation_en');
   if (uk === en) return;
-  const { data, error } = await supabase.rpc('d10_card_translation_basis_v1', { p_lexeme_ids: [candidate.id] });
-  if (error) throw new Error(`RETAINED_LANGUAGE_READ_FAILED: ${error.message}`);
+  // C-1207-19 stage B: read with the basis of the card
+  const data = (await cardReader(supabase, candidate)('card_translation_basis', { lexeme_id: candidate.id }, 'RETAINED_LANGUAGE_READ_FAILED')).rows;
   const retained = (data ?? []).find((row: any) => row.language_code === (uk ? 'en' : 'uk'));
   if (!retained?.value?.trim()) return;
   const context = JSON.parse(candidate.selectedContext);
@@ -3478,8 +3672,8 @@ async function currentCardTranslation(supabase: ReturnType<typeof createEnrichme
     cardId = (x as any)?.lexeme_id ?? null;
   }
   if (cardId) {
-    const { data: basis, error: basisError } = await supabase.rpc('d10_card_translation_basis_v1', { p_lexeme_ids: [cardId] });
-    if (basisError) throw new Error(`CARD_TRANSLATION_BASIS_FAILED: ${basisError.message}`);
+    // C-1207-19 stage B: read with the basis of the card (the example must illustrate exactly this translation)
+    const basis = (await cardReader(supabase, c)('card_translation_basis', { lexeme_id: cardId }, 'CARD_TRANSLATION_BASIS_FAILED')).rows;
     return cardTranslationFromBasis(basis ?? []);
   }
   const column = c.kind === 'expression' ? 'expression_id' : 'lexeme_id';
@@ -3550,10 +3744,7 @@ async function anchorExampleToCardTranslation(
         const entry = await writeAiResult(supabase, c, ['example'], p.needsReview, p.existingEnglishTranslation, keptAnswer);
         processed.push({ ...entry, kept_existing_example: true });
         p.missing = p.missing.filter((f) => f !== 'example');
-        if (c.kind === 'lexeme') {
-          const { error: clearError } = await supabase.rpc('d10_clear_ai_review_rejection_v1', { p_lexeme_id: c.id });
-          if (clearError) console.error('ai-enrichment-worker: review mark clear failed', c.id, safeStringify(clearError));
-        }
+        // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)
       } catch (e) { throwIfSourceDeferred();
         errors.push({ id: c.id, lemma: c.lemma, error: `EXAMPLE_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
       }
@@ -3649,12 +3840,20 @@ async function retireRefusedAiContent(
   errors: Record<string, unknown>[],
 ): Promise<void> {
   const isExpression = candidate.kind === 'expression';
-  const { error } = await supabase.rpc('d10_retire_refused_ai_content_v2', {
+  // C-1207-19 stage B: retired only while the basis AND the AI content the refusal concerned (card_ai_content read with
+  // the basis) are unchanged - a late refusal never removes a corrected translation (AI_BASIS_CHANGED: nothing removed)
+  const { data, error } = await supabase.rpc('d10_retire_refused_ai_content_guarded_v1', {
     p_lexeme_id: isExpression ? (candidate.lexemeId ?? null) : candidate.id,
     p_expression_id: isExpression ? candidate.id : null,
-    p_job_id: candidate.jobId ?? null, p_reason: reason,
+    p_job_id: candidate.jobId ?? null, p_reason: reason, p_manifest: candidate.basisManifest ?? [],
   });
-  if (error) errors.push({ id: candidate.id, lemma: candidate.lemma, error: `AI_CONTENT_RETIRE_FAILED: ${error.message}` });
+  if (error) {
+    const guard = guardFailureOf(error.message ?? error);
+    errors.push({ id: candidate.id, lemma: candidate.lemma,
+      error: guard ? `AI_CONTENT_RETIRE_DEFERRED: ${guard} - nothing removed` : `AI_CONTENT_RETIRE_FAILED: ${error.message}` });
+    return;
+  }
+  applyRefreshed(candidate.basisManifest, (data as any)?.refreshed);
 }
 
 // C-1201-07: no longer called - an old translation that fails today's review and whose replacement fails too is
@@ -3764,7 +3963,7 @@ async function processSingleCandidate(
   await attachRetainedLanguage(supabase, candidate, missing);
   await attachGenderRules(supabase, [{ candidate, missing }]);
   if (candidate.kind === 'expression') await loadExpressionContext(supabase, candidate);
-  await attachExampleSourceContext(supabase, [{ candidate, missing }]);
+  await attachExampleSourceContext(supabase, [{ candidate, missing }], (c) => (c as EntityCandidate).basisManifest ? cardReader(supabase, c as EntityCandidate) : null);
   // C-1123-35: the single-card path too - an example-only card gets its example for the card's own translation
   if (missing.includes('example') && !missing.includes('translation_ua') && candidate.selectedContext && !candidate.keptTranslation) {
     const t = await currentCardTranslation(supabase, candidate);

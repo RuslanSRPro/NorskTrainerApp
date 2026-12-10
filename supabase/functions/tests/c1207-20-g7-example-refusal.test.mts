@@ -6,6 +6,7 @@
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-20-g7-example-refusal.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
 
 let model: ((body: any) => Promise<Response>) | null = null;
 (globalThis as any).fetch = async (_u: any, init: any) => model ? model(JSON.parse(String(init?.body))) : Promise.reject(new Error('network call is forbidden'));
@@ -89,6 +90,7 @@ function client(db: ReturnType<typeof store>, published: any[]) {
   };
   return { from: q, rpc: async (name: string, args: any) => {
     if (name === 'd10_naob_basis_identity_v1') return { data: facts, error: null };
+    if (name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content') return basisReadFromTables(q, args);   // C-1207-19 stage B
     if (name === 'd10_basis_read_v1') return { data: { rows: args.p_kind === 'expression_row' ? [{ id: 'e1', lemma: 'fare feil',
       raw_sources: {}, verification_evidence: {} }] : args.p_kind === 'card_content' ? [{ translations: [], examples: [] }] : [], fp: 'fp-' + args.p_kind }, error: null };
     if (name === 'd10_publish_expression_guarded_v1') { published.push(args); return { data: { ok: true }, error: null }; }

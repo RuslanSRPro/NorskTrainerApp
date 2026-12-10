@@ -4,6 +4,7 @@
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-13-g7-handler.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
 
 let current: ((u: any, init: any) => Promise<Response>) | null = null;
 (globalThis as any).fetch = (u: any, init: any) => current ? current(u, init) : Promise.reject(new Error('network call is forbidden in this test'));
@@ -28,7 +29,9 @@ function db(rpc: (name: string, args: any) => { data: unknown; error: unknown })
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => { calls.push(`WRITE:${table}`); return b; };
     return b;
   };
-  return { calls, client: { from: q, rpc: (name: string, args: any) => { calls.push(`RPC:${name}`); return Promise.resolve(rpc(name, args)); } } as any };
+  return { calls, client: { from: q, rpc: (name: string, args: any) => { calls.push(`RPC:${name}`);
+    if (name === 'd10_basis_read_v1') return basisReadFromTables(q, args);   // the read of the old content (C-1207-19 stage B)
+    return Promise.resolve(rpc(name, args)); } } as any };
 }
 async function run(rpc: (name: string, args: any) => { data: unknown; error: unknown }) {
   const d = db(rpc);

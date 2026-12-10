@@ -28,9 +28,16 @@ const code = ["const AI_SOURCE = 'ai_fallback';", cut('function oldSenseRef('),
   cut('async function existingAiTranslations('), cut('async function existingAiExample(')].join('\n');
 const js = stripTypeScriptTypes(code, { mode: 'transform' });
 // the duplicate helpers are passed in so that a version which still calls them is caught (and not a ReferenceError)
+// C-1207-19 stage B: the readers take the card's AI content from the read of its basis (card_ai_content via
+// d10_basis_read_v1); the stub below answers that read from the fake tables of the client
+const cardAiContent = async (db: any, c: any) => {
+  const { data } = await db.rpc('d10_basis_read_v1', { p_kind: 'card_ai_content', p_args: { lexeme_id: c.id } });
+  return { rows: data.rows, meta: data.meta, entry: { kind: 'card_ai_content', args: {}, fp: data.fp } };
+};
 const make = new Function('selectOldPairs', 'oldAiExamplePair', 'duplicateContent', 'duplicateTranslationProposal',
-  'duplicateExampleProposal', `${js}\nreturn { existingAiTranslations, existingAiExample };`);
-const g7 = make(selectOldPairs, oldAiExamplePair, dup.duplicateContent, dup.duplicateTranslationProposal, dup.duplicateExampleProposal);
+  'duplicateExampleProposal', 'cardAiContent', 'throwIfSourceDeferred', `${js}\nreturn { existingAiTranslations, existingAiExample };`);
+const g7 = make(selectOldPairs, oldAiExamplePair, dup.duplicateContent, dup.duplicateTranslationProposal, dup.duplicateExampleProposal,
+  cardAiContent, () => {});
 
 // recording fake client: tables answer with the given rows; the duplicate RPC answers with a VALID duplicate inventory
 const duplicateInventory = [{ lexeme_id: 'hidden-card', proof: { ok: true, rule: 'R1v' },
@@ -47,7 +54,17 @@ const client = (rows: { entity_translations?: any[]; entity_examples?: any[] }) 
     return q;
   };
   return { calls, from: (t: string) => { calls.push(`from:${t}`); return query(t); },
-    rpc: async (name: string) => { calls.push(`rpc:${name}`); return { data: duplicateInventory, error: null }; } };
+    rpc: async (name: string) => {
+      if (name === 'd10_basis_read_v1') {
+        calls.push('read:card_ai_content');
+        const tr = (rows.entity_translations ?? []).filter((r: any) => r.source === 'ai_fallback');
+        const ex = (rows.entity_examples ?? []).filter((r: any) => r.source === undefined || r.source === 'ai_fallback');
+        return { data: { rows: [{ translations: tr, examples: ex }], fp: 'x',
+          meta: { translations: Object.fromEntries(tr.map((r: any) => [r.id, r.updated_at ?? null])),
+            examples: Object.fromEntries(ex.map((r: any) => [r.id, { updated_at: r.updated_at ?? null, enrichment_evidence: r.enrichment_evidence ?? null }])) } },
+          error: null };
+      }
+      calls.push(`rpc:${name}`); return { data: duplicateInventory, error: null }; } };
 };
 const card = { id: 'main-card', kind: 'lexeme' };
 

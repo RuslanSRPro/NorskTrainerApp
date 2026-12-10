@@ -7,6 +7,7 @@
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-14-basis-gaps.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
 import { readFileSync } from 'node:fs';
 import { expressionContext } from '../ai-enrichment-worker/expression-quality.ts';
 import { basisContinuity, basisContinuityOf, currentFactKey, oldFactKey } from '../ai-enrichment-worker/retire-policy.ts';
@@ -114,7 +115,7 @@ test('4b: G7 with a publication without a recorded identity: the node is verifie
   const q: any = (table: string) => { const b: any = { select: () => b, eq: () => b, in: () => b, limit: () => b, order: () => b,
     then: (res: any) => res({ data: table === 'entity_translations' ? [row('uk'), row('en')] : [], error: null }) };
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => b; return b; };
-  const client: any = { from: q, rpc: async (name: string) => ({ data: name === 'd10_naob_basis_identity_v1'
+  const client: any = { from: q, rpc: async (name: string, args: any) => name === 'd10_basis_read_v1' ? basisReadFromTables(q, args) : ({ data: name === 'd10_naob_basis_identity_v1'
     ? { 'cur|fare_2': { sha: 's', native_anchors: [anchor], cache_html: html } } : null, error: null }) };
   const asked: string[] = [];
   (globalThis as any).fetch = async (u: any) => { asked.push(String(u)); return new Response('stop', { status: 500 }); };
