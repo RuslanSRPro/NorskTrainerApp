@@ -48,12 +48,13 @@ const publish = (m: unknown, cont: unknown = null, text = 'ny') => psqlTry(publi
 
 function reset() {
   psql(`TRUNCATE public.expression_catalog, public.lexeme_processing_items, public.lexeme_source_checks, public.naob_expression_glosses,
-    private.naob_gloss_publications_v1, public.synonym_candidate_queue, public.lexemes, public.ordbokene_article_cache,
+    private.naob_gloss_publications_v1, private.naob_publication_history_v1, private.naob_article_identity_v1, private.capture,
+    public.synonym_candidate_queue, public.lexemes, public.ordbokene_article_cache,
     public.ordbokene_expression_candidates, public.entity_translations, public.entity_examples, private.d10_ai_review_continuation_v1;
   INSERT INTO public.expression_catalog VALUES ('${E1}', 'fare feil', '{"source":"NAOB"}', '{"x":1}');
   INSERT INTO public.lexeme_processing_items VALUES ('${I1}', '${E1}');
   INSERT INTO public.lexeme_source_checks VALUES (gen_random_uuid(), '${I1}', 'Ordbokene', now() - interval '1 day', 'done', true, 'q', null, null, true, true, false, false, '{"a":1}');
-  INSERT INTO private.naob_gloss_publications_v1 VALUES ('s1', 'h1'), ('s2', 'h2');
+  INSERT INTO private.naob_gloss_publications_v1 VALUES ('s1', 'h1', now()), ('s2', 'h2', now());
   INSERT INTO public.naob_expression_glosses VALUES ('00000000-0000-0000-0000-00000000aa01', 's1', 'a1', 'fare feil', 'gå seg vill', 'direct', null, null, null, 0, null, 'h1'),
     ('00000000-0000-0000-0000-00000000aa02', 's2', 'a2', 'noe annet', 'tekst', 'direct', null, null, null, 0, null, 'h2');
   INSERT INTO public.synonym_candidate_queue VALUES (gen_random_uuid(), '${L1}', 'gloss', 'done', null, 'expression', 'lexeme', 'Fare feil');
@@ -75,8 +76,13 @@ CREATE TABLE public.lexeme_source_checks (id uuid PRIMARY KEY, item_id uuid, sou
   found boolean, quality text, error_message text, error_code text, registered_entry boolean, whole_unit_match boolean,
   component_match boolean, usage_match boolean, evidence jsonb);
 CREATE TABLE public.naob_expression_glosses (id uuid PRIMARY KEY, naob_slug text, anchor_id text, expression_lemma text, gloss_text text,
-  gloss_type text, context_label text, reference_slug text, reference_anchor_id text, gloss_index int, stale_at timestamptz, source_html_sha256 text);
-CREATE TABLE private.naob_gloss_publications_v1 (slug text PRIMARY KEY, source_html_sha256 text);
+  gloss_type text, context_label text, reference_slug text, reference_anchor_id text, gloss_index int, stale_at timestamptz, source_html_sha256 text,
+  anchor_id_source text DEFAULT 'naob');
+CREATE TABLE private.naob_gloss_publications_v1 (slug text PRIMARY KEY, source_html_sha256 text, source_fetched_at timestamptz DEFAULT now());
+CREATE TABLE private.naob_article_identity_v1 (slug text, source_html_sha256 text, source_fetched_at timestamptz, identity jsonb,
+  recorded_at timestamptz DEFAULT now(), PRIMARY KEY (slug, source_html_sha256));
+CREATE TABLE public.naob_article_cache (normalized_key text, html text);
+CREATE TABLE private.capture (payload jsonb);
 CREATE TABLE public.synonym_candidate_queue (id uuid PRIMARY KEY, source_entity_id uuid, naob_gloss text, stage1_status text, gloss_id uuid,
   target_kind text, source_entity_type text, target_text text);
 CREATE TABLE public.lexemes (id uuid PRIMARY KEY, lemma text, pos text);
@@ -90,6 +96,7 @@ CREATE TABLE public.entity_examples (id uuid PRIMARY KEY, expression_id uuid, le
   translation_uk text, source text);
 CREATE FUNCTION public.d10_publish_expression_enrichment_v2(p_expression_id uuid, p_translations jsonb, p_example jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $f$ BEGIN
+  INSERT INTO private.capture VALUES (p_translations);
   DELETE FROM public.entity_translations WHERE expression_id = p_expression_id AND source = 'ai_fallback';
   INSERT INTO public.entity_translations SELECT gen_random_uuid(), p_expression_id, null, x->>'language_code', x->>'translation', 'expression_primary', 1, 'ai_fallback'
     FROM jsonb_array_elements(p_translations) x;
@@ -102,6 +109,7 @@ CREATE FUNCTION public.d10_publish_expression_example_v1(uuid, jsonb) RETURNS js
   psql(cont.slice(cont.indexOf('CREATE TABLE'), cont.indexOf('-- the live row of an identity')));
   psql(mig('20261210100000_d10_c1207_19_guarded_publication_v1.sql'));
   psql(mig('20261210110000_d10_c1207_19_guard_fixes_v1.sql'));
+  psql(mig('20261210120000_d10_c1207_21_naob_snapshot_history_v1.sql'));
   reset();
 });
 
@@ -270,4 +278,64 @@ test('swapped continuations of two expressions: nothing written, both continuati
   assert.equal(psql(`SELECT string_agg(e.lemma || '=' || t.translation, ',' ORDER BY e.lemma) FROM public.entity_translations t
     JOIN public.expression_catalog e ON e.id = t.expression_id`), 'fare feil=гаммель,ha godt av=стара');
   assert.equal(psql(`SELECT string_agg(status, ',' ORDER BY id) FROM private.d10_ai_review_continuation_v1`), 'reviewed,reviewed');
+});
+
+// ---- C-1207-21: the identity at the approval = the snapshot the review saw (history / recorded sha)
+const fact = (items: unknown[]) => JSON.parse(psql(`SELECT public.d10_naob_basis_identity_v1(${q(items)})::text`));
+function identities() {
+  psql(`TRUNCATE private.naob_article_identity_v1, private.naob_publication_history_v1;
+    INSERT INTO private.naob_article_identity_v1 (slug, source_html_sha256, source_fetched_at, identity) VALUES
+      ('lys_3', 'ADJ', '2026-12-08 13:43:07+00', '{"headword":"lys","pos_bases":["adjective"],"anchors":["1"]}'),
+      ('lys_3', 'NOUN', '2026-12-10 12:25:11+00', '{"headword":"lys","pos_bases":["noun"],"anchors":["62078163"]}');`);
+}
+test('a re-publication appends to the history (nothing overwritten)', { skip }, () => {
+  reset();
+  psql(`TRUNCATE private.naob_publication_history_v1;
+    UPDATE private.naob_gloss_publications_v1 SET source_fetched_at = now() WHERE slug = 's1';
+    UPDATE private.naob_gloss_publications_v1 SET source_fetched_at = now() + interval '1 hour' WHERE slug = 's1';`);
+  assert.equal(psql(`SELECT count(*) FROM private.naob_publication_history_v1 WHERE slug = 's1' AND source_html_sha256 = 'h1'`), '2');
+});
+test('som et tent lys: approved at 11:34 while lys_3 = NOUN (published 11:31), re-fetched 12:25 -> the history gives NOUN', { skip }, () => {
+  identities();
+  psql(`INSERT INTO private.naob_publication_history_v1 (slug, source_html_sha256, source_fetched_at, published_at) VALUES
+    ('lys_3', 'ADJ', '2026-12-08 13:43:07+00', '2026-12-08 13:43:08+00'),
+    ('lys_3', 'NOUN', '2026-12-10 11:31:20+00', '2026-12-10 11:31:29+00'),
+    ('lys_3', 'NOUN', '2026-12-10 12:25:11+00', '2026-12-10 12:25:12+00');`);
+  const f = fact([{ k: 'old', slug: 'lys_3', at: '2026-12-10T11:34:18.418Z' }]);
+  assert.equal(f.old.from, 'history'); assert.equal(f.old.sha, 'NOUN'); assert.deepEqual(f.old.identity.pos_bases, ['noun']);
+  psql(`TRUNCATE private.naob_publication_history_v1`);   // without the history: the old rule takes the adjective (the defect)
+  const g = fact([{ k: 'old', slug: 'lys_3', at: '2026-12-10T11:34:18.418Z' }]);
+  assert.equal(g.old.from, 'fetched_at'); assert.equal(g.old.sha, 'ADJ');
+});
+test('A -> B -> A on one address and a late record with an early fetch time: the publication current THEN', { skip }, () => {
+  identities();
+  psql(`INSERT INTO private.naob_publication_history_v1 (slug, source_html_sha256, source_fetched_at, published_at) VALUES
+    ('lys_3', 'ADJ', '2026-12-01 10:00+00', '2026-12-01 10:00+00'),
+    ('lys_3', 'NOUN', '2026-12-02 10:00+00', '2026-12-02 10:00+00'),
+    ('lys_3', 'ADJ', '2026-12-03 10:00+00', '2026-12-03 10:00+00'),
+    ('lys_3', 'NOUN', '2026-12-03 09:00+00', '2026-12-05 10:00+00');`);   // fetched early, written late
+  const at = (t: string) => fact([{ k: 'x', slug: 'lys_3', at: t }]).x.sha;
+  assert.equal(at('2026-12-02T12:00:00Z'), 'NOUN');
+  assert.equal(at('2026-12-03T12:00:00Z'), 'ADJ', 'A again');
+  assert.equal(at('2026-12-04T12:00:00Z'), 'ADJ', 'the late record was not in the database yet');
+  assert.equal(at('2026-12-05T12:00:00Z'), 'NOUN');
+});
+test('a recorded snapshot sha wins over any time', { skip }, () => {
+  identities();
+  const f = fact([{ k: 's', slug: 'lys_3', at: '2026-12-09T00:00:00Z', sha: 'NOUN' }]);
+  assert.equal(f.s.from, 'snapshot'); assert.deepEqual(f.s.identity.pos_bases, ['noun']);
+});
+test('the guarded publication writes the reviewed snapshot of each NAOB address into the evidence', { skip }, () => {
+  reset();
+  const m = manifest();
+  const rows = [{ language_code: 'uk', translation: 'ny', enrichment_evidence: { source: { sources: [{ provider: 'NAOB', slug: 's1' }] } } },
+    { language_code: 'en', translation: 'new', enrichment_evidence: { source: { sources: [{ provider: 'NAOB', slug: 's1' }] } } }];
+  const r = psqlTry(`SELECT public.d10_publish_expression_guarded_v1('${E1}', 'v2', ${q(rows)}, NULL, ${q(m)}, NULL)::text;`);
+  assert.equal(r.err, '', r.err);
+  const sent = JSON.parse(psql(`SELECT payload::text FROM private.capture`));
+  for (const t of sent) {
+    assert.equal(t.enrichment_evidence.basis_snapshots.length, 1);
+    assert.equal(t.enrichment_evidence.basis_snapshots[0].slug, 's1');
+    assert.equal(t.enrichment_evidence.basis_snapshots[0].source_html_sha256, 'h1');
+  }
 });

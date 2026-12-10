@@ -3200,7 +3200,7 @@ export async function reviewExistingTranslations(
   // identities come from the database (d10_naob_basis_identity_v1); a failed read is a deferral, never a loss (D73).
   const oldRowsOf = (x: typeof eligible[number]) => [...x.old.uk, ...x.old.en].map((r: any) =>
     ({ evidence: r.enrichment_evidence ?? {}, updated_at: r.updated_at ?? null, translation_rank: r.translation_rank ?? null }));   // C-1207-14: each kept pair
-  const factItems = new Map<string, { k: string; slug: string; at?: string }>();
+  const factItems = new Map<string, { k: string; slug: string; at?: string; sha?: string }>();   // C-1207-21: sha of the reviewed snapshot
   for (const x of eligible) if (x.p.candidate.kind === 'expression') {
     for (const it of basisFactRequests(oldRowsOf(x), x.p.candidate.selectedContext)) factItems.set(it.k, it);
   }

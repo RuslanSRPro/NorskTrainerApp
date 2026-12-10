@@ -137,6 +137,13 @@ export function selectedOldRecord(evidence: unknown, rank?: number | null): Basi
   const keys = new Set(recs.map((r) => r.key));
   return recs.length && keys.size === 1 && !keys.has(null) ? recs[0] : null;
 }
+/** C-1207-21: the sha of the NAOB snapshot of `slug` the review saw (evidence.basis_snapshots), or null. */
+export function reviewedSnapshotSha(evidence: unknown, slug: string): string | null {
+  const list = (evidence as any)?.basis_snapshots;
+  if (!Array.isArray(list)) return null;
+  const hit = list.find((x: any) => x?.provider === 'NAOB' && x?.slug === slug && typeof x?.source_html_sha256 === 'string' && x.source_html_sha256);
+  return hit ? hit.source_html_sha256 : null;
+}
 /** When the old translation was approved (the time its NAOB article identity is looked up for). */
 export function approvedAt(evidence: unknown, rowUpdatedAt?: string | null): string | null {
   const t = (evidence as any)?.review?.reviewed_at;
@@ -148,13 +155,16 @@ export const oldFactKey = (slug: string, at: string | null) => `old|${slug}|${at
 export const currentFactKey = (slug: string) => `cur|${slug}`;
 type OldRow = { evidence?: unknown; updated_at?: string | null; translation_rank?: number | null };
 /** The NAOB identities the comparison needs (d10_naob_basis_identity_v1 items): old addresses at approval, today's addresses. */
-export function basisFactRequests(rows: readonly OldRow[], todayContext: unknown): Array<{ k: string; slug: string; at?: string }> {
-  const out = new Map<string, { k: string; slug: string; at?: string }>();
+export function basisFactRequests(rows: readonly OldRow[], todayContext: unknown): Array<{ k: string; slug: string; at?: string; sha?: string }> {
+  const out = new Map<string, { k: string; slug: string; at?: string; sha?: string }>();
   for (const r of rows) {
     const sel = selectedOldRecord(r?.evidence, r?.translation_rank ?? null);
     if (sel?.provider !== 'NAOB' || !sel.address?.slug) continue;
     const at = approvedAt(r?.evidence, r?.updated_at ?? null);
-    if (at) out.set(oldFactKey(sel.address.slug, at), { k: oldFactKey(sel.address.slug, at), slug: sel.address.slug, at });
+    // C-1207-21: the snapshot the review saw (recorded by the guarded publication) is asked for exactly
+    const sha = reviewedSnapshotSha(r?.evidence, sel.address.slug);
+    if (at) out.set(oldFactKey(sel.address.slug, at), { k: oldFactKey(sel.address.slug, at), slug: sel.address.slug, at,
+      ...(sha ? { sha } : {}) });
   }
   for (const rec of basisRecords(todayContext)) {
     if (rec.provider === 'NAOB' && rec.address?.slug) out.set(currentFactKey(rec.address.slug), { k: currentFactKey(rec.address.slug), slug: rec.address.slug });
@@ -215,7 +225,12 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
       normalizeWord(a.headword) !== normalizeWord(b.headword)) ||
       (Array.isArray(a?.pos_bases) && a.pos_bases.length > 0 && Array.isArray(b?.pos_bases) && b.pos_bases.length > 0 && !posShared(a, b));
     let pool = verified;
-    const oldId = oldFact?.identity ?? null;
+    // C-1207-21: an identity "at the approval" that does not contain the approved node is not the snapshot the review saw
+    // (a re-fetch of the same snapshot moved its time forward and an older snapshot was taken - som et tent lys, lys_3):
+    // it is no evidence at all - neither for article_conflict nor for the headword check of the content path
+    const recordedOldId = oldFact?.identity ?? null;
+    const oldIdWithoutNode = !!recordedOldId && !(recordedOldId.anchors ?? []).map(String).includes(anchor);
+    const oldId = oldIdWithoutNode ? null : recordedOldId;
     if (oldId) {
       const compatible = verified.filter((r) => !contradicts(oldId, curOf(r).identity));
       if (!compatible.length) return lose('article_conflict', { old, old_identity_sha: oldFact!.sha,
@@ -244,7 +259,8 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
     if (!pool.length) return lose('article_headword_differs', { old, today: verified.map((r) => ({ ...show(r), headword: curOf(r).identity?.headword ?? null })) });
     const matched = pool.filter(same);
     const matches = [...new Map(matched.map((r) => [r.sense, r])).values()];   // technical repeats of one record once
-    if (matches.length === 1) return keep('content', { provider: 'NAOB', old, old_identity: oldFact?.identity ? 'undetermined' : 'not_recorded',
+    if (matches.length === 1) return keep('content', { provider: 'NAOB', old,
+      old_identity: oldIdWithoutNode ? 'not_the_approved_snapshot' : oldFact?.identity ? 'undetermined' : 'not_recorded',
       today: { ...show(matches[0]), identity_sha: curOf(matches[0]).sha, identity_source: curOf(matches[0]).identity_source ?? 'recorded' } });
     return matches.length > 1 ? lose('ambiguous_candidates', { old, today: matches.map(show) })
       : lose('explanation_differs', { old, today: pool.map(show) });
