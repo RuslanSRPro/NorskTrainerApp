@@ -5,6 +5,9 @@ export function isResidueRetryable(status:number,data:unknown):boolean {
   // C-1207-08: the final AI_REVIEW_TIMEOUT (two real review timeouts of the same proposal) is a technical failure that
   // is NOT retried again - its text names "timeouts", which the rules below would otherwise read as transient
   if(text.includes('ai_review_timeout:'))return false;
+  // C-1207-19: the guarded publication refused to write (basis changed / a writer running / continuation held
+  // elsewhere): nothing was written, the item is retried
+  if(/ai_basis_changed|ai_basis_busy|ai_continuation_not_owner/.test(text))return true;
   return status===0||status===429||(status>=500&&status<=599)||
     /"status"\s*:\s*5\d\d/.test(text)||text.includes('timeout')||
     text.includes('temporarily')||text.includes('unavailable')||

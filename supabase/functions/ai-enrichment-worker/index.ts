@@ -7,6 +7,7 @@ import { assertCurrentExampleReview, highlightScopeEvidence } from './example-ta
 import { acceptedTranslations } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
+import { basisReader, guardFailureOf, type BasisRead, type PublishVariant, type PublishContinuation } from './basis-manifest.ts';   // C-1207-19
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
@@ -21,7 +22,7 @@ import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS, CONTINUATI
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
-import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, type KeptReview } from './review-continuation-flow.ts';
+import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
 import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
@@ -1549,6 +1550,10 @@ type EntityCandidate = {
   // fields it was built for; compared with a fresh rebuild right before a kept review verdict is published
   basisSha?: string | null;
   basisMissing?: string[];
+  // C-1207-19: the reads of the expression basis with their fingerprints, and the continuation a kept verdict is
+  // published from (the guarded publication rechecks the reads and closes the continuation in its transaction)
+  basisManifest?: BasisRead[];
+  publishContinuation?: PublishContinuation | null;
   revalidateAi?: boolean;
   // D10 27.10.2026: two-gender noun rule for its AI example (undefined = not read)
   genderRule?: GenderRule | null;
@@ -1586,13 +1591,18 @@ function getOwnKeyColumn(candidate: EntityCandidate): 'lexeme_id' | 'expression_
   return candidate.kind === 'expression' ? 'expression_id' : 'lexeme_id';
 }
 
-async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
-  const { data, error } = await supabase.from('expression_catalog')
-    .select('id, lemma, raw_sources, verification_evidence').eq('id', candidate.id).single();
-  if (error) throw new Error(`AI_EXPRESSION_CONTEXT_READ_FAILED: ${error.message}`);
-  if (!data || data.lemma !== candidate.lemma) throw new Error('AI_EXPRESSION_IDENTITY_MISMATCH');
+export async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate): Promise<void> {
+  // C-1207-19: every read of the basis returns its rows with their fingerprint (one query); the manifest of this call
+  const manifest: BasisRead[] = [];
+  candidate.basisManifest = manifest;
+  const read = basisReader((name, args) => supabase.rpc(name, args), manifest);
+  const data = (await read('expression_row', { id: candidate.id }, 'AI_EXPRESSION_CONTEXT_READ_FAILED'))[0];
+  if (!data) throw new Error('AI_EXPRESSION_CONTEXT_READ_FAILED: no row');
+  if (data.lemma !== candidate.lemma) throw new Error('AI_EXPRESSION_IDENTITY_MISMATCH');
   // Source-check evidence owns the fresh article snapshot; catalog promotion may retain legacy evidence.
-  const current = await latestExpressionCheck(supabase, data.id);
+  const checkRows = await read('latest_check', { expression_id: data.id }, 'AI_EXPRESSION_SOURCE_CHECK_READ_FAILED');
+  if (checkRows[0]?.history_limit === true) throw new Error('AI_EXPRESSION_SOURCE_HISTORY_LIMIT: explicit job scope required');
+  const current = checkRows[0];
   if (current) {
     if (!usableExpressionCheck(current)) throw new Error('AI_EXPRESSION_SOURCE_CHECK_INCOMPLETE');
     const ids = current.evidence?.raw_preview?.article_ids;
@@ -1615,10 +1625,8 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
     const rawForms = [...new Set(raw.map((g) => g?.naob_form).filter((s: unknown) => typeof s === 'string' && s))].slice(0, 10) as string[];
     let currentRows: any[] = [];
     if (rawSlugs.length && rawForms.length) {
-      const { data: rows, error: rowsError } = await supabase.rpc('d10_naob_current_glosses_v1', {
-        p_lemmas: rawForms, p_slugs: rawSlugs, p_gloss_type: null, p_with_link: false, p_limit: 100 });
-      if (rowsError) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + rowsError.message);
-      currentRows = Array.isArray(rows) ? rows : [];
+      currentRows = await read('naob_glosses', { lemmas: rawForms, slugs: rawSlugs, gloss_type: null, with_link: false, limit: 100 },
+        'AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED');
     }
     data.raw_sources = currentNaobRawSources(data.raw_sources, currentRows).raw_sources;
   }
@@ -1626,26 +1634,20 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
   // D10 11.11.2026 (agreed): words NAOB names this expression a synonym of (synonym_candidate_queue: root word,
   // NAOB gloss of the root's sense) - the support for "≈" when the expression has no definition of its own
   let naobSynonymRoots: Array<{ lemma: string; pos: string | null; gloss: string | null }> = [];
-  const likeLemma = String(data.lemma).replace(/[\\%_]/g, (c) => '\\' + c);
-  const { data: syn, error: synError } = await supabase.from('synonym_candidate_queue')
-    .select('source_entity_id, naob_gloss, stage1_status, gloss_id')
-    .eq('target_kind', 'expression').eq('source_entity_type', 'lexeme').ilike('target_text', likeLemma)
-    .neq('stage1_status', 'rejected').limit(10);
-  if (synError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${synError.message}`);
+  // the database escapes the lemma for ILIKE (as likeLemma did) and orders the hints (the first ten, always the same)
+  const syn = await read('synonym_hints', { lemma: String(data.lemma) }, 'AI_EXPRESSION_SYNONYM_READ_FAILED');
   // C-1207-01b: a synonym hint whose NAOB row a later snapshot of its address no longer reproduces (renumbered /
   // replaced article) is not a hint for a new generation; hints without a NAOB row stay as before
   const synGlossIds = [...new Set((syn ?? []).map((r: any) => r.gloss_id).filter((v: unknown) => v != null).map(String))];
   let currentSynGloss = new Set<string>();
   if (synGlossIds.length) {
-    const { data: ids, error: idsError } = await supabase.rpc('d10_naob_current_gloss_ids_v1', { p_ids: synGlossIds });
-    if (idsError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${idsError.message}`);
-    currentSynGloss = new Set((Array.isArray(ids) ? ids : []).map(String));
+    const ids = await read('naob_gloss_ids', { ids: synGlossIds }, 'AI_EXPRESSION_SYNONYM_READ_FAILED');
+    currentSynGloss = new Set(ids.filter((x: any) => x.current === true).map((x: any) => String(x.id)));
   }
   const synCurrent = (syn ?? []).filter((r: any) => r.gloss_id == null || currentSynGloss.has(String(r.gloss_id)));
   const rootIds = [...new Set(synCurrent.map((r: any) => String(r.source_entity_id)).filter(Boolean))];
   if (rootIds.length) {
-    const { data: roots, error: rootError } = await supabase.from('lexemes').select('id, lemma, pos').in('id', rootIds);
-    if (rootError) throw new Error(`AI_EXPRESSION_SYNONYM_READ_FAILED: ${rootError.message}`);
+    const roots = await read('lexeme_rows', { ids: rootIds }, 'AI_EXPRESSION_SYNONYM_READ_FAILED');
     naobSynonymRoots = (roots ?? []).map((r: any) => ({ lemma: String(r.lemma), pos: r.pos ?? null,
       gloss: (synCurrent.find((x: any) => String(x.source_entity_id) === String(r.id))?.naob_gloss ?? null) }))
       .sort((a, b) => (a.lemma + (a.pos ?? '')).localeCompare(b.lemma + (b.pos ?? '')));
@@ -1658,11 +1660,8 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
   if (needsNaobReferenceGlosses(data)) {
     const currentGlosses = async (lemmas: string[] | null, slugs: string[] | null, type: string,
       withLink = false, limit = 100): Promise<any[]> => {
-      const { data: rows, error } = await supabase.rpc('d10_naob_current_glosses_v1', {
-        p_lemmas: lemmas, p_slugs: slugs, p_gloss_type: type, p_with_link: withLink, p_limit: limit,
-      });
-      if (error) throw new Error('AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED: ' + error.message);
-      return Array.isArray(rows) ? rows : [];
+      return await read('naob_glosses', { lemmas, slugs, gloss_type: type, with_link: withLink, limit },
+        'AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED');
     };
     // The infinitive marker may be present in the catalog and absent in the source.
     const bareLemma = String(data.lemma).trim().replace(/^å\s+/i, '');
@@ -1734,21 +1733,19 @@ async function loadExpressionContext(supabase: ReturnType<typeof createEnrichmen
   if (ob?.status === 'done' && ob?.whole_unit_match === true && /^\d+$/.test(articleId)) {
     const expected = ob?.evidence?.raw_preview?.snapshot ?? ob?.raw_preview?.snapshot;
     if (expected) {
-      const { data: cached, error: cachedError } = await supabase.from('ordbokene_article_cache')
-        .select('payload,fetched_at').eq('article_id', Number(articleId)).eq('dictionary_code', 'bm').single();
-      if (cachedError || !cached) throw new Error('ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING');
+      const cached = (await read('ordbokene_cache', { article_id: Number(articleId), dictionary_code: 'bm' },
+        'ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING'))[0];
+      if (!cached) throw new Error('ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING');
       ordbokeneSnapshot = await ownExpressionSnapshot(cached.payload, articleId, data.lemma, cached.fetched_at, expected);
     }
 
-    const { data: own, error: ownError } = await supabase.from('ordbokene_expression_candidates')
-      .select('id,lemma,candidate_article_id,candidate_dictionary_code,parent_article_id,definition_preview,examples,updated_at')
-      .eq('promoted_expression_id', data.id).eq('candidate_article_id', Number(articleId))
-      .ilike('candidate_dictionary_code', 'bm').ilike('parent_dictionary_code', 'bm')
-      .eq('candidate_kind', 'expression').in('status', ['promoted', 'duplicate']).limit(100);
-    if (ownError) throw new Error('AI_EXPRESSION_ORDBOKENE_CONTEXT_READ_FAILED: ' + ownError.message);
+    const own = await read('ordbokene_candidates', { expression_id: data.id, article_id: Number(articleId) },
+      'AI_EXPRESSION_ORDBOKENE_CONTEXT_READ_FAILED');
     if ((own ?? []).length >= 100) throw new Error('AI_EXPRESSION_ORDBOKENE_CONTEXT_TRUNCATED');
     ordbokeneOwnRecords = ordbokeneSnapshot ? [] : own ?? [];
   }
+  // the AI content of the card as the review sees it (G7 keeps old values - they must not overwrite a newer write)
+  await read('card_content', { expression_id: data.id }, 'AI_EXPRESSION_CONTEXT_READ_FAILED');
   candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos,
     ordbokene_own_records: ordbokeneOwnRecords, ordbokene_snapshot: ordbokeneSnapshot, naob_synonym_roots: naobSynonymRoots,
     naob_reference_glosses: naobReferenceGlosses });
@@ -1998,6 +1995,20 @@ async function dropAiTranslationsCoveredByLexin(
   return error ? `AI_COVERED_BY_LEXIN_DELETE_FAILED: ${error.message}` : null;
 }
 
+// C-1207-19 stage A: every publication of an expression (translations, example, or both) goes through the guarded
+// wrapper: it rechecks the reads of the basis (manifest) after taking their keys and rows, checks the continuation a
+// kept verdict comes from, calls the variant function and closes the continuation - one transaction. No manifest -> no
+// publication (the basis was not read through d10_basis_read_v1).
+export async function publishExpressionGuarded(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate,
+  variant: PublishVariant, translations: unknown, example: unknown): Promise<{ data: any; error: any }> {
+  if (!candidate.basisManifest?.length) {
+    return { data: null, error: { message: 'AI_BASIS_MANIFEST_REQUIRED: the basis of this expression was not read through the manifest' } };
+  }
+  return await supabase.rpc('d10_publish_expression_guarded_v1', { p_expression_id: candidate.id, p_variant: variant,
+    p_translations: translations ?? null, p_example: example ?? null, p_manifest: candidate.basisManifest,
+    p_continuation: candidate.publishContinuation ?? null });
+}
+
 async function writeAiResult(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
@@ -2052,9 +2063,8 @@ async function writeAiResult(
       const translation_uk = String(ai.example_translation_ua ?? '').trim();
       const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
         candidate.id, { example_text, translation_uk }), example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) };
-      const { error } = await supabase.rpc('d10_publish_expression_example_v1', {
-        p_expression_id: candidate.id, p_example: { example_text, translation_uk, enrichment_evidence },
-      });
+      const { error } = await publishExpressionGuarded(supabase, candidate, 'example_v1', null,
+        { example_text, translation_uk, enrichment_evidence });   // C-1207-19
       if (error) throw new Error('EXPRESSION_EXAMPLE_PUBLISH_FAILED: ' + error.message);
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
         translations_written:0,example_written:true,translations_kept:true,quality_version:QUALITY_VERSION,
@@ -2073,9 +2083,7 @@ async function writeAiResult(
           candidate.qualityReview, candidate.id, { example_text, translation_uk }),
           example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
       })() : null;
-      const { error } = await supabase.rpc('d10_publish_expression_enrichment_v5', {
-        p_expression_id: candidate.id, p_translations: oneLanguage, p_example: example,
-      });
+      const { error } = await publishExpressionGuarded(supabase, candidate, 'v5', oneLanguage, example);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: ' + error.message);
       const field = language_code === 'uk' ? 'translation_ua' : 'translation_en';
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
@@ -2097,9 +2105,7 @@ async function writeAiResult(
           candidate.qualityReview, candidate.id, { example_text, translation_uk }),
           example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
       })() : null;
-      const { error } = await supabase.rpc('d10_publish_expression_enrichment_v4', {
-        p_expression_id: candidate.id, p_translations: translations, p_example: example,
-      });
+      const { error } = await publishExpressionGuarded(supabase, candidate, 'v4', translations, example);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
         translations_written:translations.length,example_written:example!==null,sense_refs:senseRefs,
@@ -2109,9 +2115,7 @@ async function writeAiResult(
     // C-1116-05: translation-only pass (the example was refused by the review) - the translations are published
     // alone, the existing example stays (d10_publish_expression_enrichment_v3 with no example)
     if (!missing.includes('example')) {
-      const { error } = await supabase.rpc('d10_publish_expression_enrichment_v3', {
-        p_expression_id: candidate.id, p_translations: translations, p_example: null,
-      });
+      const { error } = await publishExpressionGuarded(supabase, candidate, 'v3', translations, null);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
         translations_written:2,example_written:false,example_left_for_review:true,quality_version:QUALITY_VERSION,
@@ -2121,10 +2125,8 @@ async function writeAiResult(
     const translation_uk = String(ai.example_translation_ua ?? '').trim();
     const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
       candidate.id, {example_text,translation_uk}), example_highlights: reviewedHighlights(candidate.qualityReview,example_text,translation_uk) };
-    const { error } = await supabase.rpc('d10_publish_expression_enrichment_v2', {
-      p_expression_id: candidate.id, p_translations: translations,
-      p_example: { example_text, translation_uk, enrichment_evidence },
-    });
+    const { error } = await publishExpressionGuarded(supabase, candidate, 'v2', translations,
+      { example_text, translation_uk, enrichment_evidence });   // C-1207-19
     if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
     return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
       translations_written:2,example_written:true,quality_version:QUALITY_VERSION,
@@ -2865,8 +2867,12 @@ async function processCandidatesBatch(
         errors.push(publishBlockedError(p.candidate, blocked));
         continue;
       }
+      // C-1207-19: a kept verdict is published from its continuation (owned and closed in the publication's transaction)
+      p.candidate.publishContinuation = keptRow
+        ? { id: keptRow.row.id, token: claimToken, context_sha: keptRow.ident.contextSha, note: 'written' } : null;
       try {
-        const entry = await writeAiResult(supabase, p.candidate, p.missing, p.needsReview, p.existingEnglishTranslation, ai);
+        const entry = await writeAiResult(supabase, p.candidate, p.missing, p.needsReview, p.existingEnglishTranslation, ai)
+          .finally(() => { p.candidate.publishContinuation = null; });
         processed.push(entry);
         await finishAccepted(idx, !entry.write_errors, 'written');   // C-1207-08
         // D10 27.10.2026: remember what this card got (homograph check)
@@ -2914,6 +2920,13 @@ async function processCandidatesBatch(
           });
         }
       } catch (writeError) { throwIfSourceDeferred();
+        const guard = guardFailureOf(writeError);   // C-1207-19
+        if (guard) {
+          errors.push(guardDeferredError(p.candidate, guard));
+          await afterGuardFailure(store, claimToken, acceptedRows.get(idx), guard);
+          acceptedRows.delete(idx);
+          continue;
+        }
         errors.push({
           kind: p.candidate.kind,
           id: p.candidate.id,
@@ -3331,10 +3344,13 @@ export async function reviewExistingTranslations(
           g7Settled.accepted.delete(ref); errors.push(publishBlockedError(c, blockedG7)); g7Out.add(ref); c.reviewDeferred = true;
           c.qualityReview = undefined; c.qualityDiagnostic = undefined; continue;
         }
+        // C-1207-19: published from its continuation (owned and closed in the publication's transaction)
+        c.publishContinuation = keptG7
+          ? { id: keptG7.row.id, token: ctx.claimToken, context_sha: keptG7.ident.contextSha, note: 'written (G7 kept)' } : null;
         c.g7KeepingNow = true;
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
-          p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; });
+          p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; c.publishContinuation = null; });
         processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
         await finishG7(ref, !entry.write_errors);   // C-1207-08
         p.missing = p.missing.filter((f) => !reviewed.includes(f));
@@ -3349,6 +3365,14 @@ export async function reviewExistingTranslations(
             senseRefs: ((answer.sense_refs ?? []) as unknown[]).map(String) };
         }
       } catch (e) { throwIfSourceDeferred();
+        const guard = guardFailureOf(e);   // C-1207-19: the publication refused - the item leaves this call (retried)
+        if (guard) {
+          errors.push(guardDeferredError(c, guard));
+          await afterGuardFailure(ctx.store, ctx.claimToken, g7Settled.accepted.get(ref), guard);
+          g7Settled.accepted.delete(ref); g7Out.add(ref); c.reviewDeferred = true;
+          c.qualityReview = undefined; c.qualityDiagnostic = undefined;
+          continue;
+        }
         errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
         await finishG7(ref, false);   // C-1207-08: the kept verdict is reused in the next call
       }

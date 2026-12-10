@@ -220,9 +220,14 @@ test('generation reads NAOB glosses only through the current-publication filter 
   const region = ai.slice(ai.indexOf('let naobSynonymRoots'), ai.indexOf('let ordbokeneOwnRecords'));
   assert.ok(region.length > 1000);
   assert.doesNotMatch(region, /from\('naob_expression_glosses'\)/);
-  assert.match(region, /d10_naob_current_glosses_v1/);
-  assert.match(region, /p_gloss_type: type, p_with_link: withLink/);
-  assert.match(region, /d10_naob_current_gloss_ids_v1/);
+  // C-1207-19: the reads go through d10_basis_read_v1 (rows + fingerprint); its naob_glosses / naob_gloss_ids kinds keep
+  // the current-publication filter of d10_naob_current_glosses_v1 / d10_naob_current_gloss_ids_v1
+  assert.match(region, /read\('naob_glosses', \{ lemmas, slugs, gloss_type: type, with_link: withLink, limit \}/);
+  assert.match(region, /read\('naob_gloss_ids', \{ ids: synGlossIds \}/);
+  const sql = src('../../migrations/20261210100000_d10_c1207_19_guarded_publication_v1.sql');
+  const glossKind = sql.slice(sql.indexOf("p_kind = 'naob_glosses'"), sql.indexOf("p_kind = 'synonym_hints'"));
+  assert.equal((glossKind.match(/p\.source_html_sha256 IS DISTINCT FROM g\.source_html_sha256/g) ?? []).length, 2);
+  assert.match(glossKind, /g\.stale_at IS NULL/);
   const proof = src('../lexical-worker/naob-expression-proof.ts');
   assert.match(proof, /naobHeadWordAnswer\(db, parent, job\.created_at, parentSearch\)/);
   assert.match(proof, /if \(records\.length\) await supersedeMovedExpressionRows\(db, expression, records\)/);

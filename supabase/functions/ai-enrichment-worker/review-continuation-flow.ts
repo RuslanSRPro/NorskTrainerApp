@@ -72,6 +72,24 @@ export const publishBlockedError = (c: { kind: string; id: string; lemma: string
     : deferredDecision('budget', why === 'basis_changed'
       ? 'the basis changed during the review - the verdict is not published, the item is reviewed again on the current basis'
       : 'the current basis could not be read again - nothing written'));
+// C-1207-19: the guarded publication refused to write. The item is retried (a deferral, never a refusal):
+//   basis_changed - the basis changed after the review read it: the kept verdict is closed (superseded), reviewed again;
+//   basis_busy    - a writer of the basis was running: the kept verdict is given back and reused in the next call;
+//   not_owner     - the continuation is held by another call: nothing of ours to touch.
+export const guardDeferredError = (c: { kind: string; id: string; lemma: string }, guard: 'basis_changed' | 'not_owner' | 'basis_busy') =>
+  deferredItemError(c, guard === 'not_owner'
+    ? deferredDecision('claimed', 'the continuation is held by another call (checked in the publication); retry_after_s=30')
+    : deferredDecision('budget', guard === 'basis_changed'
+      ? 'the basis changed after the review read it (checked in the publication) - nothing written, reviewed again on the current basis'
+      : 'a writer of the basis was running - the publication gave way, nothing written'));
+export async function afterGuardFailure(store: ContinuationStore, token: string, k: KeptReview | undefined,
+  guard: 'basis_changed' | 'not_owner' | 'basis_busy'): Promise<void> {
+  if (!k || guard === 'not_owner') return;
+  try {
+    if (guard === 'basis_changed') await store.close(k.row.id, token, 'superseded', 'the basis changed before the publication');
+    else await store.release(k.row.id, token, false);
+  } catch (e) { throwIfSourceDeferred(); console.warn('continuation after a refused publication', String(e)); }
+}
 export type SettleItem = { ref: number; candidate: { jobId?: string | null; kind: string; id: string; lemma: string;
   selectedContext?: string | null; generationRequests?: unknown[]; qualityReview?: unknown }; path: ContinuationPath;
   missing: string[]; proposal: any; risky: boolean; decision: string | null | undefined; kept?: KeptReview;
