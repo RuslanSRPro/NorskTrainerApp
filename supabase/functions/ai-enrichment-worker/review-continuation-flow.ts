@@ -90,6 +90,22 @@ export async function afterGuardFailure(store: ContinuationStore, token: string,
     else await store.release(k.row.id, token, false);
   } catch (e) { throwIfSourceDeferred(); console.warn('continuation after a refused publication', String(e)); }
 }
+// C-1207-20: G7 refused exactly this old example (an example-only reason, the translation may still be good). The
+// refusal is kept for the WITH-example identity and proposal (job, card, basis, fields, rules, reviewer; the proposal
+// holds the example text and highlights): rememberedRefusal finds it in a later call of this job, so that example is
+// never reviewed (or published as kept) again here; a repaired example or other highlights is another proposal.
+// Kept BEFORE the translation-only review, which may be deferred. Returns false when another call holds the row.
+export async function rememberExampleRefusal(store: ContinuationStore, token: string,
+  c: { jobId?: string | null; kind: string; id: string; lemma: string; selectedContext?: string | null; generationRequests?: unknown[] },
+  missing: string[], proposal: any, code: string, evidence: unknown, kept?: KeptReview): Promise<boolean> {
+  const ident = await continuationIdentityFor(c, 'g7', missing);
+  const row = kept && kept.ident.prefixKey === ident.prefixKey && kept.row.proposal_sha === await proposalSha(proposal)
+    ? kept.row
+    : await store.open(ident, { proposal, context: c.selectedContext ?? null, generationRequests: c.generationRequests ?? [],
+        senseRefs: Array.isArray(proposal?.sense_refs) ? proposal.sense_refs.map(String) : [] }, token);
+  if (row.claimed === false) return false;
+  return await store.refused(row.id, token, code, { ...((evidence ?? {}) as Record<string, unknown>), example_refusal: true });
+}
 export type SettleItem = { ref: number; candidate: { jobId?: string | null; kind: string; id: string; lemma: string;
   selectedContext?: string | null; generationRequests?: unknown[]; qualityReview?: unknown }; path: ContinuationPath;
   missing: string[]; proposal: any; risky: boolean; decision: string | null | undefined; kept?: KeptReview;

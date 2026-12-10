@@ -22,7 +22,7 @@ import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS, CONTINUATI
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
-import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, type KeptReview } from './review-continuation-flow.ts';
+import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
 import { generationRequestRecord, type GenerationRequestRecord } from './generation-request.ts';
@@ -3274,16 +3274,47 @@ export async function reviewExistingTranslations(
     const again = eligible.map((x, ref) => ({ x, ref })).filter(({ x, ref }) => x.reviewed.includes('example') &&
       EXAMPLE_ONLY_REASONS.has(String(decisions.get(ref) ?? '')));
     if (again.length) {
-      for (const { x } of again) {
+      for (const { x, ref } of again) {
+        const c = x.p.candidate;
+        // C-1207-20: the refusal of exactly this old example is kept first (a remembered one is already kept: never
+        // opened again - opening would replace the live translation-only continuation)
+        if (c.kind === 'expression' && continuationEnabled(c, ctx.dryRun) && !g7Remembered.has(ref)) {
+          try {
+            if (!(await rememberExampleRefusal(ctx.store, ctx.claimToken, c, x.reviewed, x.answer, String(decisions.get(ref)),
+                c.qualityDiagnostic ?? null, g7Kept.get(ref)))) console.warn('ai-enrichment-worker: G7 example refusal held by another call', c.id);
+          } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 example refusal not kept', c.id, String(e)); }
+        }
+        g7Kept.delete(ref);   // a with-example row is never the row of the translation-only review
+        // the remembered code was about the example; the translation now gets its own decision (and its continuation)
+        g7Remembered.delete(ref);
         x.reviewed = ['translation_ua', 'translation_en'];
         for (const k of ['kept_example', 'example_nb', 'example_translation_ua', 'example_highlights_nb', 'example_highlights_uk']) delete (x.answer as any)[k];
-        x.p.candidate.qualityReview = undefined; x.p.candidate.qualityDiagnostic = undefined;
+        c.qualityReview = undefined; c.qualityDiagnostic = undefined;
       }
-      const second = await reviewAll(again.map(({ x }, i) => ({ ref: i, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
-          context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
-        (i, evidence) => { again[i].x.p.candidate.qualityReview = evidence; },
-        (i, evidence) => { again[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
-      again.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
+      // C-1207-20: the translation-only review continues its own continuation - exactly its proposal and fields; a kept
+      // accepted verdict is reused, a proposal held by another call is left alone
+      const toReview: typeof again = [];
+      for (const it of again) {
+        const c = it.x.p.candidate;
+        if (c.kind === 'expression' && continuationEnabled(c, ctx.dryRun)) {
+          try {
+            const r = await resumeContinuation(ctx.store, ctx.claimToken, c, 'g7', it.x.reviewed, it.x.answer);
+            if (r.skip) { g7Out.add(it.ref); errors.push(deferredItemError(c, r.skip)); continue; }
+            if (r.kept) {
+              g7Kept.set(it.ref, r.kept);
+              if (r.kept.row.status === 'reviewed') { decisions.set(it.ref, null); c.qualityReview = r.kept.row.review_evidence as any; continue; }
+            }
+          } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 translation-only continuation lookup failed', c.id, String(e)); }
+        }
+        toReview.push(it);
+      }
+      if (toReview.length) {
+        const second = await reviewAll(toReview.map(({ x }, i) => ({ ref: i, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
+            context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
+          (i, evidence) => { toReview[i].x.p.candidate.qualityReview = evidence; },
+          (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
+        toReview.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
+      }
     }
   } catch (e) { throwIfSourceDeferred();
     // the review itself failed: nothing is decided about the old translation, generation goes on as before
