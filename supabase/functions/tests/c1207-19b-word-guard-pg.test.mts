@@ -122,6 +122,9 @@ CREATE TABLE private.d10_card_main_sense_v1 (id uuid PRIMARY KEY DEFAULT gen_ran
 CREATE TABLE private.d10_retired_ai_content_v1 (id bigserial PRIMARY KEY, lexeme_id uuid, expression_id uuid, job_id uuid, reason text,
   kind text, row_data jsonb, retired_at timestamptz DEFAULT now());
 CREATE TABLE private.capture (payload jsonb);
+CREATE TABLE private.lexeme360_refresh_queue_v1 (id bigserial PRIMARY KEY, lexeme_id uuid);
+CREATE INDEX lexeme360_refresh_queue_v1_lexeme_idx ON private.lexeme360_refresh_queue_v1 (lexeme_id, id);
+CREATE TABLE private.d10_job_enrichment_item_state_v1 (job_id uuid, chain text, item_id uuid, status text);
 -- the shown translation (stub of d10_card_translation_basis_v1 with the same columns): rank-1 primary rows of the card
 CREATE FUNCTION public.d10_card_translation_basis_v1(p_lexeme_ids uuid[])
 RETURNS TABLE(lexeme_id uuid, language_code text, translation_id uuid, value text, source text, entry_id text, sense_ref text)
@@ -148,7 +151,7 @@ CREATE FUNCTION public.d10_publish_expression_example_v1(uuid, jsonb) RETURNS js
   psql(cont.slice(cont.indexOf('CREATE TABLE'), cont.indexOf('-- the live row of an identity')));
   for (const f of ['20261210100000_d10_c1207_19_guarded_publication_v1.sql', '20261210110000_d10_c1207_19_guard_fixes_v1.sql',
     '20261210120000_d10_c1207_21_naob_snapshot_history_v1.sql', '20261210130000_d10_c1207_21_gloss_ids_sha_v1.sql',
-    '20261210140000_d10_c1207_19_word_guarded_publication_v1.sql']) psql(mig(f));
+    '20261210140000_d10_c1207_19_word_guarded_publication_v1.sql', '20261210150000_d10_c1207_19_load_fix_v1.sql']) psql(mig(f));
   reset();
 });
 
@@ -405,4 +408,44 @@ test('homographs converge: B refused after A is published, B passes after readin
   // and A is not disturbed by B in a new round once A reads B again
   const mA3 = manifest(sibReads(W));
   assert.equal(pub(W, mA3, 'ліхтар', 'lantern').err, '');
+});
+
+test('load fix: card_ai_content reads by index also in the cached (generic) plan - no full scan of entity_translations / entity_examples', { skip }, () => {
+  reset();
+  psql(`CREATE INDEX IF NOT EXISTS t_lex ON public.entity_translations (lexeme_id); CREATE INDEX IF NOT EXISTS t_expr ON public.entity_translations (expression_id);
+    CREATE INDEX IF NOT EXISTS x_lex ON public.entity_examples (lexeme_id); CREATE INDEX IF NOT EXISTS x_expr ON public.entity_examples (expression_id);
+    INSERT INTO public.entity_translations (lexeme_id, language_code, translation, translation_type, translation_rank, source)
+      SELECT gen_random_uuid(), 'uk', 'x' || g, 'primary', 1, 'ai_fallback' FROM generate_series(1, 20000) g;
+    INSERT INTO public.entity_examples (lexeme_id, language_code, example_text, source)
+      SELECT gen_random_uuid(), 'nb', 'x' || g, 'ai_fallback' FROM generate_series(1, 20000) g;
+    ANALYZE public.entity_translations; ANALYZE public.entity_examples;`);
+  // one transaction, the function's plan forced generic (as in a long-lived PostgREST connection); the transaction's own
+  // table counters show how each read reached the rows
+  const out = psql(`BEGIN; SET LOCAL plan_cache_mode = force_generic_plan;
+    SELECT public.d10_basis_read_v1('card_ai_content', ${q({ lexeme_id: W })}) IS NOT NULL;
+    SELECT public.d10_basis_read_v1('card_ai_content', ${q({ lexeme_id: S })}) IS NOT NULL;
+    SELECT public.d10_basis_read_v1('card_ai_content', ${q({ expression_id: E1 })}) IS NOT NULL;
+    SELECT coalesce(sum(seq_scan), 0) || '/' || coalesce(sum(idx_scan), 0) FROM pg_stat_xact_user_tables WHERE relname IN ('entity_translations', 'entity_examples');
+    ROLLBACK;`).split('\n').filter(Boolean).pop()!;
+  const [seq, idx] = out.split('/').map(Number);
+  assert.equal(seq, 0, `full scans during 3 reads: ${seq}`);
+  assert.ok(idx >= 12, `index reads: ${idx}`);
+  // the content is unchanged by the fix
+  const r = read('card_ai_content', { lexeme_id: W });
+  assert.deepEqual(r.rows[0].translations.map((t: any) => t.translation).sort(), ['light', 'світло']);
+  psql(`DELETE FROM public.entity_translations WHERE translation LIKE 'x%'; DELETE FROM public.entity_examples WHERE example_text LIKE 'x%';`);
+});
+
+test('load fix: the gloss reads of stage A use the new indexes in the cached (generic) plan', { skip }, () => {
+  reset();
+  psql(`INSERT INTO public.naob_expression_glosses (id, naob_slug, anchor_id, expression_lemma, gloss_text, gloss_type, gloss_index, source_html_sha256)
+    SELECT gen_random_uuid(), 's' || g, 'a', 'lemma ' || g, 't', 'direct', 0, 'h' FROM generate_series(1, 20000) g; ANALYZE public.naob_expression_glosses;`);
+  const out = psql(`BEGIN; SET LOCAL plan_cache_mode = force_generic_plan;
+    SELECT public.d10_basis_read_v1('naob_glosses', ${q({ lemmas: ['fare feil'], slugs: null, gloss_type: 'direct', with_link: false, limit: 40 })}) IS NOT NULL;
+    SELECT public.d10_basis_read_v1('naob_glosses', ${q({ lemmas: null, slugs: ['s2'], gloss_type: 'direct', with_link: false, limit: 40 })}) IS NOT NULL;
+    SELECT coalesce(sum(seq_scan), 0) || '/' || coalesce(sum(idx_scan), 0) FROM pg_stat_xact_user_tables WHERE relname = 'naob_expression_glosses';
+    ROLLBACK;`).split('\n').filter(Boolean).pop()!;
+  assert.equal(psql(`SELECT count(*) FROM pg_indexes WHERE indexname IN ('naob_expression_glosses_slug_idx_v1', 'naob_expression_glosses_lemma_idx_v1')`), '2');
+  psql(`DELETE FROM public.naob_expression_glosses WHERE gloss_text = 't'`);
+  assert.equal(Number(out.split('/')[0]), 0, `full scans of the glosses during 2 reads: ${out}`);
 });
