@@ -37,7 +37,7 @@ const reads = [
   ['lexeme_rows', { ids: [L1] }], ['ordbokene_cache', { article_id: 100, dictionary_code: 'bm' }],
   ['ordbokene_candidates', { expression_id: E1, article_id: 100 }], ['card_content', { expression_id: E1 }],
 ] as const;
-const manifest = () => reads.map(([kind, args]) => {
+const manifest = (list: ReadonlyArray<readonly [string, Record<string, unknown>]> = reads) => list.map(([kind, args]) => {
   const r = JSON.parse(psql(`SELECT public.d10_basis_read_v1('${kind}', ${q(args)})::text`));
   return { kind, args, fp: r.fp };
 });
@@ -101,6 +101,7 @@ CREATE FUNCTION public.d10_publish_expression_example_v1(uuid, jsonb) RETURNS js
   const cont = mig('20261208140000_d10_c1207_08_review_continuation_v1.sql');
   psql(cont.slice(cont.indexOf('CREATE TABLE'), cont.indexOf('-- the live row of an identity')));
   psql(mig('20261210100000_d10_c1207_19_guarded_publication_v1.sql'));
+  psql(mig('20261210110000_d10_c1207_19_guard_fixes_v1.sql'));
   reset();
 });
 
@@ -228,4 +229,45 @@ test('no manifest (or no read of this expression) -> AI_BASIS_MANIFEST_REQUIRED'
   reset();
   assert.match(publish([]).err, /AI_BASIS_MANIFEST_REQUIRED/);
   assert.match(publish(manifest().filter(x => x.kind !== 'expression_row')).err, /AI_BASIS_MANIFEST_REQUIRED/);
+});
+
+// ---- fixes of 10.12 (review of 1097): the first insert of an article into the cache; the continuation of another card
+const absentCache = reads.map(([k, a]) => (k === 'ordbokene_cache' ? [k, { article_id: 200, dictionary_code: 'bm' }] : [k, a]) as const);
+test('an article not yet cached: its first insert before the recheck -> AI_BASIS_CHANGED', { skip }, () => {
+  reset();
+  const m = manifest(absentCache);
+  assert.equal(JSON.parse(psql(`SELECT public.d10_basis_read_v1('ordbokene_cache', ${q({ article_id: 200, dictionary_code: 'bm' })})::text`)).rows.length, 0);
+  psql(`INSERT INTO public.ordbokene_article_cache VALUES (200, 'bm', '{"definition":"ny"}', now())`);
+  assert.match(publish(m).err, /AI_BASIS_CHANGED: ordbokene_cache/);
+});
+test('an article not yet cached: its first insert during the publication waits for its commit', { skip }, async () => {
+  reset();
+  const m = manifest(absentCache);
+  const pub = psqlAsync(`BEGIN; ${publishSql(m)} SELECT pg_sleep(1.5); COMMIT;`);
+  await new Promise(r => setTimeout(r, 500));
+  const w = await psqlAsync(`INSERT INTO public.ordbokene_article_cache VALUES (200, 'bm', '{"definition":"ny"}', now());`);
+  const p = await pub;
+  assert.equal(p.err, '', p.err); assert.equal(w.err, '', w.err);
+  assert.ok(w.ms >= 700, `the first insert waited (${w.ms} ms)`);
+});
+test('swapped continuations of two expressions: nothing written, both continuations unchanged', { skip }, () => {
+  reset();
+  const E2 = '00000000-0000-0000-0000-0000000000e2', TB = '00000000-0000-0000-0000-0000000000c3';
+  const CONT2 = '00000000-0000-0000-0000-0000000000d2';
+  psql(`INSERT INTO public.expression_catalog VALUES ('${E2}', 'ha godt av', '{}', '{}');
+    INSERT INTO public.entity_translations VALUES (gen_random_uuid(), '${E2}', null, 'uk', 'стара', 'expression_primary', 1, 'ai_fallback');
+    INSERT INTO private.d10_ai_review_continuation_v1 (id, job_id, entity_kind, entity_id, path, prefix_key, continuation_key, context_sha,
+      missing, policy_version, reviewer, proposal_sha, proposal, context, status, claim_token, claimed_until) VALUES
+    ('${CONT}', gen_random_uuid(), 'expression', '${E1}', 'g7', 'p1', 'k1', 'CTX1', '{translation_en,translation_ua}', 'pol', '{}', 's', '{}', '{}', 'reviewed', '${TOK}', now() + interval '60 s'),
+    ('${CONT2}', gen_random_uuid(), 'expression', '${E2}', 'g7', 'p2', 'k2', 'CTX2', '{translation_en,translation_ua}', 'pol', '{}', 's', '{}', '{}', 'reviewed', '${TB}', now() + interval '60 s');`);
+  const m2 = manifest([['expression_row', { id: E2 }], ['card_content', { expression_id: E2 }]]);
+  const wrong = psqlTry(`SELECT public.d10_publish_expression_guarded_v1('${E2}', 'v2', ${q(tr('feil kort'))}, NULL, ${q(m2)},
+    ${q({ id: CONT, token: TOK, context_sha: 'CTX1' })})::text;`);
+  assert.match(wrong.err, /AI_CONTINUATION_NOT_OWNER: the continuation belongs to another card/);
+  const m1 = manifest();
+  const wrong1 = publish(m1, { id: CONT2, token: TB, context_sha: 'CTX2' }, 'feil kort');
+  assert.match(wrong1.err, /AI_CONTINUATION_NOT_OWNER: the continuation belongs to another card/);
+  assert.equal(psql(`SELECT string_agg(e.lemma || '=' || t.translation, ',' ORDER BY e.lemma) FROM public.entity_translations t
+    JOIN public.expression_catalog e ON e.id = t.expression_id`), 'fare feil=гаммель,ha godt av=стара');
+  assert.equal(psql(`SELECT string_agg(status, ',' ORDER BY id) FROM private.d10_ai_review_continuation_v1`), 'reviewed,reviewed');
 });
