@@ -50,7 +50,9 @@ export function lexinValue(data: any): { kind: 'answer' | 'empty'; value: unknow
   if (isObject && Object.keys(data).some((k) => k !== 'result' && Array.isArray(data[k]))) return null;   // another list: unknown
   const sections = Array.isArray(data) ? data : isObject && Array.isArray(data.result) ? data.result : null;
   if (!Array.isArray(sections)) return null;
-  if (sections.length === 0) return { kind: 'empty', value: data };
+  // an answer that reports an error is no answer; an empty object answer has `result` as its ONLY key (agreed rule)
+  if (isObject && ['error', 'errors', 'message', 'status'].some((k) => k in data)) return null;
+  if (sections.length === 0) return isObject && Object.keys(data).length !== 1 ? null : { kind: 'empty', value: data };
   if (!sections.every((s: unknown) => Array.isArray(s) && s.length > 0 && s.every(lexinNode))) return null;
   return { kind: 'answer', value: data };
 }

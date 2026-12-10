@@ -261,3 +261,18 @@ test('NAOB search, HTTP 200 with the contradictory listing over a good snapshot:
   assert.equal(box.saves, 0); assert.equal(box.current!.html, LISTING); assert.equal(c.basisManifest.length, 0);
   net = null;
 });
+
+test('Lexin_ru on the admission path: HTTP 200 with an empty result and an error field is source_unavailable; the good answer stays', async () => {
+  for (const body of ['{"result":[],"error":"temporarily unavailable"}', '{"result":[],"x":1}', '{"result":[],"status":"down"}']) {
+    assert.equal(R.lexinAnswer(body), null, body);
+    const { db, box } = lexinLoaderDb(LEXIN_HIT);
+    const c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', verificationEvidence: noArticleEvidence };
+    net = async () => new Response(body, { status: 200 });
+    await assert.rejects(W.loadLexemeContext(db.client, c, ['translation_ua', 'translation_en']), (e: any) =>
+      /SOURCE_CHECK_INCOMPLETE/.test(String(e?.message)) && !/NO_ARTICLE_SOURCE_CONTEXT_MISSING/.test(String(e?.message)));
+    assert.equal(c.lexinRuOutcome.outcome, 'source_unavailable', body);
+    assert.equal(box.saves, 0); assert.deepEqual(box.cached, LEXIN_HIT, 'the good answer stays');
+  }
+  net = null;
+  assert.equal(R.lexinAnswer('{"result":[]}')?.kind, 'empty', 'the agreed empty object answer');
+});
