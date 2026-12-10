@@ -80,73 +80,136 @@ test('NAOB search key: the normalized query and every parameter that changes the
   assert.notEqual(W.naobSearchKey('https://naob.no/s%C3%B8k?q=lys'), W.naobSearchKey('https://naob.no/s%C3%B8k?q=lys&ordklasse=verb'));
 });
 
-test('NAOB search: the same listing fetched again is recorded from the stored page; a failure after a good search is technical and keeps the snapshot', async () => {
-  const stored = { html: '<!doctype html><ul>lys_1</ul>', fetched_at: '2026-12-09T08:00:00Z' };   // before the job: fetched again
-  let current = { ...stored };
-  const db = fakeDb({ naob_search: () => ({ rows: [{ query_key: 'k', content_sha256: current.html }], meta: { ...current } }) });
-  const origRpc = db.client.rpc;
+// realistic NAOB pages (the shapes the parsers read): a listing with a candidate, NAOB's normal "no hit", an article,
+// and a service page that answers HTTP 200
+const LISTING = '<!doctype html><h3><a class="page_wordLink_a" href="/ordbok/lys_1">lys</a></h3><div class="page_shortHtml_b"><div class="shortform"><span class="ordklasse-shortform">substantiv</span></div></div>';
+const NO_HIT = '<!doctype html><main><p>0 treff i artikler</p></main>';
+const ARTICLE = '<!doctype html><h1><span class="oppslagsord">lys</span></h1><p>BETYDNING OG BRUK</p>';
+const SERVICE = '<!doctype html><html><head><script id="__NEXT_DATA__">{}</script></head><body>Midlertidig utilgjengelig</body></html>';
+
+function naobDb(kind: 'naob_search' | 'naob_page', stored: { html: string; fetched_at: string } | null) {
+  const box = { current: stored ? { ...stored } : null as null | { html: string; fetched_at: string }, saves: 0 };
+  const db = fakeDb({ [kind]: () => box.current ? { rows: [{ k: 1, content_sha256: box.current.html }], meta: { ...box.current } } : { rows: [] } });
+  const rpc = db.client.rpc;
   db.client.rpc = async (name: string, args: any) => {
-    if (name === 'd10_naob_search_cache_put_v1') { current = { html: args.p_html, fetched_at: '2026-12-10T12:30:00Z' }; }
-    return origRpc(name, args);
+    if (name === 'd10_naob_search_cache_put_v1') { box.saves++; box.current = { html: args.p_html, fetched_at: '2026-12-10T12:30:00Z' }; }
+    return rpc(name, args);
   };
-  const c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', basisManifest: [] };
-  const url = 'https://naob.no/s%C3%B8k?q=lys';
-  // 1. the same listing again (new fetch time): stored, read back, the page parsed is the stored one, recorded
-  net = async () => new Response(stored.html, { status: 200 });
-  const res = await W.cachedNaobFetch(db.client, c)(url);
-  assert.equal(await res.text(), stored.html);
-  assert.equal(c.basisManifest.filter((x: any) => x.kind === 'naob_search').length, 1);
-  const recorded = c.basisManifest.find((x: any) => x.kind === 'naob_search').fp;
-  // 2. a temporary failure after the good search (snapshot outdated for a new job): technical, nothing stored
-  current = { ...current, fetched_at: '2026-12-09T08:00:00Z' };
-  const puts = () => db.calls.filter((x) => x.name === 'd10_naob_search_cache_put_v1').length;
-  const before = puts();
-  for (const failing of [async () => { throw new TypeError('fetch failed'); }, async () => new Response('busy', { status: 503 }),
-    async () => new Response('not html at all', { status: 200 })]) {
-    net = failing as any;
-    await assert.rejects(W.cachedNaobFetch(db.client, c)(url), /SOURCE_CHECK_INCOMPLETE/);
+  const from = db.client.from;
+  db.client.from = (t: string) => { const b = from(t); b.upsert = async (r: any) => { box.saves++; box.current = { html: r.html, fetched_at: '2026-12-10T12:30:00Z' }; return { error: null }; }; return b; };
+  return { db, box };
+}
+const word = () => ({ kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', basisManifest: [] }) as any;
+const OLD = '2026-12-09T08:00:00Z';   // before the job: the snapshot is fetched again for this analysis
+
+test('NAOB search: the same listing fetched again is recorded from the stored page; a recognized "no hit" is a snapshot', async () => {
+  for (const html of [LISTING, NO_HIT]) {
+    const { db, box } = naobDb('naob_search', { html, fetched_at: OLD });
+    const c = word();
+    net = async () => new Response(html, { status: 200 });
+    const res = await W.cachedNaobFetch(db.client, c)('https://naob.no/s%C3%B8k?q=lys');
+    assert.equal(await res.text(), html, 'the code parses the stored page');
+    assert.equal(box.saves, 1);
+    assert.equal(c.basisManifest.filter((x: any) => x.kind === 'naob_search').length, 1, 'the snapshot (also "no hit") is in the basis');
   }
-  assert.equal(puts(), before, 'a failed fetch never replaces the last good snapshot');
-  assert.equal(current.html, stored.html);
-  assert.equal(c.basisManifest.find((x: any) => x.kind === 'naob_search').fp, recorded, 'the manifest keeps the read the code used');
+  net = null;
+});
+
+test('NAOB, HTTP 200 with a service page over a filled cache: technical, the good snapshot stays (article and search)', async () => {
+  for (const [kind, url, good] of [['naob_search', 'https://naob.no/s%C3%B8k?q=lys', LISTING], ['naob_page', 'https://naob.no/ordbok/lys_1', ARTICLE]] as const) {
+    for (const failing of [async () => new Response(SERVICE, { status: 200 }), async () => new Response('', { status: 200 }),
+      async () => { throw new TypeError('fetch failed'); }, async () => new Response('busy', { status: 503 })]) {
+      const { db, box } = naobDb(kind, { html: good, fetched_at: OLD });
+      const c = word();
+      net = failing as any;
+      await assert.rejects(W.cachedNaobFetch(db.client, c)(url), /SOURCE_CHECK_INCOMPLETE/, kind);
+      assert.equal(box.saves, 0, kind + ': nothing saved');
+      assert.equal(box.current!.html, good, kind + ': the last good snapshot stays');
+      assert.equal(c.basisManifest.length, 0, kind + ': no basis from a failed answer');
+    }
+  }
+  net = null;
+});
+
+test('NAOB: a service page stored earlier is no snapshot - it is fetched again, and a recognized answer replaces it', async () => {
+  const { db, box } = naobDb('naob_page', { html: SERVICE, fetched_at: '2026-12-10T12:10:00Z' });   // fresh, but not an article
+  const c = word();
+  net = async () => new Response(ARTICLE, { status: 200 });
+  assert.match(await (await W.cachedNaobFetch(db.client, c)('https://naob.no/ordbok/lys_1')).text(), /oppslagsord/);
+  assert.equal(box.saves, 1);
   net = null;
 });
 
 test('NAOB article page: stored by slug (normalized_key) and read back from the database', async () => {
   let row: any = null;
   const db = fakeDb({ naob_page: () => row ? { rows: [{ slug: 'lys_1', content_sha256: 'h' }], meta: { html: row.html, fetched_at: row.fetched_at } } : { rows: [] } });
-  const c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', basisManifest: [] };
-  net = async () => new Response('<!doctype html><h1 class="oppslagsord">lys</h1>', { status: 200 });
+  const c = word();
+  net = async () => new Response(ARTICLE, { status: 200 });
   const from = db.client.from;
   db.client.from = (t: string) => { const b = from(t); b.upsert = async (r: any) => { row = r; db.calls.push({ name: 'upsert:' + t, args: r }); return { error: null }; }; return b; };
   const res = await W.cachedNaobFetch(db.client, c)('https://naob.no/ordbok/lys_1');
   assert.match(await res.text(), /oppslagsord/);
-  const up = db.calls.find((x) => x.name === 'upsert:naob_article_cache')!.args;
-  assert.equal(up.normalized_key, 'lys_1');
+  assert.equal(db.calls.find((x) => x.name === 'upsert:naob_article_cache')!.args.normalized_key, 'lys_1');
   assert.deepEqual(c.basisManifest.map((x: any) => x.kind), ['naob_page']);
   net = null;
 });
 
-test('Lexin_ru: received / no_result / source_unavailable with the SHA of the hint actually passed; the read is not basis by itself', async () => {
-  const answer = [{ type: 'oppslag', text: 'lys', ord_klasse: 'subst' }];
-  for (const [name, respond, outcome] of [
-    ['answered', async () => new Response(JSON.stringify(answer), { status: 200 }), null],
-    ['empty', async () => new Response('[]', { status: 200 }), 'no_result'],
-    ['down', async () => { throw new TypeError('fetch failed'); }, 'source_unavailable'],
-  ] as const) {
-    let cached: any = null;
-    const db = fakeDb({ lexin_response: () => cached ? { rows: [{ query_key: 'lys', content_sha256: 'x' }], meta: { response: cached, fetched_at: '2026-12-10T12:30:00Z' } } : { rows: [] } });
-    const rpc = db.client.rpc;
-    db.client.rpc = async (n: string, a: any) => { if (n === 'd10_lexin_cache_put_v1') cached = a.p_response; return rpc(n, a); };
-    net = respond as any;
+// ---- Lexin_ru through the loader: a word without an Ordbøkene article and without own sources - the answer decides
+const LEXIN_HIT = { result: [[{ id: 1, type: 'E-lem', text: 'lys' }, { id: 1, type: 'E-kat', text: 'substantiv' }, { id: 1, type: 'Ru-lem', text: 'свет' }]] };
+const noArticleEvidence = { Ordbokene: { status: 'partial', found: false, quality: 'not_found', evidence: { raw_preview: { dictionary_code: 'bm', pos: 'noun', article_ids: [] } } } };
+function lexinLoaderDb(stored: unknown | null) {
+  const box = { cached: stored as any, saves: 0 };
+  const db = fakeDb({
+    word_row: () => ({ rows: [{ id: 'w1', lemma: 'lys', pos: 'noun', homograph_key: '', dictionary_status: 'active', notes: null,
+      verification_evidence: noArticleEvidence }], meta: { review_mark: null } }),
+    card_ai_content: () => ({ rows: [{ translations: [], examples: [] }], meta: { translations: {}, examples: {} } }),
+    word_card: () => ({ rows: [{ translations: [], examples: [] }] }),
+    lexin_response: () => box.cached ? { rows: [{ query_key: 'lys', content_sha256: JSON.stringify(box.cached) }],
+      meta: { response: box.cached, fetched_at: OLD } } : { rows: [] },
+  });
+  const rpc = db.client.rpc;
+  db.client.rpc = async (n: string, a: any) => { if (n === 'd10_lexin_cache_put_v1') { box.saves++; box.cached = a.p_response; } return rpc(n, a); };
+  return { db, box };
+}
+
+test('Lexin_ru on the admission path (loader): a recognized answer and a recognized "nothing found" are basis; a broken 200 is a technical retry', async () => {
+  // 1. a hint received: the context is built, the answer is in the manifest of the admission
+  let { db, box } = lexinLoaderDb(null);
+  let c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', verificationEvidence: noArticleEvidence };
+  net = async () => new Response(JSON.stringify(LEXIN_HIT), { status: 200 });
+  await W.loadLexemeContext(db.client, c, ['translation_ua', 'translation_en']);
+  assert.match(JSON.parse(c.selectedContext).sources?.Lexin_ru ?? JSON.stringify(JSON.parse(c.selectedContext)), /свет/);
+  assert.ok(c.basisManifest.some((x: any) => x.kind === 'lexin_response'), 'the hint decides the admission: basis');
+  assert.equal(c.lexinRuOutcome.outcome, 'received'); assert.equal(c.lexinRuOutcome.basis, true);
+  // 2. a recognized "nothing found": a refusal of the word on the strength of a confirmed absence, which is in the basis
+  ({ db, box } = lexinLoaderDb(null));
+  c = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', verificationEvidence: noArticleEvidence };
+  net = async () => new Response('{"result":[]}', { status: 200 });
+  await assert.rejects(W.loadLexemeContext(db.client, c, ['translation_ua', 'translation_en']), /NO_ARTICLE_SOURCE_CONTEXT_MISSING/);
+  assert.equal(c.lexinRuOutcome.outcome, 'no_result');
+  assert.ok(c.basisManifest.some((x: any) => x.kind === 'lexin_response'), 'the confirmed absence is the basis of the decision');
+  // 3. HTTP 200 with a broken / empty / unknown body over a good stored answer: technical, never a refusal; nothing saved
+  for (const body of ['{', '', '{}', '"ok"']) {
+    ({ db, box } = lexinLoaderDb(LEXIN_HIT));
+    c = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', verificationEvidence: noArticleEvidence };
+    net = async () => new Response(body, { status: 200 });
+    await assert.rejects(W.loadLexemeContext(db.client, c, ['translation_ua', 'translation_en']), /^SourceCheckIncomplete: SOURCE_CHECK_INCOMPLETE|SOURCE_CHECK_INCOMPLETE/);
+    assert.equal(box.saves, 0, `body ${JSON.stringify(body)}: nothing saved`);
+    assert.deepEqual(box.cached, LEXIN_HIT, 'the good answer stays');
+    assert.equal(c.lexinRuOutcome.outcome, 'source_unavailable');
+  }
+  net = null;
+});
+
+test('Lexin_ru elsewhere: the outcome and the SHA of the hint actually passed; the read is not basis by itself', async () => {
+  for (const [name, body, outcome] of [['answered', JSON.stringify(LEXIN_HIT), 'received'], ['empty', '[]', 'no_result'], ['broken', '{', 'source_unavailable']] as const) {
+    const { db } = lexinLoaderDb(null);
+    net = async () => new Response(body, { status: 200 });
     const c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', basisManifest: [] };
     const hint = await W.lexinRuHintOf(db.client, c);
-    if (outcome) assert.equal(c.lexinRuOutcome.outcome, outcome, name);
-    else assert.ok(['received', 'no_result'].includes(c.lexinRuOutcome.outcome), name);
+    assert.equal(c.lexinRuOutcome.outcome, outcome, name);
     assert.equal(c.lexinRuOutcome.sha256 === null, hint === null, name + ': the SHA is the hint actually passed');
-    assert.equal(c.lexinRuOutcome.basis, false);
     assert.equal(c.basisManifest.length, 0, name + ': only the admission path adds it to the basis');
-    if (name === 'down') assert.equal(cached, null, 'a failed fetch stores nothing');
   }
   net = null;
 });

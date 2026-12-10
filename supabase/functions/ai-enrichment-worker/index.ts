@@ -7,6 +7,7 @@ import { assertCurrentExampleReview, highlightScopeEvidence } from './example-ta
 import { acceptedTranslations } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
+import { naobArticlePage, naobSearchPage, lexinAnswer, lexinValue } from './source-page-recognition.ts';   // C-1207-19 stage B fix
 import { basisReader, basisReaderFull, recordRead, applyRefreshed, guardFailureOf, type BasisRead, type BasisReadResult, type PublishVariant, type PublishContinuation } from './basis-manifest.ts';   // C-1207-19
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
 import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
@@ -540,8 +541,10 @@ export function cachedNaobFetch(supabase: ReturnType<typeof createEnrichmentClie
     const kind = article ? 'naob_page' : 'naob_search';
     const slug = article ? decodeURIComponent(u.pathname.slice('/ordbok/'.length)).toLowerCase() : '';
     const args = article ? { slug } : { query: naobSearchKey(url) };
+    const recognized = (html: unknown) => typeof html === 'string' && (article ? naobArticlePage(html) : naobSearchPage(html)) !== null;
     let r = await read(kind, args, 'NAOB_PAGE_READ_FAILED', false);
-    if (!r.rows.length || typeof r.meta?.html !== 'string' || !freshSince(r.meta?.fetched_at, since)) {
+    // a stored page that is not a recognized NAOB answer (e.g. a service page saved earlier) is no snapshot: fetched again
+    if (!r.rows.length || !recognized(r.meta?.html) || !freshSince(r.meta?.fetched_at, since)) {
       let html: string;
       try {
         const response = await fetch(url, init);
@@ -550,7 +553,9 @@ export function cachedNaobFetch(supabase: ReturnType<typeof createEnrichmentClie
       } catch (error) { throwIfSourceDeferred();
         throw new SourceCheckIncomplete(`NAOB page not read (${error instanceof Error ? error.message : String(error)})`.slice(0, 300));
       }
-      if (!html.trim() || !/<html|<!doctype|__NEXT_DATA__/i.test(html)) throw new SourceCheckIncomplete(`NAOB page not a NAOB page: ${url}`);
+      // C-1207-19 fix (review 10.12): saved only when recognized - an article, a listing with candidates or NAOB's normal
+      // "no hit"; a service / error page with HTTP 200 is technical and leaves the last good snapshot in place
+      if (!recognized(html)) throw new SourceCheckIncomplete(`NAOB answer not recognized as ${article ? 'an article' : 'a search listing'}: ${url}`);
       if (article) {
         const now = new Date().toISOString();
         const { error } = await supabase.from('naob_article_cache').upsert(
@@ -562,7 +567,7 @@ export function cachedNaobFetch(supabase: ReturnType<typeof createEnrichmentClie
         if (error) throw new Error(`NAOB_SEARCH_CACHE_SAVE_FAILED: ${error.message}`);
       }
       r = await read(kind, args, 'NAOB_PAGE_READ_FAILED', false);
-      if (!r.rows.length || typeof r.meta?.html !== 'string') throw new Error('NAOB_PAGE_READ_FAILED: not in the cache after the fetch');
+      if (!r.rows.length || !recognized(r.meta?.html)) throw new Error('NAOB_PAGE_READ_FAILED: not in the cache after the fetch');
     }
     recordRead(candidate.basisManifest!, r.entry);
     return new Response(r.meta.html, { status: 200 });
@@ -627,7 +632,7 @@ async function loadLexemeContextOrMark(
   }
 }
 
-async function loadLexemeContext(
+export async function loadLexemeContext(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
   missing: string[],
@@ -713,7 +718,8 @@ async function loadLexemeContext(
       const ownPresent = Object.values(own).some((v) => typeof v === 'string' && v.trim());
       if (!ownPresent && !(publications.length && !posBypass) && !candidate.lexinOwnEntries) {
         if (candidate.lexinRuOutcome?.outcome === 'source_unavailable') throw new SourceCheckIncomplete('Lexin_ru did not answer and decides the admission');
-        if (lexinRu && candidate.lexinRuEntry) { recordRead(candidate.basisManifest!, candidate.lexinRuEntry); candidate.lexinRuOutcome!.basis = true; }
+        // the recognized answer decides - a hint or a confirmed absence: either way it is the basis of this decision
+        if (candidate.lexinRuEntry) { recordRead(candidate.basisManifest!, candidate.lexinRuEntry); candidate.lexinRuOutcome!.basis = true; }
       }
       if (posBypass && !Object.values(own).some((v) => typeof v === 'string' && v.trim()) && !lexinRu) {
         throw new Error(`${message}; no-article path: ${blocker}; POS_SCOPED_SOURCE_MISSING`);
@@ -1075,7 +1081,8 @@ export async function lexinRuHintOf(supabase: ReturnType<typeof createEnrichment
     const read = cardReader(supabase, candidate);
     let r = await read('lexin_response', args, 'LEXIN_RU_READ_FAILED', false);
     const since = await jobStartedAtOf(supabase, candidate.jobId);
-    if (!r.rows.length || !freshSince(r.meta?.fetched_at, since)) {
+    // a stored answer that is not a recognized Lexin answer (e.g. an empty body saved earlier) is no snapshot: asked again
+    if (!r.rows.length || !lexinValue(r.meta?.response?.findwords) || !freshSince(r.meta?.fetched_at, since)) {
       const response = await sourceFetch(lexinUrl(LEXIN_FINDWORDS_URL, lemma, LEXIN_RU_LANG, false), {
         headers: { Accept: 'application/json, text/plain, */*', Origin: 'https://lexin.oslomet.no',
           Referer: 'https://lexin.oslomet.no/', 'Cache-Control': 'no-cache',
@@ -1083,17 +1090,19 @@ export async function lexinRuHintOf(supabase: ReturnType<typeof createEnrichment
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error(`LEXIN_RU_HTTP_${response.status}`);
-      const text = await response.text();
-      const value = !text || text.length < 5 || text === '[]' || text === '{}' ? null : JSON.parse(text);
+      // C-1207-19 fix (review 10.12): only a recognized Lexin answer is saved - sections with nodes, or a well-formed
+      // answer without sections (no_result); an empty body, broken JSON or an unknown structure is source_unavailable
+      const answer = lexinAnswer(await response.text());
+      if (!answer) throw new Error('LEXIN_RU_ANSWER_NOT_RECOGNIZED');
       const { error } = await supabase.rpc('d10_lexin_cache_put_v1', { p_query: lemma, p_lang: args.lang, p_include_eng: false,
-        p_response: { findwords: value } });
+        p_response: { findwords: answer.value } });
       if (error) throw new Error(`LEXIN_RU_CACHE_SAVE_FAILED: ${error.message}`);
       r = await read('lexin_response', args, 'LEXIN_RU_READ_FAILED', false);
-      if (!r.rows.length) throw new Error('LEXIN_RU_CACHE_SAVE_FAILED: not in the cache after the fetch');
+      if (!r.rows.length || !lexinValue(r.meta?.response?.findwords)) throw new Error('LEXIN_RU_CACHE_SAVE_FAILED: not in the cache after the fetch');
     }
     candidate.lexinRuEntry = r.entry;
-    const value = r.meta?.response?.findwords ?? null;
-    candidate.lexinRuHint = value ? russianHint(lexinNodes(value), lemma, cardPosForLexin(candidate.pos)) : null;
+    const known = lexinValue(r.meta?.response?.findwords)!;
+    candidate.lexinRuHint = known.kind === 'answer' ? russianHint(lexinNodes(known.value), lemma, cardPosForLexin(candidate.pos)) : null;
     candidate.lexinRuOutcome = { outcome: candidate.lexinRuHint ? 'received' : 'no_result',
       sha256: candidate.lexinRuHint ? await sha256Hex(candidate.lexinRuHint) : null, basis: false };
   } catch (error) { throwIfSourceDeferred();
