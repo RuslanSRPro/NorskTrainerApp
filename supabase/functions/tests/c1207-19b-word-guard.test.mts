@@ -213,3 +213,51 @@ test('Lexin_ru elsewhere: the outcome and the SHA of the hint actually passed; t
   }
   net = null;
 });
+
+// ---- review 10.12 (second): only the supported Lexin formats; a contradictory NAOB listing is never "empty"
+const R = await import('../ai-enrichment-worker/source-page-recognition.ts');
+
+test('Lexin answer: only the supported formats are recognized; [] and {"result":[]} alone are "empty"', () => {
+  assert.equal(R.lexinAnswer('[]')?.kind, 'empty');
+  assert.equal(R.lexinAnswer('{"result":[]}')?.kind, 'empty');
+  assert.equal(R.lexinAnswer(JSON.stringify(LEXIN_HIT))?.kind, 'answer');
+  for (const body of ['', '{', '{}', '"ok"', 'null', '{"data":[]}', '{"results":[]}', '{"result":[],"words":[]}', '[{}]', '[[]]',
+    '{"result":[[{}]]}', '{"result":[[{"id":1}]]}', '{"result":[[{"type":"E-lem","text":"lys"}]]}', '{"result":[{"id":1,"type":"E-lem"}]}',
+    '{"result":[[{"id":1,"type":"E-lem","text":5}]]}']) {
+    assert.equal(R.lexinAnswer(body), null, `not recognized: ${body}`);
+  }
+});
+
+test('Lexin_ru on the admission path: {"data":[]} and [{}] with HTTP 200 are a technical retry, never a refusal; the good answer stays', async () => {
+  for (const body of ['{"data":[]}', '[{}]', '{"result":[[{"id":1}]]}']) {
+    const { db, box } = lexinLoaderDb(LEXIN_HIT);
+    const c: any = { kind: 'lexeme', id: 'w1', lemma: 'lys', pos: 'noun', jobId: 'j1', verificationEvidence: noArticleEvidence };
+    net = async () => new Response(body, { status: 200 });
+    await assert.rejects(W.loadLexemeContext(db.client, c, ['translation_ua', 'translation_en']), (e: any) =>
+      /SOURCE_CHECK_INCOMPLETE/.test(String(e?.message)) && !/NO_ARTICLE_SOURCE_CONTEXT_MISSING/.test(String(e?.message)));
+    assert.equal(box.saves, 0, `${body}: nothing saved`);
+    assert.deepEqual(box.cached, LEXIN_HIT);
+    assert.equal(c.lexinRuOutcome.outcome, 'source_unavailable');
+  }
+  net = null;
+});
+
+test('NAOB search: «finnes ikke som oppslagsord» with «3 treff i artikler» and no readable candidate is not "empty": technical, the snapshot stays', () => {
+  const contradictory = '<!doctype html><p>lys finnes ikke som oppslagsord</p><p>3 treff i artikler</p>';
+  const headwordOnly = '<!doctype html><p>lys finnes ikke som oppslagsord</p>';
+  const zeroAndPositive = '<!doctype html><p>0 treff i artikler</p><p>2 treff i eksempler</p>';
+  assert.equal(R.naobSearchPage(contradictory), null);
+  assert.equal(R.naobSearchPage(headwordOnly), null, 'no headword alone does not exclude hits inside articles');
+  assert.equal(R.naobSearchPage(zeroAndPositive), null);
+  assert.equal(R.naobSearchPage(NO_HIT), 'empty');
+  assert.equal(R.naobSearchPage(LISTING), 'hits');
+});
+
+test('NAOB search, HTTP 200 with the contradictory listing over a good snapshot: SOURCE_CHECK_INCOMPLETE, nothing saved', async () => {
+  const { db, box } = naobDb('naob_search', { html: LISTING, fetched_at: OLD });
+  const c = word();
+  net = async () => new Response('<!doctype html><p>lys finnes ikke som oppslagsord</p><p>3 treff i artikler</p>', { status: 200 });
+  await assert.rejects(W.cachedNaobFetch(db.client, c)('https://naob.no/s%C3%B8k?q=lys'), /SOURCE_CHECK_INCOMPLETE/);
+  assert.equal(box.saves, 0); assert.equal(box.current!.html, LISTING); assert.equal(c.basisManifest.length, 0);
+  net = null;
+});
