@@ -4,6 +4,8 @@ import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { unitSpellings } from '../_shared/expression-variants.ts';
 // C-1201-07: approximate path of an expression without whole-unit confirmation
 import { UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';
+// C-1211-01: the approved context compared by content (a verdict read back from jsonb has its keys in another order)
+import { sameJson } from '../_shared/canonical-json.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
@@ -397,7 +399,7 @@ export function expressionEvidence(context: string, review: any, id: string,
   const proposal = review?.approved_proposal;
   if (source.basis !== 'expression' || source.expression_id !== id ||
       review?.status !== 'accepted' || review?.version !== QUALITY_VERSION ||
-      JSON.stringify(proposal?.context) !== JSON.stringify(source)) throw new Error('AI_EXPRESSION_REVIEW_REQUIRED');
+      !sameJson(proposal?.context, source)) throw new Error('AI_EXPRESSION_REVIEW_REQUIRED');
   if ('translation' in content) {
     const field = content.language_code === 'uk' ? 'translation_ua' : 'translation_en';
     if (!proposal.missing?.includes(field) || !Array.isArray(proposal.answer?.[field]) ||

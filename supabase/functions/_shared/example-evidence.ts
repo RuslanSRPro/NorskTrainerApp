@@ -1,3 +1,5 @@
+// C-1211-01: the approved context compared by content (a verdict read back from jsonb has its keys in another order)
+import { sameJson } from './canonical-json.ts';
 export const EXAMPLE_EVIDENCE_VERSION = 'd10_example_evidence_v1';
 export function linguisticText(value: unknown): value is string {
   return typeof value === 'string' && /\p{L}/u.test(value) &&
@@ -41,7 +43,7 @@ export function createAiExampleBinding(context:string,review:any,identity:{lexem
   const source=JSON.parse(context),proposal=review?.approved_proposal;
   if(review?.version!=='d10_ai_pos_sense_v3'||review?.status!=='accepted'||!['gemini','openai'].includes(review?.provider)||
     !linguisticText(review.model)||!linguisticText(review.reason)||!Number.isFinite(Date.parse(review.reviewed_at))||
-    JSON.stringify(proposal?.context)!==JSON.stringify(source)||!Array.isArray(proposal?.missing)||!proposal.missing.includes('example')||
+    !sameJson(proposal?.context,source)||!Array.isArray(proposal?.missing)||!proposal.missing.includes('example')||
     !linguisticText(identity.exampleNb)||!linguisticText(identity.translationUk)||
     !linguisticText(proposal?.answer?.example_nb)||proposal.answer.example_nb.trim()!==identity.exampleNb.trim()||
     !linguisticText(proposal?.answer?.example_translation_ua)||proposal.answer.example_translation_ua.trim()!==identity.translationUk.trim()||

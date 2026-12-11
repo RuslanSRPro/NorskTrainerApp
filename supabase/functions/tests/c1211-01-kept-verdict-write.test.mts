@@ -1,0 +1,197 @@
+// C-1211-01: a kept (approved) G7 verdict of an expression whose publication failed.
+//  - The verdict is read back from the continuation table (jsonb: PostgreSQL keeps the keys in its own order); its
+//    approved context is compared by content, so the order of the keys never refuses it (sette på glid 10.12:
+//    G7_KEEP_WRITE_FAILED: AI_EXPRESSION_REVIEW_REQUIRED with the same context).
+//  - A failed publication ends the item in this call: never a new generation in the same call. A technical failure is
+//    a deferral and the verdict is given back with our token and published in the next call WITHOUT a model call; a
+//    basis change closes the verdict (superseded); any other failure is the item's own error.
+// The in-memory store below is the one of c1207-20 with one change: what it keeps passes through jsonb() first.
+// Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1211-01-kept-verdict-write.test.mts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';
+
+let model: ((body: any) => Promise<Response>) | null = null;
+(globalThis as any).fetch = async (_u: any, init: any) => model ? model(JSON.parse(String(init?.body))) : Promise.reject(new Error('network call is forbidden'));
+(globalThis as any).Deno.env.get = (k: string) => ({ OPENAI_API_KEY: 'test-key', GEMINI_API_KEY: 'test-key' } as Record<string, string>)[k];
+const W = await import('../ai-enrichment-worker/index.ts');
+const { continuationStore, canonicalJson, sha256Hex } = await import('../ai-enrichment-worker/review-continuation.ts');
+const { isResidueRetryable } = await import('../_shared/d10-enrichment-residue-policy.ts');
+
+// jsonb as PostgreSQL stores it: object keys shorter first, then by their bytes; arrays keep their order
+function jsonb(v: any): any {
+  if (Array.isArray(v)) return v.map(jsonb);
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+    return Object.fromEntries(keys.map((k) => [k, jsonb(v[k])]));
+  }
+  return v;
+}
+
+const TEXT = 'komme på avveie (i religiøs henseende); avvike fra den rette tro; jf. fare vill';
+const oldContext = { basis: 'expression', definitions: [TEXT], sources: [{ provider: 'NAOB', slug: 'fare_1', anchor_id: '58063553', via: 'reference' }] };
+const oldEvidence = { review: { reviewed_at: '2026-12-07T20:12:00.000Z', approved_proposal: { context: oldContext, answer: {} } } };
+const today = JSON.stringify({ basis: 'expression', expression_id: 'e1', lemma: 'fare feil', pos: 'expression', definitions: [TEXT],
+  examples: [], sources: [{ provider: 'NAOB', slug: 'fare_2', anchor_id: '58063553', via: 'reference' }], translation_constraints: [] });
+const row = (lang: string, t: string) => ({ id: `r-${lang}`, language_code: lang, translation: t, source: 'ai_fallback',
+  translation_type: 'expression_primary', translation_rank: 1, enrichment_evidence: oldEvidence, updated_at: '2026-12-07T20:12:05Z' });
+const EX_NB = 'Han for feil i troen og forlot menigheten.', EX_UK = 'Він відступив від істинної віри й покинув громаду.';
+const exampleRow = { id: 'x1', updated_at: '2026-12-07T20:12:05Z', example_text: EX_NB, translation_uk: EX_UK,
+  enrichment_evidence: { example_highlights: { version: 1, nb: { text: EX_NB, fragments: ['for feil'] }, uk: { text: EX_UK, fragments: ['відступив від істинної віри'] } } } };
+const verb = { headword: 'fare', pos_bases: ['verb'], anchors: ['58063553'], definitions: [] };
+const facts = { 'old|fare_1|2026-12-07T20:12:00.000Z': { identity: verb, sha: '93d6c289def5' },
+  'cur|fare_2': { identity: verb, sha: 'd6ec2a745ac0', native_anchors: ['58063553'] } };
+
+// ---- an in-memory model of the continuation functions (incl. "opening supersedes another identity of the same card")
+function store() {
+  const rows: any[] = []; const now = () => Date.now();
+  const live = (r: any) => r.status === 'open' || r.status === 'reviewed';
+  const free = (r: any, t: string) => !r.claimed_until || r.claimed_until <= now() || r.claim_token === t;
+  const view = (r: any, claimed: boolean) => ({ ...r, review_decision: null, claimed });
+  const rpc = async (name: string, a: any): Promise<{ data: any; error: any }> => {
+    const byId = () => rows.find(r => r.id === a.p_id);
+    switch (name) {
+      case 'd10_ai_review_continuation_find_v1': {
+        const r = rows.filter(r => r.prefix_key === a.p_prefix_key && live(r)).at(-1);
+        return { data: r ? view(r, !!r.claimed_until && r.claimed_until > now()) : null, error: null };
+      }
+      case 'd10_ai_review_continuation_claim_v1': { const r = byId();
+        if (!r || !live(r) || !free(r, a.p_token)) return { data: false, error: null };
+        r.claim_token = a.p_token; r.claimed_until = now() + a.p_ttl_s * 1000; return { data: true, error: null }; }
+      case 'd10_ai_review_continuation_open_v1': {
+        for (const o of rows) if (o.job_id === a.p_row.job_id && o.entity_id === a.p_row.entity_id && o.path === a.p_row.path &&
+          o.prefix_key !== a.p_row.prefix_key && live(o) && free(o, a.p_token)) { o.status = 'superseded'; o.claim_token = null; o.claimed_until = null; }
+        let r = rows.find(r => r.continuation_key === a.p_row.continuation_key);
+        if (!r) { r = { id: `row${rows.length}`, status: 'open', timeout_count: 0, review_evidence: null, ...jsonb(a.p_row) }; rows.push(r); }
+        const ok = live(r) && free(r, a.p_token);
+        if (ok) { r.claim_token = a.p_token; r.claimed_until = now() + a.p_ttl_s * 1000; }
+        return { data: view(r, ok), error: null };
+      }
+      case 'd10_ai_review_continuation_reviewed_v1': { const r = byId();
+        if (!r || !live(r) || r.claim_token !== a.p_token) return { data: false, error: null };
+        r.status = 'reviewed'; r.review_evidence = jsonb(a.p_evidence); return { data: true, error: null }; }
+      case 'd10_ai_review_continuation_release_v1': { const r = byId();
+        if (!r || !live(r) || r.claim_token !== a.p_token) return { data: -1, error: null };
+        r.claim_token = null; r.claimed_until = null; if (a.p_timed_out) r.timeout_count++; return { data: r.timeout_count, error: null }; }
+      case 'd10_ai_review_continuation_refused_v1': { const r = byId();
+        if (!r || !live(r) || r.claim_token !== a.p_token) return { data: false, error: null };
+        r.status = 'closed'; r.refusal_code = a.p_code; r.review_evidence = a.p_evidence; r.claim_token = null; r.claimed_until = null;
+        return { data: true, error: null }; }
+      case 'd10_ai_review_continuation_close_v1': { const r = byId();
+        if (!r || !live(r)) return { data: false, error: null };
+        r.status = a.p_status; r.close_note = a.p_note; r.claim_token = null; r.claimed_until = null; return { data: true, error: null }; }
+      case 'd10_ai_review_continuation_refusal_v1': {
+        const r = rows.filter(r => r.prefix_key === a.p_prefix_key && r.proposal_sha === a.p_proposal_sha && r.refusal_code).at(-1);
+        return { data: r ? { id: r.id, status: r.status, proposal_sha: r.proposal_sha, refusal_code: r.refusal_code, review_evidence: r.review_evidence } : null, error: null };
+      }
+      case 'd10_ai_review_continuation_confirm_v1': { const r = byId();
+        return { data: !!r && r.status === 'reviewed' && r.claim_token === a.p_token && r.context_sha === a.p_context_sha, error: null }; }
+      case 'd10_ai_review_continuation_supersede_stale_v1': return { data: 0, error: null };
+      case 'd10_ai_review_refused_translations_v1': return { data: [], error: null };
+    }
+    return { data: null, error: { message: 'unknown ' + name } };
+  };
+  return { rows, rpc };
+}
+
+function client(db: ReturnType<typeof store>, published: any[], publish: (args: any) => { data: any; error: any }) {
+  const q = (table: string) => {
+    const b: any = { select: () => b, eq: () => b, in: () => b, limit: () => b, order: () => b, is: () => b, not: () => b,
+      then: (res: any) => res({ data: table === 'entity_translations' ? [row('uk', 'відступити від істинної віри'), row('en', 'stray from the true faith')]
+        : table === 'entity_examples' ? [exampleRow] : [], error: null }) };
+    for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => { throw new Error(`direct write to ${table}`); };
+    return b;
+  };
+  return { from: q, rpc: async (name: string, args: any) => {
+    if (name === 'd10_naob_basis_identity_v1') return { data: facts, error: null };
+    if (name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content') return basisReadFromTables(q, args);   // C-1207-19 stage B
+    if (name === 'd10_basis_read_v1') return { data: { rows: args.p_kind === 'expression_row' ? [{ id: 'e1', lemma: 'fare feil',
+      raw_sources: {}, verification_evidence: {} }] : args.p_kind === 'card_content' ? [{ translations: [], examples: [] }] : [], fp: 'fp-' + args.p_kind }, error: null };
+    if (name === 'd10_publish_expression_guarded_v1') { published.push(args); return publish(args); }
+    if (name.startsWith('d10_ai_review_')) return db.rpc(name, args);
+    return { data: null, error: null };
+  } } as any;
+}
+
+const yes = { index: 0, sense_ref: '', uk_supported: true, uk_well_formed: true, en_supported: true, same_sense: true, reason: '' };
+const verdict = (exampleOk: boolean) => ({ ref: 0, lemma: 'fare feil', meaning_uk: true, meaning_en: true, natural_uk: true,
+  example_sense: exampleOk, example_translation: exampleOk, target_realized: true, form_supported: true, highlights: true,
+  highlights_nb: true, highlights_uk: true, reason: exampleOk ? '' : 'the example shows another sense',
+  translation_reason: '', example_reason: exampleOk ? '' : 'the example shows another sense', uk_scope_supported: true,
+  en_scope_supported: true, uk_well_formed: true, same_selected_sense: true, quality_reason: '', translation_pairs: [yes] });
+const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'completed', usage: {},
+  output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
+
+const ok = () => ({ data: { ok: true }, error: null });
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }) {
+  const published: any[] = []; let calls = 0;
+  const sb = client(db, published, publish);
+  const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
+    diagnoseOnly: false, selectedContext: today };
+  const clone: any = { ...c };
+  await W.loadExpressionContext(sb, clone);
+  c.basisManifest = clone.basisManifest;
+  c.basisSha = await sha256Hex(canonicalJson(JSON.parse(clone.selectedContext)));
+  model = async () => { calls++; return answer([verdict(true)]); };
+  const errors: any[] = []; const processed: any[] = [];
+  try {
+    await W.reviewExistingTranslations(sb, [{ candidate: c, missing: ['translation_ua', 'translation_en', 'example'], needsReview: [],
+      existingEnglishTranslation: null }] as any, processed, errors,
+      { store: continuationStore(db.rpc), claimToken: 'tok-' + Math.random(), deadlineAt: Date.now() + 60000, dryRun: false });
+  } finally { model = null; }
+  return { c, errors, processed, published, calls };
+}
+const failure = (message: string) => () => ({ data: null, error: { message } });
+const text = (errors: any[]) => JSON.stringify(errors).slice(0, 600);
+
+test('the store really reorders: a verdict read back has another key order than the context the worker built', async () => {
+  const db = store();
+  const r = await g7Call(db, failure('connection reset by peer'));
+  const row = db.rows.find((x) => x.status === 'reviewed');
+  assert.ok(row, JSON.stringify(db.rows.map((x) => x.status)));
+  const back = row.review_evidence.approved_proposal.context;
+  assert.notEqual(JSON.stringify(back), r.c.selectedContext, 'key order differs');
+  assert.equal(canonicalJson(back), canonicalJson(JSON.parse(r.c.selectedContext)), 'content is the same');
+});
+
+test('call 1 fails for a technical reason, call 2 publishes the same proposal: zero extra model calls', async () => {
+  const db = store();
+  const first = await g7Call(db, failure('connection reset by peer'));
+  assert.equal(first.calls, 1, 'one review in call 1: ' + text(first.errors));
+  assert.equal(first.published.length, 1, 'the publication was tried once');
+  assert.equal(first.c.reviewDeferred, true, 'the item left the call: no new generation of it here');
+  assert.ok(first.errors.some((e) => /^AI_REVIEW_DEFERRED: error/.test(String(e.error))), text(first.errors));
+  assert.ok(!first.errors.some((e) => /G7_KEEP_WRITE_FAILED/.test(String(e.error))), text(first.errors));
+  assert.equal(isResidueRetryable(200, { errors: first.errors }), true, 'retried');
+  const row = db.rows.find((x) => x.status === 'reviewed');
+  assert.ok(row && row.claim_token === null && row.claimed_until === null, 'the verdict kept and given back with our token');
+  const proposalSha = row.proposal_sha;
+
+  const second = await g7Call(db, ok);
+  assert.equal(second.calls, 0, 'no model call in call 2');
+  assert.equal(second.published.length, 1, text(second.errors));
+  assert.equal(second.published[0].p_continuation?.id, row.id, 'published from the same continuation');
+  assert.equal(db.rows.find((x) => x.id === row.id).proposal_sha, proposalSha, 'the same proposal');
+  assert.ok(!second.errors.some((e) => /G7_KEEP_WRITE_FAILED|AI_EXPRESSION_REVIEW_REQUIRED/.test(String(e.error))), text(second.errors));
+  assert.ok(second.processed.some((p) => p.kept_existing_translation), 'written as kept');
+});
+
+test('a basis change at the publication: the verdict is superseded, the item leaves the call, no extra model call', async () => {
+  const db = store();
+  const r = await g7Call(db, failure('AI_BASIS_CHANGED: word_row'));
+  assert.equal(r.calls, 1);
+  assert.equal(r.c.reviewDeferred, true);
+  assert.ok(r.errors.some((e) => /AI_REVIEW_DEFERRED: budget/.test(String(e.error))), text(r.errors));
+  assert.ok(db.rows.some((x) => x.status === 'superseded'), JSON.stringify(db.rows.map((x) => x.status)));
+  assert.ok(!db.rows.some((x) => x.status === 'reviewed'), 'no verdict left to reuse');
+});
+
+test('any other failure: the item\'s own error, it leaves the call, the verdict given back with our token', async () => {
+  const db = store();
+  const r = await g7Call(db, failure('new row violates check constraint "x"'));
+  assert.equal(r.calls, 1);
+  assert.equal(r.c.reviewDeferred, true, 'no new generation in this call');
+  assert.ok(r.errors.some((e) => /^G7_KEEP_WRITE_FAILED: /.test(String(e.error))), text(r.errors));
+  const row = db.rows.find((x) => x.status === 'reviewed');
+  assert.ok(row && row.claim_token === null, 'given back, not closed');
+});

@@ -1,3 +1,5 @@
+// C-1211-01: the approved context compared by content (a verdict read back from jsonb has its keys in another order)
+import { sameJson } from './canonical-json.ts';
 export const AI_BINDING_VERSION = 'd10_ai_review_binding_v1';
 export const AI_QUALITY_VERSION = 'd10_ai_pos_sense_v3';
 // D10 11.11.2026 (agreed): a word's retry is reviewed by OpenAI (gpt-6-luna), the first attempt by Gemini.
@@ -48,7 +50,7 @@ function reviewChecks(review: any, proposal: any, source: any, field: string, va
     ['REVIEW_MODEL_EMPTY', () => !nonempty(review.model)],
     ['REVIEW_REASON_EMPTY', () => !nonempty(review.reason)],
     ['REVIEWED_AT_INVALID', () => !nonempty(review.reviewed_at) || !Number.isFinite(Date.parse(review.reviewed_at))],
-    ['CONTEXT_CHANGED_AFTER_REVIEW', () => JSON.stringify(proposal?.context) !== JSON.stringify(source)],
+    ['CONTEXT_CHANGED_AFTER_REVIEW', () => !sameJson(proposal?.context, source)],
     ['FIELD_NOT_REVIEWED', () => !Array.isArray(proposal?.missing) || !proposal.missing.includes(field)],
     ['PROPOSED_VALUES_INVALID', () => !proposedValues(values)],
     ['VALUE_NOT_IN_REVIEWED_PROPOSAL', () => !(values as string[]).some((x) => x.trim() === identity.value.trim())],

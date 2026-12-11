@@ -19,7 +19,8 @@ import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
-import { expressionReviewRisk, reviewDeferral, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
+import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';   // C-1211-01
+import { expressionReviewRisk, reviewDeferral, deferredDecision, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
@@ -492,6 +493,12 @@ function isSourceReadFailure(error: unknown): boolean {
   const name = error instanceof Error ? error.name : '';
   return /^(SELECTED_ARTICLE_HTTP_|ORDBOKENE_ARTICLE_|WORD_BASIS_READ_FAILED|NAOB_BINDING_READ_FAILED|SIBLING_READ_FAILED|SOURCE_CHECK_INCOMPLETE)/.test(text) ||
     name === 'TypeError' || name === 'AbortError' || name === 'TimeoutError';
+}
+// C-1211-01: a technical failure of a publication (transport, timeout, 5xx, a database that did not answer) - retried
+function technicalWriteFailure(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'TypeError' || name === 'AbortError' || name === 'TimeoutError') return true;
+  return isResidueRetryable(200, { error: error instanceof Error ? error.message : String(error ?? '') });
 }
 class SourceCheckIncomplete extends Error {
   constructor(message: string) { super(`SOURCE_CHECK_INCOMPLETE: ${message}`); this.name = 'SourceCheckIncomplete'; }
@@ -3547,6 +3554,19 @@ export async function reviewExistingTranslations(
       else await ctx.store.release(k.row.id, ctx.claimToken, false);
     } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 continuation close failed', eligible[ref].p.candidate.id, String(e)); }
   };
+  // C-1211-01 (sette på glid 10.12: the kept verdict was not written and the same call generated and published other
+  // translations in its place): a failed publication of a kept G7 verdict ends the item in this call - never a new
+  // generation here. A technical failure is a deferral (retried) and the verdict is given back with our token for the
+  // next call; any other failure is the item's own error (the verdict is given back with our token as well). A basis
+  // change is not handled here: the confirmation and the guarded publication close the verdict (superseded) above.
+  const keepFailed = async (ref: number, c: EntityCandidate, failure: unknown, text: string) => {
+    errors.push(technicalWriteFailure(failure)
+      ? deferredItemError(c, deferredDecision('error', 'the publication of the kept verdict failed for a technical reason - ' +
+        `nothing written, the verdict is reused in the next call: ${text.slice(0, 300)}`))
+      : { id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${text}` });
+    await finishG7(ref, false);
+    g7Out.add(ref); c.reviewDeferred = true; c.qualityReview = undefined; c.qualityDiagnostic = undefined;
+  };
   for (let ref = 0; ref < eligible.length; ref++) {
     const { p, old, answer, reviewed } = eligible[ref];
     const c = p.candidate;
@@ -3589,7 +3609,12 @@ export async function reviewExistingTranslations(
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
           p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; c.publishContinuation = null; });
         processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
-        await finishG7(ref, !entry.write_errors);   // C-1207-08
+        if (entry.write_errors) {   // C-1211-01: nothing was published (a word's card unchanged) - the item leaves this call
+          const text = (entry.write_errors as string[]).join('; ');
+          await keepFailed(ref, c, new Error(text), text);
+          continue;
+        }
+        await finishG7(ref, true);   // C-1207-08
         p.missing = p.missing.filter((f) => !reviewed.includes(f));
         // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)
         if (p.missing.includes('example')) {
@@ -3607,8 +3632,8 @@ export async function reviewExistingTranslations(
           c.qualityReview = undefined; c.qualityDiagnostic = undefined;
           continue;
         }
-        errors.push({ id: c.id, lemma: c.lemma, error: `G7_KEEP_WRITE_FAILED: ${safeStringify(e)}` });
-        await finishG7(ref, false);   // C-1207-08: the kept verdict is reused in the next call
+        await keepFailed(ref, c, e, safeStringify(e));   // C-1207-08 / C-1211-01: no new generation in this call
+        continue;
       }
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
