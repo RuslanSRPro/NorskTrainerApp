@@ -1,3 +1,4 @@
+import { completeHomonymAnswer } from './homonym-answer.ts';
 import { linguisticText, pairLexinExample, lexinExampleEvidence } from '../_shared/example-evidence.ts';
 // C-1123-47: an unchanged sentence keeps its AI translation when the examples are rewritten
 import { carryLexinAiTranslations } from '../_shared/lexin-ai-translation-carry.ts';
@@ -9,7 +10,8 @@ import { parseLexinMorphology, cardFormWords, lexinEntryFitsCard } from '../_sha
 import { lexinCardForms } from '../_shared/d10-lexin-card-forms.ts';
 // C-1117-34: Lexin expressions inside an entry paired with their own translations
 import { pairLexinIdioms } from '../_shared/lexin-idiom-pairs.ts';
-import { selectR9Entries, type R9Entry } from '../_shared/d10-lexin-r9.ts';
+import { assignLexinEntries, cardLexinPlan, type SenseCard, type SenseEntry } from '../_shared/d10-lexin-sense.ts';   // C-1211-02 (replaces selectR9Entries here)
+import { articleExplanations } from '../_shared/d10-homograph-cards.ts';
 import { cleanTranslationSenseGroups, cleanTranslationText } from '../_shared/lexin-translation-text.ts';
 import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
@@ -203,6 +205,21 @@ async function fetchLexin(query: string, lang: string = LEXIN_UK_LANG, includeEn
   return { ok: true, data: JSON.parse(text), url };
 }
 
+// C-1211-02: the own explanations of the card's active bm Ordbøkene articles (the morphology bindings, the cached
+// article JSON). null when the bindings or an article could not be read - the sense of this card is then unknown.
+async function cardExplanations(supabase: any, lexemeId: string): Promise<string[] | null> {
+  const bindings = await supabase.rpc('d10_basis_read_v1', { p_kind: 'morph_bindings', p_args: { lexeme_id: lexemeId } });
+  if (bindings.error) return null;
+  const ids = ((bindings.data?.rows ?? []) as any[]).filter((r) => r.dictionary_code === 'bm').map((r) => Number(r.article_id))
+    .filter((n) => Number.isInteger(n));
+  if (ids.length === 0) return null;
+  const { data, error } = await supabase.from('ordbokene_article_cache').select('article_id,payload')
+    .eq('dictionary_code', 'bm').in('article_id', ids);
+  if (error || (data ?? []).length !== new Set(ids).size) return null;
+  const articles = (data as any[]).map((a) => articleExplanations(a.payload?.body?.definitions));
+  return articles.every((definitions) => definitions.length > 0) ? articles.flat() : null;
+}
+
 serve(async (req) => {
   try {
     if (req.method === 'OPTIONS') return jsonResponse({ ok: true });
@@ -388,10 +405,13 @@ serve(async (req) => {
         p_query: queryWord, p_lang: LEXIN_UK_LANG, p_include_eng: true, p_fresh_since: freshSince,
       });
       if (cacheError) console.warn('lexin-enrichment-worker: Lexin cache read failed', queryWord, cacheError.message);
-      else if (cached) lexin = { ok: true, data: cached, url: lexinUrl(LEXIN_BASE_URL, queryWord, LEXIN_UK_LANG, true), cached: true };
+      else if (cached && (!homographCardForms || completeHomonymAnswer(cached))) lexin = { ok: true, data: cached, url: lexinUrl(LEXIN_BASE_URL, queryWord, LEXIN_UK_LANG, true), cached: true };
     }
     if (!lexin) {
       lexin = await fetchLexin(queryWord);
+      if (homographCardForms && !completeHomonymAnswer(lexin.data)) {
+        return jsonResponse({ ok: false, stage: 'lexin_r9_source_read', error: 'SOURCE_CHECK_INCOMPLETE' }, 503);
+      }
       if (lexin.ok && lexin.data) {
         const { error: putError } = await supabase.rpc('d10_lexin_cache_put_v1', {
           p_query: queryWord, p_lang: LEXIN_UK_LANG, p_include_eng: true, p_response: lexin.data,
@@ -464,40 +484,56 @@ serve(async (req) => {
     let r9Allowed: Set<number> | null = null;
     let r9Info: Record<string, unknown> | undefined;
     let entriesSkippedR9 = 0;
+    // C-1211-02: the stale Lexin rows of this card are cleaned up only after a complete decision; an entry held as
+    // ambiguous / insufficient keeps its rows here and the cleanup of this card is skipped in this pass
+    let r9CleanupAllowed = true;
     if (homographCardForms && lexemeId && !expressionId) {
-      const { data: siblingRows, error: siblingRowsError } = await supabase
-        .from('lexemes').select('id').eq('lemma', lemma).eq('pos', explicitPos).neq('id', lexemeId).limit(5);
+      const { data: siblingRows, error: siblingRowsError, count: siblingCount } = await supabase
+        .from('lexemes').select('id', { count: 'exact' }).eq('lemma', lemma).eq('pos', explicitPos).neq('id', lexemeId);
       if (siblingRowsError) {
         return jsonResponse({ ok: false, stage: 'load_r9_siblings', error: safeStringify(siblingRowsError) }, 500);
       }
-      const siblingForms: Set<string>[] = [];
+      if (!siblingRows?.length || siblingRows.length !== siblingCount) {
+        return jsonResponse({ ok: false, stage: 'load_r9_siblings', error: 'Incomplete homonym group' }, 503);
+      }
+      // C-1211-02: every homonym card of this lemma + POS with its forms and its own article explanations (an article
+      // that could not be read -> null: an entry that needs the sense of that card is "insufficient", never guessed)
+      const senseCards: SenseCard[] = [{ id: lexemeId, forms: homographCardForms, explanations: await cardExplanations(supabase, lexemeId) }];
       for (const sibling of (siblingRows ?? []) as any[]) {
         const { data: values, error: valuesError } = await lexinCardForms(supabase, sibling.id, freshSince);
         if (valuesError) {
           return jsonResponse({ ok: false, stage: 'load_r9_sibling_forms', error: safeStringify(valuesError) }, 500);
         }
-        siblingForms.push(cardFormWords((values as string[] | null) ?? []));
+        senseCards.push({ id: String(sibling.id), forms: cardFormWords((values as string[] | null) ?? []),
+          explanations: await cardExplanations(supabase, String(sibling.id)) });
       }
-      const candidates: R9Entry[] = [];
+      const senseEntries: SenseEntry[] = [];
       for (const [entryId, bucket] of entryBuckets) {
         // C-1116-15: "~" (Lexin service mark) removed for the comparison only
         const lemOk = entriesOfType(bucket, 'E-lem', 'N-lem').some((e) => lexinLemmaKey(e.text) === lexinLemmaKey(normalizedLemma));
         const cat = entriesOfType(bucket, 'E-kat', 'N-kat', 'B-kat').find((e) => e.text?.trim())?.text ?? null;
+        if (lemOk && !normalizePos(cat)) {
+          return jsonResponse({ ok: false, stage: 'lexin_r9_entry_pos', error: 'SOURCE_CHECK_INCOMPLETE' }, 503);
+        }
         if (!lemOk || normalizePos(cat) !== requestedPos) continue;
-        // C-1117-14: new-format entries carry their inflection in N-mor (as N-lem / N-kat / N-def)
-        candidates.push({ id: entryId, forms: parseLexinMorphology(
-          entriesOfType(bucket, 'E-mor', 'N-mor').map((e) => String(e.text ?? '')).join(' ')) });
+        senseEntries.push({ id: entryId,
+          // C-1117-14: new-format entries carry their inflection in N-mor (as N-lem / N-kat / N-def)
+          forms: parseLexinMorphology(entriesOfType(bucket, 'E-mor', 'N-mor').map((e) => String(e.text ?? '')).join(' ')),
+          definition: entriesOfType(bucket, 'E-def', 'N-def').map((e) => String(e.text ?? '')).join(' ; '),
+          examples: entriesOfType(bucket, 'E-eks', 'N-eks', 'E-idi', 'N-idi').map((e) => String(e.text ?? '')).join(' ; ') });
       }
-      const selection = selectR9Entries(candidates, homographCardForms, siblingForms);
-      r9Info = { status: selection.status, review: selection.review, entries: selection.detail };
-      if (selection.allowed) r9Allowed = new Set(selection.allowed);
+      const decisions = assignLexinEntries(normalizedLemma, senseEntries, senseCards);
+      const plan = cardLexinPlan(decisions, lexemeId);
+      r9Allowed = plan.allowed;
+      r9CleanupAllowed = senseEntries.length > 0 && plan.cleanup;
+      r9Info = { status: 'sense_v1', review: plan.review, held: plan.held, decisions };
       if (!dryRun) {
-        const { error: markError } = selection.review
+        const { error: markError } = plan.review
           ? await supabase.rpc('d10_record_lexin_r9_review_v1', {
-              p_lexeme_id: lexemeId, p_reason: selection.review,
-              p_detail: { entries: selection.detail, card_forms: [...homographCardForms] } })
+              p_lexeme_id: lexemeId, p_reason: plan.review,
+              p_detail: { decisions, held: plan.held, card_forms: [...homographCardForms] } })
           : await supabase.rpc('d10_clear_lexin_r9_review_v1', { p_lexeme_id: lexemeId });
-        if (markError) r9Info.mark_error = safeStringify(markError);
+        if (markError) return jsonResponse({ ok: false, stage: 'save_r9_review', error: safeStringify(markError) }, 500);
       }
     }
 
@@ -569,7 +605,8 @@ serve(async (req) => {
           posBlocked = true;
         }
 
-        if (!posBlocked && homographCardForms) {
+        // C-1211-02: on a homonym card the decision for the whole group (r9Allowed) replaces the per-card form check
+        if (!posBlocked && homographCardForms && !r9Allowed) {
           const lexinForms = parseLexinMorphology(
             entriesOfType(bucket, 'E-mor', 'N-mor').map((e) => String(e.text ?? '')).join(' '), // C-1117-14
           );
@@ -841,7 +878,7 @@ serve(async (req) => {
     // Russian response (no examples, no definitions). A dictionary en row
     // removes "≈" for en and AI no longer translates en for this card.
     let ruFallback: Record<string, unknown> = { used: false };
-    if (lemMatches === 0 && idiomMatches === 0) {
+    if (!r9Allowed && lemMatches === 0 && idiomMatches === 0) {
       await loadRu();
       const ruRows = ruData ? englishFallback(lexinNodes(ruData), normalizedLemma, requestedPos,
         { cardForms: homographCardForms, allowUnknownPos }) : [];
@@ -1027,7 +1064,9 @@ serve(async (req) => {
       selectColumns: string,
       keyOf: (row: any) => string,
     ) {
-      if (results[table]?.errors?.length) return;
+      if (Object.values(results).some((result) => result.errors.length > 0)) return;
+      // C-1211-02: an entry held as ambiguous / insufficient keeps its rows - no cleanup of this card in this pass
+      if (!r9CleanupAllowed) { (results[table] as any).cleanup_skipped = 'lexin_r9_entry_held'; return; }
 
       let query = supabase.from(table).select(`id,${selectColumns}`).eq('source', LEXIN_SOURCE);
       query = lexemeId ? query.eq('lexeme_id', lexemeId) : query.is('lexeme_id', null);

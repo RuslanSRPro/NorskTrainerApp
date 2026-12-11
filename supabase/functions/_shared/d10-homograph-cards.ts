@@ -87,6 +87,14 @@ function collectExplanations(node: unknown, defs: string[], refs: number[]): voi
   if (x.definitions) collectExplanations(x.definitions, defs, refs);
 }
 
+// C-1211-02: the own explanations of an article (body.definitions; sub-articles excluded, $ references written out, an
+// explanation that is only a reference not counted) - the same reading as parseHomographArticle, for the Lexin sense match
+export function articleExplanations(definitions: unknown): string[] {
+  const defs: string[] = []; const refs: number[] = [];
+  collectExplanations(definitions, defs, refs);
+  return defs;
+}
+
 export function sameMeaningAsMain(candidate: ParsedArticle, mains: ParsedArticle[]): boolean {
   const mainIds = new Set(mains.map((m) => m.articleId));
   const mainDefs = new Set(mains.flatMap((m) => m.definitions ?? []));
