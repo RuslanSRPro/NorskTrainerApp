@@ -3378,7 +3378,8 @@ export async function reviewExistingTranslations(
         ...(example ? { kept_example: true, example_nb: example.example_nb, example_translation_ua: example.example_translation_ua,
           example_highlights_nb: example.example_highlights_nb, example_highlights_uk: example.example_highlights_uk } : {}) } });
     } catch (e) { throwIfSourceDeferred();
-      errors.push({ id: c.id, lemma: c.lemma, error: `G7: ${safeStringify(e)}` });
+      c.reviewDeferred = true;
+      errors.push(deferredItemError(c, deferredDecision('error', `G7 preparation failed: ${safeStringify(e)}`)));
     }
   }
   if (examplesToReview.length) {
@@ -3530,8 +3531,19 @@ export async function reviewExistingTranslations(
       }
     }
   } catch (e) { throwIfSourceDeferred();
-    // the review itself failed: nothing is decided about the old translation, generation goes on as before
-    errors.push({ error: `G7_REVIEW_FAILED: ${safeStringify(e)}` });
+    // C-1212-01: a failed review is not a semantic refusal. Only this review's
+    // items wait; unrelated pending items continue through the caller normally.
+    for (const [ref, x] of eligible.entries()) {
+      const c = x.p.candidate;
+      c.reviewDeferred = true;
+      c.qualityReview = undefined; c.qualityDiagnostic = undefined;
+      errors.push(deferredItemError(c, deferredDecision('error', `G7 review failed: ${safeStringify(e)}`)));
+      const kept = g7Kept.get(ref);
+      if (kept) {
+        try { await ctx.store.release(kept.row.id, ctx.claimToken, false); }
+        catch (releaseError) { console.warn('G7 claim release failed', c.id, String(releaseError)); }
+      }
+    }
     return;
   }
   // C-1207-08: keep / close the continuation; a deferred card leaves this call (no regeneration, nothing written)

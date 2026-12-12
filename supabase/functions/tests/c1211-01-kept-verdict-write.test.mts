@@ -123,7 +123,7 @@ const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'comp
   output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
 
 const ok = () => ({ data: { ok: true }, error: null });
-async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }) {
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false) {
   const published: any[] = []; let calls = 0;
   const sb = client(db, published, publish);
   const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
@@ -132,6 +132,11 @@ async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { da
   await W.loadExpressionContext(sb, clone);
   c.basisManifest = clone.basisManifest;
   c.basisSha = await sha256Hex(canonicalJson(JSON.parse(clone.selectedContext)));
+  if (preparationFails) {
+    const rpc = sb.rpc;
+    sb.rpc = async (name: string, args: any) => name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content'
+      ? { data: null, error: { message: 'injected source read failure' } } : rpc(name, args);
+  }
   model = async () => { calls++; return answer([verdict(true)]); };
   const errors: any[] = []; const processed: any[] = [];
   try {
@@ -194,4 +199,14 @@ test('any other failure: the item\'s own error, it leaves the call, the verdict 
   assert.ok(r.errors.some((e) => /^G7_KEEP_WRITE_FAILED: /.test(String(e.error))), text(r.errors));
   const row = db.rows.find((x) => x.status === 'reviewed');
   assert.ok(row && row.claim_token === null, 'given back, not closed');
+});
+
+// C-1212-01: a source read failure belongs to this item and must never authorize regeneration.
+test('failed preparation defers the item before any review or publication', async () => {
+  const r = await g7Call(store(), ok, true);
+  assert.equal(r.c.reviewDeferred, true);
+  assert.equal(r.calls, 0);
+  assert.equal(r.published.length, 0);
+  assert.equal(r.c.g7Old, undefined);
+  assert.ok(r.errors.some(e => String(e.error).startsWith('AI_REVIEW_DEFERRED: error')));
 });
