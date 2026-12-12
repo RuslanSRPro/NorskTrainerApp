@@ -124,9 +124,10 @@ const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'comp
   output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
 
 const ok = () => ({ data: { ok: true }, error: null });
-async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false, rejectExample = false) {
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false, rejectExample = false, configure?: (sb: any) => void) {
   const published: any[] = []; let calls = 0;
   const sb = client(db, published, publish, kind, fields);
+  configure?.(sb);
   const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
     diagnoseOnly: false, selectedContext: today };
   if (kind === 'lexeme') { c.kind = 'lexeme'; c.pos = 'verb'; c.lemma = 'fare'; c.homographSiblings = []; c.selectedContext = JSON.stringify({ dictionary: 'bm', article_id: 123, lemma: 'fare', pos: 'verb', definitions: [TEXT], examples: [] }); }
@@ -423,4 +424,67 @@ for (const mode of ['refused', 'empty']) test('example generation remains possib
   assert.equal(r.errors.length, 0);
   assert.ok(r.pending.includes(r.item));
   assert.equal(r.writes, mode === 'refused' ? 1 : 0);
+});
+
+// C-1212-05: only the retained dictionary language has a visible value.
+for (const linked of [true, false]) for (const retained of ['en', 'uk']) {
+  test('expression partner ' + retained + (linked ? ' linked' : ' before card link'), async () => {
+    const field = retained === 'en' ? 'translation_ua' : 'translation_en';
+    const value = retained === 'en' ? 'stray from the true faith' : 'відступити від істинної віри';
+    const configure = (sb: any) => {
+      const rpc = sb.rpc;
+      const from = sb.from;
+      sb.rpc = async (name: string, args: any) => args.p_kind === 'card_translation_basis'
+        ? { data: { rows: [{ language_code: retained, value, source: 'lexin', entry_id: '42', sense_ref: 'partner' }], fp: 'only' }, error: null }
+        : rpc(name, args);
+      if (!linked) sb.from = (table: string) => {
+        const b = from(table);
+        if (table === 'expression_catalog') b.maybeSingle = async () => ({ data: { lexeme_id: null }, error: null });
+        if (table === 'entity_translations') b.then = (resolve: any) => resolve({ data: [
+          { ...row(retained, 'raw'), canonical_translation: value, source: 'lexin', source_entry_id: '42', enrichment_evidence: { sense_ref: 'partner' } },
+          { ...row(retained, 'unconfirmed'), enrichment_evidence: { g7_unconfirmed: true } },
+        ], error: null });
+        return b;
+      };
+    };
+    const r = await g7Call(store(), ok, false, [field], 'expression', false, false, false, configure);
+    const ctx = JSON.parse(r.c.selectedContext);
+    assert.equal(ctx[retained === 'en' ? 'kept_english_translation' : 'kept_ukrainian_translation'], value);
+    assert.equal(ctx.retained_language_basis.sense_ref, 'partner');
+    assert.equal(ctx.retained_language_basis.source, 'lexin');
+    assert.equal(ctx.retained_language_basis.entry_id, '42');
+    {
+      assert.equal(r.published.length, 1, text(r.errors));
+      assert.deepEqual(r.published[0].p_translations.map((t: any) => t.language_code), [retained === 'en' ? 'uk' : 'en']);
+    }
+  });
+}
+
+test('English alone remains insufficient for anchoring a Ukrainian example', async () => {
+  const { pickCardTranslation, cardTranslationFromBasis } = await import('../ai-enrichment-worker/card-translation-anchor.ts');
+  assert.equal(pickCardTranslation([row('en', 'benefit from')]), null);
+  assert.equal(cardTranslationFromBasis([{ language_code: 'en', value: 'benefit from' }]), null);
+});
+
+test('G7 does not invent an English partner when the card has no translation', async () => {
+  const r = await g7Call(store(), ok, false, ['translation_ua'], 'expression', false, false, false, sb => {
+    const rpc = sb.rpc;
+    sb.rpc = (name: string, args: any) => args.p_kind === 'card_translation_basis'
+      ? { data: { rows: [], fp: 'none' }, error: null } : rpc(name, args);
+  });
+  assert.equal(r.c.reviewDeferred, true);
+  assert.equal(r.published.length, 0);
+  assert.equal(r.calls, 0);
+});
+
+test('retained EN has its own address even when a UK row is present', async () => {
+  const r = await g7Call(store(), ok, false, ['translation_ua'], 'expression', false, false, false, sb => {
+    const rpc = sb.rpc;
+    sb.rpc = (name: string, args: any) => args.p_kind === 'card_translation_basis'
+      ? { data: { rows: [
+        { language_code: 'uk', value: 'старий', sense_ref: 'old-uk' },
+        { language_code: 'en', value: 'stray from the true faith', sense_ref: 'current-en', source: 'lexin', entry_id: '77' },
+      ], fp: 'both' }, error: null } : rpc(name, args);
+  });
+  assert.equal(JSON.parse(r.c.selectedContext).retained_language_basis.sense_ref, 'current-en');
 });

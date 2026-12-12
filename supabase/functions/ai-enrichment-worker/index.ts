@@ -36,7 +36,7 @@ import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
 import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput, SubArticleUsage } from './pos-sense-guard.ts';
-import { cardTranslationFromBasis, pickCardTranslation, withCardTranslation } from './card-translation-anchor.ts';
+import { cardTranslationFromBasis, fallbackTranslationBasis, withCardTranslation } from './card-translation-anchor.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
   rejected?: (ref: number, evidence: Record<string, unknown>) => void, wordProvider: 'gemini' | 'openai' = 'gemini',
@@ -3722,11 +3722,7 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
   // C-1207-19 stage B: read with the basis of the card
   const data = candidate.kind === 'lexeme'
     ? (await cardReader(supabase, candidate)('card_translation_basis', { lexeme_id: candidate.id }, 'RETAINED_LANGUAGE_READ_FAILED')).rows
-    : await (async () => {
-      const pair = await currentCardTranslation(supabase, candidate);
-      return pair ? [{ language_code: 'uk', value: pair.uk, sense_ref: pair.senseRef },
-        { language_code: 'en', value: pair.en, sense_ref: pair.senseRef }] : [];
-    })();
+    : await currentTranslationBasis(supabase, candidate);
   const retained = (data ?? []).find((row: any) => row.language_code === (uk ? 'en' : 'uk'));
   if (!retained?.value?.trim()) return;
   const context = JSON.parse(candidate.selectedContext);
@@ -3740,6 +3736,11 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
 
 async function currentCardTranslation(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate):
   Promise<{ uk: string; en: string | null; senseRef: string | null } | null> {
+  // Example anchoring still requires Ukrainian. A retained partner may be English alone.
+  return cardTranslationFromBasis(await currentTranslationBasis(supabase, c));
+}
+
+async function currentTranslationBasis(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate): Promise<any[]> {
   // C-1123-48: the translation the card SHOWS, from the same rule as the shown example (d10_card_translation_basis_v1:
   // main sense, Lexin homographs, then source / length / rank). The local pick below only for an expression that has
   // no card yet (no lexeme to ask for).
@@ -3752,16 +3753,16 @@ async function currentCardTranslation(supabase: ReturnType<typeof createEnrichme
   if (cardId) {
     // C-1207-19 stage B: read with the basis of the card (the example must illustrate exactly this translation)
     const basis = (await cardReader(supabase, c)('card_translation_basis', { lexeme_id: cardId }, 'CARD_TRANSLATION_BASIS_FAILED')).rows;
-    return cardTranslationFromBasis(basis ?? []);
+    return basis ?? [];
   }
   const column = c.kind === 'expression' ? 'expression_id' : 'lexeme_id';
   let query = supabase.from('entity_translations')
-    .select('language_code, translation, canonical_translation, source, translation_rank, translation_type, enrichment_evidence')
+    .select('language_code, translation, canonical_translation, source, source_entry_id, translation_rank, translation_type, enrichment_evidence')
     .eq(column, c.id).in('language_code', ['uk', 'en']);
   if (c.kind !== 'expression') query = query.is('expression_id', null);
   const { data, error } = await query;
   if (error) throw new Error(`CARD_TRANSLATION_READ_FAILED: ${error.message}`);
-  return pickCardTranslation(data ?? []);
+  return fallbackTranslationBasis(data ?? []);
 }
 
 // C-1212-04: final example checks before the generation queue.
