@@ -119,9 +119,9 @@ export async function settleContinuations(store: ContinuationStore, token: strin
   for (const it of items) {
     if (!it.risky && !it.kept) continue;
     const cause = reviewDeferral(it.decision);
+    let row = it.kept?.row;
     try {
       const ident = it.kept?.ident ?? await continuationIdentityFor(it.candidate, it.path, it.missing);
-      let row = it.kept?.row;
       const open = () => store.open(ident, { proposal: it.proposal, context: it.candidate.selectedContext ?? null,
         generationRequests: it.candidate.generationRequests ?? [],
         senseRefs: Array.isArray(it.proposal?.sense_refs) ? it.proposal.sense_refs.map(String) : [] }, token);
@@ -133,9 +133,16 @@ export async function settleContinuations(store: ContinuationStore, token: strin
         errors.push(after.final ? reviewTimeoutError(it.candidate, after.timeouts) : deferredItemError(it.candidate, it.decision!));
       } else if (it.decision === null) {
         if (!row) row = await open();
-        if (row.claimed !== false && await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {
-          accepted.set(it.ref, { row, ident });
+        // C-1212-03: required reviews must leave via accepted or out, never the ordinary unowned path.
+        if (row.claimed !== true) {
+          out.add(it.ref);
+          errors.push(deferredItemError(it.candidate, deferredDecision('claimed', 'no confirmed claim for this verdict')));
+          continue;
         }
+        if (!await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {
+          throw new Error('continuation verdict was not confirmed');
+        }
+        accepted.set(it.ref, { row, ident });
       } else if ((it.path === 'g7' || it.path === 'generation') && isSemanticRefusal(it.decision)) {
         // C-1207-10: a semantic refusal of the old translation is kept for this proposal and basis - the next call goes
         // straight to generation; a protocol error, a timeout or a lack of time never becomes such a refusal
@@ -148,6 +155,13 @@ export async function settleContinuations(store: ContinuationStore, token: strin
       if (cause) {
         out.add(it.ref);
         errors.push(deferredItemError(it.candidate, `${it.decision} [continuation not kept: ${String(e).slice(0, 160)}]`));
+      } else if (it.decision === null) {
+        out.add(it.ref);
+        errors.push(deferredItemError(it.candidate, deferredDecision('error', 'could not confirm continuation verdict')));
+        if (row?.claimed === true) {
+          try { await store.release(row.id, token, false); }
+          catch (releaseError) { throwIfSourceDeferred(); console.warn('verdict release failed', it.candidate.id, String(releaseError)); }
+        }
       } else console.warn('ai-enrichment-worker: review continuation', it.candidate.id, String(e));
     }
   }

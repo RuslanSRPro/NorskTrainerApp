@@ -124,7 +124,7 @@ const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'comp
   output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
 
 const ok = () => ({ data: { ok: true }, error: null });
-async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false) {
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false, rejectExample = false) {
   const published: any[] = []; let calls = 0;
   const sb = client(db, published, publish, kind, fields);
   const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
@@ -139,8 +139,9 @@ async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { da
     sb.rpc = async (name: string, args: any) => name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content' && args.p_args?.expression_id !== 'e2'
       ? { data: null, error: { message: 'injected source read failure' } } : rpc(name, args);
   }
-  model = async () => {
+  model = async (body) => {
     calls++;
+    if (rejectExample && String(body.input).includes(EX_NB)) return answer([verdict(false)]);
     if (kind === 'lexeme') return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([
       { ref: 0, lemma: 'fare', pos: 'verb', translation_supported: !rejected, supported: !rejected,
         example_supported: true, language_pair_supported: true, uk_well_formed: true, uk_scope_supported: true,
@@ -264,4 +265,162 @@ test('mixed G7 batch: failed preparation of one item leaves the neighbour able t
   assert.equal(r.published.length, 1, text(r.errors));
   assert.ok(r.processed.some(x => x.id === 'e2' && x.kept_existing_translation), text(r.errors));
   assert.ok(r.errors.every(x => x.id === 'e1'), text(r.errors));
+});
+
+// C-1212-03: a required continuation can never degrade to an unowned write.
+for (const mode of ['busy', 'open-error', 'lost', 'review-error']) test('G7 blocks publication on ' + mode, async () => {
+  const db = store();
+  const rpc = db.rpc;
+  db.rpc = async (name, args) => {
+    if (name.endsWith('_open_v1')) {
+      if (mode === 'open-error') return failure('open unavailable')();
+      if (mode === 'busy') return { data: { id: 'other', claimed: false }, error: null };
+    }
+    if (name.endsWith('_reviewed_v1')) {
+      if (mode === 'lost') return { data: false, error: null };
+      if (mode === 'review-error') return failure('save unavailable')();
+    }
+    return rpc(name, args);
+  };
+  const r = await g7Call(db, ok, false, ['translation_ua', 'translation_en']);
+  assert.equal(r.calls, 1);
+  assert.equal(r.published.length, 0);
+  assert.equal(r.c.reviewDeferred, true);
+  assert.match(text(r.errors), /AI_REVIEW_DEFERRED/);
+  assert.equal(r.c.g7Old, undefined);
+  assert.equal(r.processed.length, 0);
+});
+
+for (const fields of [['translation_ua'], ['translation_en'], ['translation_ua', 'translation_en']]) {
+  test('G7 reuses translation refusal after example refusal: ' + fields.join('+'), async () => {
+    const db = store();
+    const first = await g7Call(db, ok, false, [...fields, 'example'], 'expression', true, false, true);
+    assert.equal(first.calls, 2);
+    assert.equal(first.c.g7Old.code, 'AI_POS_SENSE_REVIEW_REJECTED');
+    assert.equal(first.published.length, 0);
+    const next = await g7Call(db, ok, false, [...fields, 'example']);
+    assert.equal(next.calls, 0);
+    assert.equal(next.published.length, 0);
+    assert.equal(next.c.g7Old.code, first.c.g7Old.code);
+    assert.equal(next.c.g7Old.reason, first.c.g7Old.reason);
+    assert.equal(next.c.g7Old.rows.length, fields.length);
+  });
+}
+
+test('G7 defers on unavailable refusal history before calling the model', async () => {
+  const db = store();
+  const rpc = db.rpc;
+  db.rpc = async (name, args) => name.endsWith('_refusal_v1') ? failure('history unavailable')() : rpc(name, args);
+  const r = await g7Call(db, ok);
+  assert.equal(r.calls, 0);
+  assert.equal(r.published.length, 0);
+  assert.equal(r.c.reviewDeferred, true);
+  assert.match(text(r.errors), /AI_REVIEW_DEFERRED/);
+});
+
+test('G7 lost acknowledgement after storing verdict: next call publishes it without review', async () => {
+  const db = store();
+  const rpc = db.rpc;
+  let lost = true;
+  db.rpc = async (name, args) => {
+    const result = await rpc(name, args);
+    if (lost && name.endsWith('_reviewed_v1')) {
+      lost = false;
+      return failure('lost acknowledgement')();
+    }
+    return result;
+  };
+  const first = await g7Call(db, ok);
+  assert.equal(first.published.length, 0);
+  assert.equal(first.c.reviewDeferred, true);
+  assert.equal(db.rows[0].status, 'reviewed');
+  assert.equal(db.rows[0].claim_token, null);
+  assert.equal(db.rows[0].timeout_count, 0);
+  const next = await g7Call(db, ok);
+  assert.equal(next.calls, 0);
+  assert.equal(next.published.length, 1);
+  assert.equal(next.published[0].p_continuation.id, db.rows[0].id);
+});
+
+test('generation: only the unclaimed risky item waits, ordinary path stays independent', async () => {
+  const { settleContinuations } = await import('../ai-enrichment-worker/review-continuation-flow.ts');
+  const db = store();
+  const rpc = db.rpc;
+  const journal = continuationStore(async (name, args) =>
+    name.endsWith('_open_v1') && (args.p_row as { entity_id: string }).entity_id === 'busy'
+      ? { data: { id: 'held', claimed: false }, error: null } : rpc(name, args));
+  const errors: any[] = [];
+  const result = await settleContinuations(journal, 'owner', ['busy', 'free', 'ordinary'].map((id, ref) => ({
+    ref, candidate: { kind: 'expression', jobId: 'job-1', id, lemma: 'fare feil', selectedContext: today, qualityReview: {} },
+    path: 'generation' as const, missing: ['translation_ua'], proposal: { translation_ua: ['помилитися'] },
+    risky: id !== 'ordinary', decision: null,
+  })), errors);
+  assert.deepEqual([...result.out], [0]);
+  assert.deepEqual([...result.accepted.keys()], [1]);
+  assert.deepEqual(errors.map(e => e.id), ['busy']);
+});
+
+// C-1212-04: exercise both example steps and the queue handed to generation.
+async function exampleQueueProbe(mode: string) {
+  const sb = client(store(), [], ok);
+  const rpc = sb.rpc;
+  let reads = 0, writes = 0, calls = 0;
+  sb.rpc = async (name: string, args: any) => {
+    if (args.p_kind === 'card_translation_basis') {
+      reads++;
+      if (mode === 'anchor' || (mode === 'basis' && reads === 2)) return failure('read timeout')();
+      if (mode === 'empty') return { data: { rows: [], fp: 'empty' }, error: null };
+    }
+    return rpc(name, args);
+  };
+  sb.from = () => {
+    const b: any = { maybeSingle: async () => ({ data: { lexeme_id: 'card-e1' }, error: null }),
+      select: () => b, eq: () => b, update: () => { writes++; return b; },
+      then: (resolve: any, reject: any) => mode === 'throw' ? reject(new Error('write timeout')) :
+        resolve(mode === 'error' ? failure('write failed')() :
+          { data: mode === 'zero' ? [] : [{ id: mode === 'wrong' ? 'other' : 'x1' }], error: null }) };
+    return b;
+  };
+  const c: any = { kind: 'expression', id: 'e1', jobId: 'job', lemma: 'fare feil', pos: 'expression',
+    selectedContext: today, basisManifest: [], exampleCandidates: [{ id: 'x1', example_nb: EX_NB, translation_uk: EX_UK, evidence: {} }] };
+  const item = { candidate: c, missing: ['example'], needsReview: [], existingEnglishTranslation: null };
+  const peer = { ...item, candidate: { ...c, id: 'peer' }, missing: ['translation_ua'] };
+  const pending = [item, peer], processed: any[] = [], errors: any[] = [];
+  model = async () => { calls++; return answer([{ ...verdict(mode !== 'refused'), translation_pairs: [] }]); };
+  try { await W.prepareExampleQueue(sb, pending, processed, errors); } finally { model = null; }
+  assert.ok(pending.includes(peer));
+  return { pending, item, processed, errors, calls, reads, writes };
+}
+
+for (const mode of ['anchor', 'basis', 'zero', 'wrong', 'error', 'throw']) {
+  test('example queue defers only affected card: ' + mode, async () => {
+    const r = await exampleQueueProbe(mode);
+    assert.equal(r.processed.length, 0);
+    assert.equal(r.item.candidate.reviewDeferred, true);
+    assert.deepEqual(r.item.missing, ['example']);
+    assert.equal(r.pending.length, 1);
+    assert.equal(r.errors.length, 1);
+    assert.equal(r.errors[0].id, 'e1');
+    assert.match(r.errors[0].error, /AI_REVIEW_DEFERRED/);
+    if (mode === 'anchor' || mode === 'basis') {
+      assert.equal(r.calls, 0);
+      assert.equal(r.writes, 0);
+      assert.equal(r.reads, mode === 'anchor' ? 1 : 2);
+    }
+  });
+}
+
+test('confirmed dictionary example is kept', async () => {
+  const r = await exampleQueueProbe('success');
+  assert.equal(r.processed[0].kept_dictionary_example, true);
+  assert.equal(r.pending.length, 1);
+  assert.equal(r.errors.length, 0);
+  assert.deepEqual(r.item.missing, []);
+});
+for (const mode of ['refused', 'empty']) test('example generation remains possible: ' + mode, async () => {
+  const r = await exampleQueueProbe(mode);
+  assert.equal(r.processed.length, 0);
+  assert.equal(r.errors.length, 0);
+  assert.ok(r.pending.includes(r.item));
+  assert.equal(r.writes, mode === 'refused' ? 1 : 0);
 });

@@ -2709,11 +2709,7 @@ async function processCandidatesBatch(
   await reviewExistingTranslations(supabase, pending, processed, errors, { store, claimToken, deadlineAt, dryRun });
   // C-1207-08: a card whose G7 review was deferred waits for the next call (no new generation in this one)
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred) pending.splice(i, 1);
-  // C-1123-35: an example-only card - the example follows the card's own translation
-  await anchorExampleToCardTranslation(supabase, pending, processed, errors);
-  // C-1127: a translated dictionary example of unknown sense is checked against the card's translation (no generation)
-  await checkExampleCandidates(supabase, pending, processed, errors);
-  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].missing.length === 0) pending.splice(i, 1);
+  await prepareExampleQueue(supabase, pending, processed, errors);
 
   // D10 27.10.2026: AI translations written in this run, per card id; the
   // homograph check compares with these (both bar cards in one Audit)
@@ -3473,10 +3469,19 @@ export async function reviewExistingTranslations(
       // the refusal may have been kept after the translation-only second review (C-1117-36: the old example failed)
       const translationOnly = { ...x.answer };
       for (const k of ['kept_example', 'example_nb', 'example_translation_ua', 'example_highlights_nb', 'example_highlights_uk']) delete (translationOnly as any)[k];
-      const remembered = await rememberedRefusal(ctx.store, c, x.reviewed, x.answer) ??
-        (x.reviewed.includes('example') ? await rememberedRefusal(ctx.store, c, ['translation_ua', 'translation_en'], translationOnly) : null);
+      let remembered = await rememberedRefusal(ctx.store, c, x.reviewed, x.answer);
+      // C-1212-03: the example refusal can coexist with a later refusal of the translation alone.
+      if (x.reviewed.includes('example') && (!remembered || EXAMPLE_ONLY_REASONS.has(remembered.code))) {
+        const fields = x.reviewed.filter(f => f !== 'example');
+        remembered = await rememberedRefusal(ctx.store, c, fields, translationOnly) ?? remembered;
+      }
       if (remembered) { g7Remembered.set(ref, remembered); continue; }
-    } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 refusal lookup failed', c.id, String(e)); }
+    } catch (e) {
+      throwIfSourceDeferred();
+      g7Out.add(ref);
+      errors.push(deferredItemError(c, deferredDecision('error', 'G7 refusal lookup failed')));
+      continue;
+    }
     try {
       const r = await resumeContinuation(ctx.store, ctx.claimToken, c, 'g7', x.reviewed, x.answer);
       if (r.skip) { g7Out.add(ref); errors.push(deferredItemError(c, r.skip)); }
@@ -3759,6 +3764,26 @@ async function currentCardTranslation(supabase: ReturnType<typeof createEnrichme
   return pickCardTranslation(data ?? []);
 }
 
+// C-1212-04: final example checks before the generation queue.
+export async function prepareExampleQueue(
+  supabase: ReturnType<typeof createEnrichmentClient>,
+  pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
+  processed: Record<string, unknown>[],
+  errors: Record<string, unknown>[],
+): Promise<void> {
+  // C-1123-35: an example-only card - the example follows the card's own translation
+  await anchorExampleToCardTranslation(supabase, pending, processed, errors);
+  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred) pending.splice(i, 1);
+  // C-1127: a translated dictionary example of unknown sense is checked against the card's translation (no generation)
+  await checkExampleCandidates(supabase, pending, processed, errors);
+  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred || pending[i].missing.length === 0) pending.splice(i, 1);
+}
+
+function deferExampleItem(c: EntityCandidate, errors: Record<string, unknown>[], detail: string) {
+  c.reviewDeferred = true;
+  errors.push(deferredItemError(c, deferredDecision('error', detail)));
+}
+
 async function anchorExampleToCardTranslation(
   supabase: ReturnType<typeof createEnrichmentClient>,
   pending: Array<{ candidate: EntityCandidate; missing: string[]; needsReview: string[]; existingEnglishTranslation: string | null }>,
@@ -3782,7 +3807,7 @@ async function anchorExampleToCardTranslation(
         eligible.push({ p, oldExample, answer: withCardTranslation({ lemma: c.lemma, kept_example: true, ...pair }, p) });
       }
     } catch (e) { throwIfSourceDeferred();
-      errors.push({ id: c.id, lemma: c.lemma, error: `CARD_TRANSLATION_ANCHOR: ${safeStringify(e)}` });
+      deferExampleItem(c, errors, `CARD_TRANSLATION_ANCHOR: ${String(safeStringify(e)).slice(0, 300)}`);
     }
   }
   if (!eligible.length) return;
@@ -3859,7 +3884,7 @@ async function checkExampleCandidates(
             example_translation_ua: cand.translation_uk, example_highlights_nb: [], example_highlights_uk: [] }, holder) });
       }
     } catch (e) { throwIfSourceDeferred();
-      errors.push({ id: c.id, lemma: c.lemma, error: `EXAMPLE_CANDIDATE_BASIS: ${safeStringify(e)}` });
+      deferExampleItem(c, errors, `EXAMPLE_CANDIDATE_BASIS: ${String(safeStringify(e)).slice(0, 300)}`);
     }
   }
   if (!inputs.length) return;
@@ -3878,14 +3903,27 @@ async function checkExampleCandidates(
     if (!isVerdict(reason)) continue;
     const check = cardSenseCheck(reason === null ? 'accepted' : 'refused', basis, cand,
       { ...(reason ? { reason: String(reason).slice(0, 300) } : {}), review_version: QUALITY_VERSION, card_id: p.candidate.kind === 'expression' ? p.candidate.lexemeId : p.candidate.id });
-    const { error } = await supabase.from('entity_examples')
-      .update({ enrichment_evidence: { ...cand.evidence, card_sense_check: check } })
-      .eq('id', cand.id).eq('example_text', cand.example_nb).eq('translation_uk', cand.translation_uk);
-    if (error) { errors.push({ id: p.candidate.id, lemma: p.candidate.lemma, error: `EXAMPLE_CANDIDATE_WRITE_FAILED: ${error.message}` }); continue; }
+    if (p.candidate.reviewDeferred) continue;
+    try {
+      const { data, error } = await supabase.from('entity_examples')
+        .update({ enrichment_evidence: { ...cand.evidence, card_sense_check: check } })
+        .eq('id', cand.id).eq('example_text', cand.example_nb).eq('translation_uk', cand.translation_uk)
+        .select('id');
+      if (error) throw error;
+      // A concurrent replacement can leave the update with no matching row and no SQL error.
+      if (!Array.isArray(data) || data.length !== 1 || String(data[0]?.id) !== String(cand.id)) {
+        deferExampleItem(p.candidate, errors, 'EXAMPLE_CANDIDATE_WRITE_UNCONFIRMED');
+        continue;
+      }
+    } catch (e) {
+      throwIfSourceDeferred();
+      deferExampleItem(p.candidate, errors, `EXAMPLE_CANDIDATE_WRITE_FAILED: ${String(safeStringify(e)).slice(0, 300)}`);
+      continue;
+    }
     if (reason === null) accepted.add(p.candidate);
   }
   for (const p of pending) {
-    if (!accepted.has(p.candidate)) continue;
+    if (p.candidate.reviewDeferred || !accepted.has(p.candidate)) continue;
     p.missing = p.missing.filter((f) => f !== 'example');
     processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma, kept_dictionary_example: true });
   }
