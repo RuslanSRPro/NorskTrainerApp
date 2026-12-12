@@ -94,20 +94,21 @@ function store() {
   return { rows, rpc };
 }
 
-function client(db: ReturnType<typeof store>, published: any[], publish: (args: any) => { data: any; error: any }) {
+function client(db: ReturnType<typeof store>, published: any[], publish: (args: any) => { data: any; error: any }, kind = 'expression', fields = ['translation_ua', 'translation_en']) {
   const q = (table: string) => {
-    const b: any = { select: () => b, eq: () => b, in: () => b, limit: () => b, order: () => b, is: () => b, not: () => b,
-      then: (res: any) => res({ data: table === 'entity_translations' ? [row('uk', 'відступити від істинної віри'), row('en', 'stray from the true faith')]
+    const b: any = { select: () => b, eq: () => b, in: () => b, limit: () => b, order: () => b, is: () => b, not: () => b, maybeSingle: async () => ({ data: { lexeme_id: 'card-e1' }, error: null }),
+      then: (res: any) => res({ data: table === 'entity_translations' ? [row('uk', 'відступити від істинної віри'), row('en', 'stray from the true faith')].map(r => ({ ...r, translation_type: kind === 'lexeme' ? 'primary' : r.translation_type, source: fields.includes(r.language_code === 'uk' ? 'translation_ua' : 'translation_en') ? 'ai_fallback' : 'lexin' }))
         : table === 'entity_examples' ? [exampleRow] : [], error: null }) };
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => { throw new Error(`direct write to ${table}`); };
     return b;
   };
   return { from: q, rpc: async (name: string, args: any) => {
     if (name === 'd10_naob_basis_identity_v1') return { data: facts, error: null };
+    if (name === 'd10_basis_read_v1' && args.p_kind === 'card_translation_basis') return { data: { rows: [{ language_code: 'uk', value: 'відступити від істинної віри', source: 'lexin' }, { language_code: 'en', value: 'stray from the true faith', source: 'lexin' }], fp: 'retained' }, error: null };
     if (name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content') return basisReadFromTables(q, args);   // C-1207-19 stage B
     if (name === 'd10_basis_read_v1') return { data: { rows: args.p_kind === 'expression_row' ? [{ id: 'e1', lemma: 'fare feil',
       raw_sources: {}, verification_evidence: {} }] : args.p_kind === 'card_content' ? [{ translations: [], examples: [] }] : [], fp: 'fp-' + args.p_kind }, error: null };
-    if (name === 'd10_publish_expression_guarded_v1') { published.push(args); return publish(args); }
+    if (name === 'd10_publish_expression_guarded_v1' || name === 'd10_publish_word_guarded_v1') { published.push(args); return publish(args); }
     if (name.startsWith('d10_ai_review_')) return db.rpc(name, args);
     return { data: null, error: null };
   } } as any;
@@ -123,28 +124,43 @@ const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'comp
   output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
 
 const ok = () => ({ data: { ok: true }, error: null });
-async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false) {
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false) {
   const published: any[] = []; let calls = 0;
-  const sb = client(db, published, publish);
+  const sb = client(db, published, publish, kind, fields);
   const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
     diagnoseOnly: false, selectedContext: today };
+  if (kind === 'lexeme') { c.kind = 'lexeme'; c.pos = 'verb'; c.lemma = 'fare'; c.homographSiblings = []; c.selectedContext = JSON.stringify({ dictionary: 'bm', article_id: 123, lemma: 'fare', pos: 'verb', definitions: [TEXT], examples: [] }); }
   const clone: any = { ...c };
-  await W.loadExpressionContext(sb, clone);
-  c.basisManifest = clone.basisManifest;
+  if (kind === 'expression') await W.loadExpressionContext(sb, clone);
+  c.basisManifest = clone.basisManifest ?? [{ kind: 'word_row', args: { lexeme_id: c.id }, fp: 'word' }];
   c.basisSha = await sha256Hex(canonicalJson(JSON.parse(clone.selectedContext)));
   if (preparationFails) {
     const rpc = sb.rpc;
-    sb.rpc = async (name: string, args: any) => name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content'
+    sb.rpc = async (name: string, args: any) => name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content' && args.p_args?.expression_id !== 'e2'
       ? { data: null, error: { message: 'injected source read failure' } } : rpc(name, args);
   }
-  model = async () => { calls++; return answer([verdict(true)]); };
+  model = async () => {
+    calls++;
+    if (kind === 'lexeme') return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([
+      { ref: 0, lemma: 'fare', pos: 'verb', translation_supported: !rejected, supported: !rejected,
+        example_supported: true, language_pair_supported: true, uk_well_formed: true, uk_scope_supported: true,
+        en_scope_supported: true, same_selected_sense: true, target_realized: true, form_supported: true,
+        highlights_supported: true, highlights_nb: true, highlights_uk: true,
+        reason: rejected ? 'wrong meaning' : '', translation_reason: rejected ? 'wrong meaning' : '',
+        translation_pairs: [{ ...yes, uk_supported: !rejected, en_supported: !rejected }] }
+    ]) }] } }] }));
+    return answer([{ ...verdict(true), ...(rejected ? { meaning_uk: false, meaning_en: false,
+      translation_pairs: [{ ...yes, uk_supported: false, en_supported: false }], reason: 'wrong meaning' } : {}) }]);
+  };
   const errors: any[] = []; const processed: any[] = [];
+  const other = peer ? { ...c, id: 'e2', jobId: undefined, basisManifest: [...c.basisManifest], selectedContext: JSON.stringify({ ...JSON.parse(c.selectedContext), expression_id: 'e2' }) } : null;
+  const pending: any[] = [{ candidate: c, missing: fields, needsReview: [], existingEnglishTranslation: null }];
+  if (other) pending.push({ candidate: other, missing: fields, needsReview: [], existingEnglishTranslation: null });
   try {
-    await W.reviewExistingTranslations(sb, [{ candidate: c, missing: ['translation_ua', 'translation_en', 'example'], needsReview: [],
-      existingEnglishTranslation: null }] as any, processed, errors,
+    await W.reviewExistingTranslations(sb, pending as any, processed, errors,
       { store: continuationStore(db.rpc), claimToken: 'tok-' + Math.random(), deadlineAt: Date.now() + 60000, dryRun: false });
   } finally { model = null; }
-  return { c, errors, processed, published, calls };
+  return { c, other, errors, processed, published, calls };
 }
 const failure = (message: string) => () => ({ data: null, error: { message } });
 const text = (errors: any[]) => JSON.stringify(errors).slice(0, 600);
@@ -209,4 +225,43 @@ test('failed preparation defers the item before any review or publication', asyn
   assert.equal(r.published.length, 0);
   assert.equal(r.c.g7Old, undefined);
   assert.ok(r.errors.some(e => String(e.error).startsWith('AI_REVIEW_DEFERRED: error')));
+});
+
+for (const field of ['translation_ua', 'translation_en']) test(`single-language G7 preserves the accepted ${field} and writes that language only`, async () => {
+  const r = await g7Call(store(), ok, false, [field]);
+  assert.equal(r.calls, 1, text(r.errors));
+  assert.ok(r.processed.some(x => x.kept_existing_translation), text(r.errors));
+  assert.equal(r.published.length, 1, text(r.errors));
+  const pub = r.published[0];
+  assert.equal(pub.p_variant, 'v5', JSON.stringify(pub));
+  const payload = pub.p_translations;
+  assert.ok(Array.isArray(payload) && payload.length > 0, JSON.stringify(pub));
+  assert.ok(payload.every((x: any) => x.language_code === (field === 'translation_ua' ? 'uk' : 'en')), JSON.stringify(payload));
+});
+
+for (const field of ['translation_ua', 'translation_en']) test(`word G7 keeps only requested ${field}`, async () => {
+  const r = await g7Call(store(), ok, false, [field], 'lexeme');
+  assert.equal(r.calls, 1, text(r.errors));
+  assert.ok(r.processed.some(x => x.kept_existing_translation), text(r.errors));
+  assert.equal(r.published.length, 1, text(r.errors));
+  const rows = r.published[0].p_actions.translations.rows;
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((x: any) => x.language_code === (field === 'translation_ua' ? 'uk' : 'en')));
+});
+for (const kind of ['lexeme', 'expression']) test(`${kind}: a single-language semantic refusal is retained for regeneration`, async () => {
+  const r = await g7Call(store(), ok, false, ['translation_en'], kind, true);
+  assert.equal(r.calls, 1, text(r.errors));
+  assert.equal(r.published.length, 0);
+  assert.ok(r.c.g7Old, text(r.errors));
+  assert.equal(r.c.reviewDeferred, undefined);
+  assert.ok(r.c.g7Old.rows.every((x: any) => x.language_code === 'en'));
+});
+
+test('mixed G7 batch: failed preparation of one item leaves the neighbour able to publish', async () => {
+  const r = await g7Call(store(), ok, true, ['translation_ua', 'translation_en'], 'expression', false, true);
+  assert.equal(r.c.reviewDeferred, true);
+  assert.ok(!r.other?.reviewDeferred, text(r.errors));
+  assert.equal(r.published.length, 1, text(r.errors));
+  assert.ok(r.processed.some(x => x.id === 'e2' && x.kept_existing_translation), text(r.errors));
+  assert.ok(r.errors.every(x => x.id === 'e1'), text(r.errors));
 });

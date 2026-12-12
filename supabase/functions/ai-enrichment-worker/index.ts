@@ -3248,7 +3248,7 @@ export function withSnapshotIdentities(facts: NaobBasisFacts): NaobBasisFacts {
   return out;
 }
 
-async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate) {
+async function existingAiTranslations(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate, requested?: string[]) {
   // C-1207-19 stage B: the old content the review sees is read with the basis (card_ai_content): the version a refusal or
   // a retirement concerns; updated_at (C-1207-13: approval time fallback) comes with the same read
   let content: BasisReadResult;
@@ -3267,6 +3267,15 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
   // C-1127 (27.11.2026, agreed): selectOldPairs - a bound pair as before; two rows without sense addresses or unequal
   // numbers with both languages present -> the rank-1 pair alone goes to the review (797: 452 expressions were skipped);
   // no English row -> null (a new translation, as before)
+  const oneField = requested?.filter(f => f === 'translation_ua' || f === 'translation_en');
+  if (oneField?.length === 1) {
+    const rows = oneField[0] === 'translation_ua' ? uk : en;
+    if (!rows.length) return null;
+    // Single-language publication accepts one selected main sense; do not invent
+    // a partner from a stale AI row of the other language.
+    return { uk: oneField[0] === 'translation_ua' ? [rows[0]] : [],
+      en: oneField[0] === 'translation_en' ? [rows[0]] : [], rank1Only: rows.length > 1, borrowedFrom: undefined };
+  }
   const own = selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
   // C-1130 (30.11.2026): only the card's OWN old pair. The content of a hidden duplicate card is not offered to the
   // main card any more (C-1129 M179 removed): another card's data is never a basis. No own pair -> null -> a new
@@ -3341,22 +3350,34 @@ export async function reviewExistingTranslations(
   for (const p of pending) {
     const c = p.candidate;
     if (!c.revalidateAi || c.diagnoseOnly || !c.selectedContext) continue;
-    if (!p.missing.includes('translation_ua') || !p.missing.includes('translation_en')) continue;
+    const translationFields = p.missing.filter(f => f === 'translation_ua' || f === 'translation_en');
+    if (!translationFields.length) continue;
     try {
+      if (translationFields.length === 1) await attachRetainedLanguage(supabase, c, p.missing);
       const oldExample = p.missing.includes('example') && c.kind === 'lexeme'
         ? await existingAiExample(supabase, c) : null;
       const queueExample = () => {
         if (oldExample) examplesToReview.push({ candidate: c, old: oldExample });
       };
-      const old = await existingAiTranslations(supabase, c);
+      const old = await existingAiTranslations(supabase, c, translationFields);
       if (!old) { queueExample(); continue; }
       // R2 (27.11.2026): the old pairs against the expected main sense of today's basis BEFORE the review: kept,
       // reordered (both languages bound to the same senses) or made new (expected sense missing / binding unproven)
       let source: any = null;
       try { source = JSON.parse(c.selectedContext); } catch { throwIfSourceDeferred(); }
-      const plan = planKeptPairs(source,
-        old.uk.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })),
-        old.en.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) })));
+      const single = translationFields.length === 1;
+      if (single && !String(source[translationFields[0] === 'translation_ua'
+          ? 'kept_english_translation' : 'kept_ukrainian_translation'] ?? '').trim()) {
+        throw new Error('RETAINED_LANGUAGE_READ_FAILED: the displayed partner translation could not be established');
+      }
+      const ukRows = old.uk.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) }));
+      const enRows = old.en.map((r: any) => ({ translation: String(r.translation), sense: oldSenseRef(r) }));
+      const selected = single ? (ukRows.length ? ukRows : enRows) : null;
+      const plan = planKeptPairs(source, selected ?? ukRows, selected ?? enRows);
+      if (single) {
+        if (translationFields[0] === 'translation_ua') plan.en = source.kept_english_translation ? [source.kept_english_translation] : [];
+        else plan.uk = source.kept_ukrainian_translation ? [source.kept_ukrainian_translation] : [];
+      }
       if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; queueExample(); continue; }
       c.g7Outcome = plan.action === 'reorder' ? 'reordered' : old.rank1Only ? 'kept:rank1_of_unbound_rows' : 'kept';
       // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
@@ -3369,7 +3390,7 @@ export async function reviewExistingTranslations(
       // C-1117-36: the old example goes into the same review when an example is asked
       const example = c.kind === 'lexeme' ? oldExample :
         p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
-      eligible.push({ p, old, oldExample: example, reviewed: example ? ['translation_ua', 'translation_en', 'example'] : ['translation_ua', 'translation_en'],
+      eligible.push({ p, old, oldExample: example, reviewed: example ? [...translationFields, 'example'] : [...translationFields],
         answer: { lemma: c.lemma, kept_translation: true,
         ...(old.borrowedFrom ? { duplicate_content_origin: old.borrowedFrom } : {}),
         sense_refs: plan.senseRefs,
@@ -3501,7 +3522,7 @@ export async function reviewExistingTranslations(
         g7Kept.delete(ref);   // a with-example row is never the row of the translation-only review
         // the remembered code was about the example; the translation now gets its own decision (and its continuation)
         g7Remembered.delete(ref);
-        x.reviewed = ['translation_ua', 'translation_en'];
+        x.reviewed = x.reviewed.filter(f => f !== 'example');
         for (const k of ['kept_example', 'example_nb', 'example_translation_ua', 'example_highlights_nb', 'example_highlights_uk']) delete (x.answer as any)[k];
         c.qualityReview = undefined; c.qualityDiagnostic = undefined;
       }
@@ -3690,11 +3711,17 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
 // Applies to both the batch pipeline and the single-card endpoint; no source rows are overwritten.
 async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate, missing: string[]): Promise<void> {
-  if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return;
+  if (!candidate.selectedContext) return;
   const uk = missing.includes('translation_ua'), en = missing.includes('translation_en');
   if (uk === en) return;
   // C-1207-19 stage B: read with the basis of the card
-  const data = (await cardReader(supabase, candidate)('card_translation_basis', { lexeme_id: candidate.id }, 'RETAINED_LANGUAGE_READ_FAILED')).rows;
+  const data = candidate.kind === 'lexeme'
+    ? (await cardReader(supabase, candidate)('card_translation_basis', { lexeme_id: candidate.id }, 'RETAINED_LANGUAGE_READ_FAILED')).rows
+    : await (async () => {
+      const pair = await currentCardTranslation(supabase, candidate);
+      return pair ? [{ language_code: 'uk', value: pair.uk, sense_ref: pair.senseRef },
+        { language_code: 'en', value: pair.en, sense_ref: pair.senseRef }] : [];
+    })();
   const retained = (data ?? []).find((row: any) => row.language_code === (uk ? 'en' : 'uk'));
   if (!retained?.value?.trim()) return;
   const context = JSON.parse(candidate.selectedContext);
