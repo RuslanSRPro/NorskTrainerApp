@@ -988,6 +988,28 @@ serve(async (req) => {
     const {error:exampleSchemaError}=await supabase.from('entity_examples').select('enrichment_evidence').limit(0);
     if(exampleSchemaError) return jsonResponse({ok:false,error:'EXAMPLE_EVIDENCE_SCHEMA_REQUIRED',stage:'preflight'},500);
 
+    // C-1123-47: the AI translation of an unchanged Lexin sentence is carried over (was erased by the rewrite and
+    // translated again in every analysis); Lexin's own Ukrainian pair always wins
+    let exampleRows = examples.filter((e) => linguisticText(e.example_text));
+    let carriedAiTranslations = 0;
+    let recheckAiTranslations = 0;
+    // C-1127: also for translated rows (a Lexin pair keeps its card_sense_check while it is unchanged)
+    if (exampleRows.some((e: any) => e.language_code === 'nb')) {
+      let prev = supabase.from('entity_examples').select('language_code,example_text,translation_uk,enrichment_evidence')
+        .eq('source', LEXIN_SOURCE).eq('language_code', 'nb').not('translation_uk', 'is', null);
+      prev = lexemeId ? prev.eq('lexeme_id', lexemeId) : prev.is('lexeme_id', null);
+      prev = expressionId ? prev.eq('expression_id', expressionId) : prev.is('expression_id', null);
+      const { data: prevRows, error: prevError } = await prev;
+      // C-1211-03: absence and a failed read are different. No card content may be
+      // overwritten until its reusable translations have been read successfully.
+      if (prevError) return jsonResponse({ ok: false, stage: 'load_previous_example_translations',
+        error: 'SOURCE_CHECK_INCOMPLETE', detail: safeStringify(prevError) }, 503);
+      const carried = carryLexinAiTranslations(exampleRows, (prevRows ?? []) as any[]);
+      exampleRows = carried.rows as typeof exampleRows;
+      carriedAiTranslations = carried.carried;
+      recheckAiTranslations = carried.recheck;
+    }
+
     // ── Write to DB ───────────────────────────────────────────────────
     const results: Record<string, { upserted: number; errors: string[] }> = {};
 
@@ -1023,25 +1045,6 @@ serve(async (req) => {
       'lexeme_id,expression_id,language_code,source,source_entry_id',
     );
 
-    // C-1123-47: the AI translation of an unchanged Lexin sentence is carried over (was erased by the rewrite and
-    // translated again in every analysis); Lexin's own Ukrainian pair always wins
-    let exampleRows = examples.filter((e) => linguisticText(e.example_text));
-    let carriedAiTranslations = 0;
-    let recheckAiTranslations = 0;
-    // C-1127: also for translated rows (a Lexin pair keeps its card_sense_check while it is unchanged)
-    if (exampleRows.some((e: any) => e.language_code === 'nb')) {
-      let prev = supabase.from('entity_examples').select('language_code,example_text,translation_uk,enrichment_evidence')
-        .eq('source', LEXIN_SOURCE).eq('language_code', 'nb').not('translation_uk', 'is', null);
-      prev = lexemeId ? prev.eq('lexeme_id', lexemeId) : prev.is('lexeme_id', null);
-      prev = expressionId ? prev.eq('expression_id', expressionId) : prev.is('expression_id', null);
-      const { data: prevRows, error: prevError } = await prev;
-      if (!prevError) {
-        const carried = carryLexinAiTranslations(exampleRows, (prevRows ?? []) as any[]);
-        exampleRows = carried.rows as typeof exampleRows;
-        carriedAiTranslations = carried.carried;
-        recheckAiTranslations = carried.recheck;
-      }
-    }
     await upsertBatch(
       'entity_examples',
       exampleRows,
