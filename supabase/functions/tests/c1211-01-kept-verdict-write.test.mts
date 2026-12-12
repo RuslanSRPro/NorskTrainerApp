@@ -124,13 +124,14 @@ const answer = (items: unknown[]) => new Response(JSON.stringify({ status: 'comp
   output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] }));
 
 const ok = () => ({ data: { ok: true }, error: null });
-async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false, rejectExample = false, configure?: (sb: any) => void) {
+async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { data: any; error: any }, preparationFails = false, fields = ['translation_ua', 'translation_en', 'example'], kind = 'expression', rejected = false, peer = false, rejectExample = false, configure?: (sb: any) => void, senses?: any[]) {
   const published: any[] = []; let calls = 0;
   const sb = client(db, published, publish, kind, fields);
   configure?.(sb);
   const c: any = { kind: 'expression', id: 'e1', jobId: 'job-1', lemma: 'fare feil', pos: 'expression', revalidateAi: true,
     diagnoseOnly: false, selectedContext: today };
   if (kind === 'lexeme') { c.kind = 'lexeme'; c.pos = 'verb'; c.lemma = 'fare'; c.homographSiblings = []; c.selectedContext = JSON.stringify({ dictionary: 'bm', article_id: 123, lemma: 'fare', pos: 'verb', definitions: [TEXT], examples: [] }); }
+  if (senses) c.selectedContext = JSON.stringify({ ...JSON.parse(c.selectedContext), senses });
   const clone: any = { ...c };
   if (kind === 'expression') await W.loadExpressionContext(sb, clone);
   c.basisManifest = clone.basisManifest ?? [{ kind: 'word_row', args: { lexeme_id: c.id }, fp: 'word' }];
@@ -149,9 +150,9 @@ async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { da
         en_scope_supported: true, same_selected_sense: true, target_realized: true, form_supported: true,
         highlights_supported: true, highlights_nb: true, highlights_uk: true,
         reason: rejected ? 'wrong meaning' : '', translation_reason: rejected ? 'wrong meaning' : '',
-        translation_pairs: [{ ...yes, uk_supported: !rejected, en_supported: !rejected }] }
+        translation_pairs: [{ ...yes, sense_ref:senses?.[0]?.sense_id ?? '', uk_supported: !rejected, en_supported: !rejected }] }
     ]) }] } }] }));
-    return answer([{ ...verdict(true), ...(rejected ? { meaning_uk: false, meaning_en: false,
+    return answer([{ ...verdict(true), translation_pairs:[{...yes,sense_ref:senses?.[0]?.ref ?? ""}], ...(rejected ? { meaning_uk: false, meaning_en: false,
       translation_pairs: [{ ...yes, uk_supported: false, en_supported: false }], reason: 'wrong meaning' } : {}) }]);
   };
   const errors: any[] = []; const processed: any[] = [];
@@ -487,4 +488,80 @@ test('retained EN has its own address even when a UK row is present', async () =
       ], fp: 'both' }, error: null } : rpc(name, args);
   });
   assert.equal(JSON.parse(r.c.selectedContext).retained_language_basis.sense_ref, 'current-en');
+});
+
+// M301: instrument the actual G7 review path, never a real write.
+for (const kind of ['expression','lexeme']) for (const lang of ['uk','en']) {
+  test('M301: review the existing second sense in '+kind+' '+lang, async () => {
+    const field = lang === 'uk' ? 'translation_ua' : 'translation_en';
+    const senses = ['B','A'].map(id => kind === 'expression' ? {ref:id,definition:id==='B'?TEXT:'old',address:{provider:'NAOB',slug:'fare_2',anchor_id:id==='B'?'58063553':'999'}} : {sense_id:id,definition:TEXT});
+    const value = lang === 'uk' ? 'відступити від істинної віри' : 'stray from the true faith';
+    const configure = (sb:any) => {
+      const rpc = sb.rpc;
+      sb.rpc = async (name:string, args:any) => {
+        const r = await rpc(name,args);
+        if (args.p_kind === 'card_translation_basis') for (const t of r.data.rows) t.entry_id = '42';
+        if (args.p_kind === 'card_ai_content') {
+          r.data.rows[0].translations = ['A','B'].map((ref,i) => ({
+            ...row(lang,i ? value : 'old primary'), id:'rank'+i, translation_rank:i+1,
+            translation_type:kind==='expression'?'expression_primary':'primary',
+            enrichment_evidence:{...oldEvidence,sense_ref:ref,review:{...oldEvidence.review,status:'accepted'}}
+          }));
+        }
+        return r;
+      };
+    };
+    const r=await g7Call(store(),ok,false,[field],kind,false,false,false,configure,senses);
+    assert.equal(r.published.length,1,JSON.stringify([r.c.g7Outcome,r.errors,r.calls]));
+    const payload=r.published[0];
+    const rows=payload.p_translations ?? payload.p_actions.translations.rows;
+    assert.deepEqual(rows.map((t:any)=>[t.language_code,t.translation,t.translation_rank,t.enrichment_evidence.sense_ref]),[[lang,value,1,'B']]);
+    assert.equal(r.calls,1);
+    const failed=await g7Call(store(),failure('23505 entity_translations_unique_with_entry'),false,[field],kind,false,false,false,configure,senses);
+    assert.equal(failed.published.length,1);
+    assert.equal(failed.calls,1);
+    assert.match(JSON.stringify(failed.errors),/G7_KEEP_WRITE_FAILED/);
+    assert.equal(failed.c.reviewDeferred,true);
+    assert.equal(failed.processed.length,0);
+    const refused=await g7Call(store(),ok,false,[field],kind,true,false,false,configure,senses);
+    assert.equal(refused.published.length,0);
+    assert.equal(refused.c.reviewDeferred,true);
+    assert.equal(refused.c.g7Old,undefined);
+    assert.match(JSON.stringify(refused.errors),/G7_SECOND_PROMOTION_REFUSED/);
+    const joint=await g7Call(store(),ok,false,[field,'example'],kind,false,false,false,configure,senses);
+    assert.equal(joint.published.length,1);
+    const j=joint.published[0];
+    const x=j.p_example ?? j.p_actions.example.row;
+    const tr=(j.p_translations ?? j.p_actions.translations.rows)[0];
+    assert.equal(tr.enrichment_evidence.main_sense.g7,'review:second_as_main');
+    assert.deepEqual(x.enrichment_evidence.review,tr.enrichment_evidence.review);
+    assert.equal(x.translation_uk,EX_UK);
+  });
+}
+
+const { singleReviewCandidate } = await import('../ai-enrichment-worker/main-sense-plan.ts');
+const pair = () => ['A','B'].map((ref,i) => ({translation:ref,translation_rank:i+1,
+  enrichment_evidence:{sense_ref:ref,review:{status:'accepted'}}}));
+const basis = () => ({basis:'expression',retained_language_basis:{source:'lexin',entry_id:'42'},senses:[{ref:'B'},{ref:'A'}]});
+for (const [name,mutate] of Object.entries({
+  'manual partner': (_:any,c:any)=>c.retained_language_basis.source='manual_verified',
+  'missing entry': (_:any,c:any)=>delete c.retained_language_basis.entry_id,
+  'different partner ref': (_:any,c:any)=>c.retained_language_basis.sense_ref='C',
+  'same main': (_:any,c:any)=>c.senses.reverse(),
+  'unknown old address': (r:any)=>delete r[1].enrichment_evidence.sense_ref,
+  'old first without address': (r:any)=>delete r[0].enrichment_evidence.sense_ref,
+  'unconfirmed': (r:any)=>r[1].enrichment_evidence.g7_unconfirmed=true,
+  'not accepted': (r:any)=>r[1].enrichment_evidence.review.status='rejected',
+  'same text': (r:any)=>r[1].translation='A',
+  'same ref': (r:any)=>r[1].enrichment_evidence.sense_ref='A',
+  'duplicate rank': (r:any)=>r[1].translation_rank=1,
+  'only one row': (r:any)=>r.pop(),
+  'third row': (r:any)=>r.push(r[1]),
+  'source lost A': (_:any,c:any)=>c.senses.pop(),
+  'duplicate ref in basis': (_:any,c:any)=>c.senses.push({ref:'B'}),
+  'retained language still on A': (_:any,c:any)=>c.retained_language_basis.sense_ref='A',
+})) test('M301 does not switch: '+name,()=>{
+  const rows=pair(), context=basis();
+  mutate(rows,context);
+  assert.equal(singleReviewCandidate(rows,context),rows[0]);
 });

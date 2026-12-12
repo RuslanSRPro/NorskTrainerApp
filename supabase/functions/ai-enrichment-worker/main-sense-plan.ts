@@ -73,3 +73,27 @@ export function selectOldPairs<T>(uk: T[], en: T[], ref: (r: T) => string | null
   if (bound) return { uk, en, rank1Only: false };
   return { uk: [uk[0]], en: [en[0]], rank1Only: true };
 }
+
+// M301. Select a candidate for review only. A rank or the first ref of a shared
+// proposal is never proof of the second row's meaning.
+export function singleReviewCandidate<T extends { translation_rank?: number | null; translation?: string;
+    enrichment_evidence?: any }>(rows: T[], source: any): T | undefined {
+  const [first, second] = rows;
+  if (rows.length !== 2 || first.translation_rank !== 1 || second.translation_rank !== 2) return first;
+  const a = first.enrichment_evidence, b = second.enrichment_evidence;
+  if (a?.review?.status !== 'accepted' || b?.review?.status !== 'accepted' ||
+      a.g7_unconfirmed || b.g7_unconfirmed) return first;
+  if (typeof a.sense_ref !== 'string' || !a.sense_ref.trim() ||
+      typeof b.sense_ref !== 'string' || !b.sense_ref.trim() || a.sense_ref === b.sense_ref) return first;
+  const basis = basisSenses(source);
+  const expected = expectedMainSense(source);
+  if (basis.kind !== 'ordered' || basis.senses.filter(s => s.ref === a.sense_ref).length !== 1 ||
+      basis.senses.filter(s => s.ref === b.sense_ref).length !== 1 ||
+      !expected.offered.includes(a.sense_ref) || expected.ref !== b.sense_ref) return first;
+  // Only the retained Lexin path has a stable entry identity checked again by the SQL writer.
+  const held = source?.retained_language_basis;
+  if (held?.source !== 'lexin' || !String(held.entry_id ?? '').trim()) return first;
+  const partner = held.sense_ref;
+  if ((partner != null && partner !== b.sense_ref) || first.translation?.trim().toLowerCase() === second.translation?.trim().toLowerCase()) return first;
+  return second;
+}

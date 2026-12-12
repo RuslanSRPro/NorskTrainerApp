@@ -128,7 +128,7 @@ import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentE
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses,
   noTranslationReturned } from './pos-sense-guard.ts';
-import { planKeptPairs, mainSenseRecord, selectOldPairs } from './main-sense-plan.ts';
+import { planKeptPairs, mainSenseRecord, selectOldPairs, singleReviewCandidate } from './main-sense-plan.ts';
 import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
 // C-1117-19: the sentence no longer chooses the card's main sense (flag + prompt rule)
 import { MAIN_SENSE_RULE_WORD, MAIN_SENSE_BY_SENTENCE_ENABLED, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
@@ -3269,8 +3269,11 @@ async function existingAiTranslations(supabase: ReturnType<typeof createEnrichme
     if (!rows.length) return null;
     // Single-language publication accepts one selected main sense; do not invent
     // a partner from a stale AI row of the other language.
-    return { uk: oneField[0] === 'translation_ua' ? [rows[0]] : [],
-      en: oneField[0] === 'translation_en' ? [rows[0]] : [], rank1Only: rows.length > 1, borrowedFrom: undefined };
+    const chosen = rows.length === 2 && candidate.selectedContext
+      ? singleReviewCandidate(rows, JSON.parse(candidate.selectedContext)) ?? rows[0] : rows[0];
+    return { uk: oneField[0] === 'translation_ua' ? [chosen] : [],
+      en: oneField[0] === 'translation_en' ? [chosen] : [], rank1Only: rows.length > 1 && chosen === rows[0],
+      fromSecond: chosen !== rows[0], borrowedFrom: undefined };
   }
   const own = selectOldPairs(uk, en, (r: any) => oldSenseRef(r));
   // C-1130 (30.11.2026): only the card's OWN old pair. The content of a hidden duplicate card is not offered to the
@@ -3386,6 +3389,7 @@ export async function reviewExistingTranslations(
       // C-1117-36: the old example goes into the same review when an example is asked
       const example = c.kind === 'lexeme' ? oldExample :
         p.missing.includes('example') ? await existingAiExample(supabase, c) : null;
+      if ('fromSecond' in old && old.fromSecond) c.g7Outcome = 'review:second_as_main';
       eligible.push({ p, old, oldExample: example, reviewed: example ? [...translationFields, 'example'] : [...translationFields],
         answer: { lemma: c.lemma, kept_translation: true,
         ...(old.borrowedFrom ? { duplicate_content_origin: old.borrowedFrom } : {}),
@@ -3505,7 +3509,7 @@ export async function reviewExistingTranslations(
       eligible[ref].p.candidate.qualityDiagnostic = r.evidence as any;
     }
     for (const [ref, x] of eligible.entries()) {
-      if (x.p.candidate.kind === 'lexeme' && x.oldExample) {
+      if (x.p.candidate.kind === 'lexeme' && x.oldExample && !('fromSecond' in x.old && x.old.fromSecond)) {
         await recordOldExampleReview(supabase, x.oldExample, x.p.candidate, decisions.get(ref), errors);
       }
     }
@@ -3646,7 +3650,9 @@ export async function reviewExistingTranslations(
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
           p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; c.publishContinuation = null; });
-        processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
+        if (!entry.write_errors || !('fromSecond' in old && old.fromSecond)) {
+          processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
+        }
         if (entry.write_errors) {   // C-1211-01: nothing was published (a word's card unchanged) - the item leaves this call
           const text = (entry.write_errors as string[]).join('; ');
           await keepFailed(ref, c, new Error(text), text);
@@ -3673,6 +3679,12 @@ export async function reviewExistingTranslations(
         await keepFailed(ref, c, e, safeStringify(e));   // C-1207-08 / C-1211-01: no new generation in this call
         continue;
       }
+    } else if ('fromSecond' in old && old.fromSecond) {
+      // Rejecting a promotion says nothing about retiring either stored meaning.
+      c.reviewDeferred = true;
+      c.g7Outcome = 'second_promotion_refused';
+      errors.push({ id: c.id, lemma: c.lemma, error: 'G7_SECOND_PROMOTION_REFUSED: ' +
+        String(decisions.get(ref) ?? 'missing review').slice(0, 160) });
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {},
