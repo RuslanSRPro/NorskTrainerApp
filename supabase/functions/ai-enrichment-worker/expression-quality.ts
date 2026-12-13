@@ -28,7 +28,7 @@ export function sameNaobExpression(form: unknown, lemma: unknown): boolean {
   return naobExpressionMatch(form, lemma).match;
 }
 export const EXPRESSION_REVIEW_VERSION = 'd10_expression_review_v2';
-export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v4';
+export const EXPRESSION_SEMANTIC_REVIEW_VERSION = 'd10_expression_quality_v5';
 export const NO_DEFINITION_STATUS = 'ai_reviewed_no_definition';
 export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for this expression (no_definition). ' +
   'Use only its well-known, standard meaning as a fixed Norwegian expression; if unsure, return empty fields.';
@@ -474,10 +474,19 @@ export function expressionOneLanguagePayload(context: string, review: any, id: s
 export function currentExpressionEvidence(row: any, id: string, currentContext?: string | null): boolean {
   const e = row?.enrichment_evidence;
   if (e?.expression_review_version !== EXPRESSION_REVIEW_VERSION || e?.expression_binding?.expression_id !== id) return false;
-  // D10 09.11.2026: a "≈" result is redone once the expression has its own explanation
-  if (e?.source?.no_definition === true && currentContext) {
-    if (e.review?.policy_version !== EXPRESSION_SEMANTIC_REVIEW_VERSION) return false;
-    try { if (JSON.parse(currentContext)?.no_definition !== true) return false; } catch { /* keep */ }
+  if (e.review?.policy_version !== EXPRESSION_SEMANTIC_REVIEW_VERSION) return false;
+  if (currentContext === null) return false;
+  if (currentContext !== undefined) {
+    try {
+      // Compare dictionary evidence, omitting prompt constraints and job-specific review metadata.
+      const basis = (s: any) => ({
+        expression_id: s.expression_id, lemma: s.lemma, pos: s.pos,
+        no_definition: s.no_definition === true, unconfirmed_unit: s.unconfirmed_unit === true,
+        definitions: s.definitions, sources: s.sources, usage: s.usage,
+        senses: s.senses?.map((v: any) => ({ ref: v.ref, definition: v.definition, address: v.address })),
+      });
+      if (!sameJson(basis(e.source), basis(JSON.parse(currentContext)))) return false;
+    } catch { return false; }
   }
   try {
     const content = typeof row.translation === 'string'

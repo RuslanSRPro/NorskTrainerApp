@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expressionContext, expressionEvidence, currentExpressionEvidence } from '../ai-enrichment-worker/expression-quality.ts';
+import { EXPRESSION_SEMANTIC_REVIEW_VERSION, expressionContext, expressionEvidence, currentExpressionEvidence } from '../ai-enrichment-worker/expression-quality.ts';
 import { QUALITY_VERSION, sourceSenseError, reviewDecisions, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
 const row = { id: 'expression-1', lemma: 'gripe seg i det', pos: 'expression',
   raw_sources: { source: 'NAOB', source_type: 'uttrykk', glosses: [
@@ -11,7 +11,7 @@ const answer = { translation_ua: ['стриматися'], translation_en: ['sto
   example_nb: 'Han ville lyve, men grep seg i det.', example_translation_ua: 'Він хотів збрехати, але стримався.',
   example_highlights_nb: ['grep seg i det'], example_highlights_uk: ['стримався'] };
 const input = { ref: 0, lemma: row.lemma, pos: row.pos, context, missing: ['translation_ua', 'translation_en', 'example'], answer };
-const review = { version: QUALITY_VERSION, status: 'accepted', approved_proposal: { context: JSON.parse(context), missing: input.missing, answer } };
+const review = { version: QUALITY_VERSION, policy_version: EXPRESSION_SEMANTIC_REVIEW_VERSION, status: 'accepted', approved_proposal: { context: JSON.parse(context), missing: input.missing, answer } };
 test('own NAOB definition only, not parent or cross-reference', () => {
   assert.equal(JSON.parse(context).definitions.length, 1);
   const bad = structuredClone(row); bad.raw_sources.glosses[0].naob_form = 'gripe';
@@ -51,7 +51,13 @@ test('unchecked or changed rows stale; approved rows retained', () => {
   const value = { language_code: 'uk' as const, translation: 'стриматися' };
   assert.equal(currentExpressionEvidence(value, row.id), false);
   const saved = { ...value, enrichment_evidence: expressionEvidence(context, review, row.id, value) };
-  assert.equal(currentExpressionEvidence(saved, row.id), true);
+  assert.equal(currentExpressionEvidence(saved, row.id, context), true);
+  const changed = { ...JSON.parse(context), definitions: ['Different meaning'] };
+  assert.equal(currentExpressionEvidence(saved, row.id, JSON.stringify(changed)), false);
+  const oldReview = { ...review, policy_version: 'd10_expression_quality_v4' };
+  const stale = { ...value, enrichment_evidence: expressionEvidence(context, oldReview, row.id, value) };
+  assert.equal(currentExpressionEvidence(stale, row.id, context), false);
+  assert.equal(currentExpressionEvidence(saved, row.id, null), false);
   assert.equal(currentExpressionEvidence({ ...saved, translation: 'схопитися за це' }, row.id), false);
 });
 test('shared reviewer separates accepted and rejected expressions in one batch', async () => {

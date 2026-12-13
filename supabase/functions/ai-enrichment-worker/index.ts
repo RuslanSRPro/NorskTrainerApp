@@ -123,7 +123,7 @@ function withRepairTrace(review: any, trace: Record<string, unknown> | undefined
   return { ...review, highlight_review: { ...review.highlight_review, repair: trace } };
 }
 import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } from '../_shared/example-evidence.ts';
-import { QUALITY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
+import { QUALITY_VERSION, REVIEW_POLICY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses,
@@ -1302,11 +1302,23 @@ function parseJsonFromText(text: string): any {
 
 // D10 15.10.2026: AI evidence written by the current review policy
 // (with or without an Ordbøkene article). Anything else is an old artifact.
-function hasCurrentAiEvidence(evidence: any): boolean {
-  return !!evidence && typeof evidence === 'object' &&
-    evidence.version === QUALITY_VERSION &&
-    (evidence.status === 'ai_reviewed' || evidence.status === 'ai_reviewed_no_article') &&
-    !!evidence.review && evidence.review.status === 'accepted';
+function hasCurrentAiEvidence(row: any): boolean {
+  const evidence = row?.enrichment_evidence;
+  const review = evidence?.review;
+  if (evidence?.version !== QUALITY_VERSION || review?.status !== 'accepted' ||
+      review.version !== QUALITY_VERSION || review.policy_version !== REVIEW_POLICY_VERSION ||
+      !['ai_reviewed', 'ai_reviewed_no_article'].includes(evidence.status)) return false;
+  const proposal = review.approved_proposal;
+  if (!Array.isArray(proposal?.missing) || !proposal?.answer) return false;
+  if (typeof row.translation === 'string') {
+    const field = row.language_code === 'uk' ? 'translation_ua' : row.language_code === 'en' ? 'translation_en' : null;
+    return field !== null && proposal.missing.includes(field) && Array.isArray(proposal.answer[field]) &&
+      proposal.answer[field].some((value: unknown) => typeof value === 'string' && value.trim() === row.translation.trim());
+  }
+  return proposal.missing.includes('example') &&
+    typeof row.example_text === 'string' && typeof row.translation_uk === 'string' &&
+    proposal.answer.example_nb?.trim() === row.example_text.trim() &&
+    proposal.answer.example_translation_ua?.trim() === row.translation_uk.trim();
 }
 
 function isAuthoritative(translationRow: any): boolean {
@@ -2108,7 +2120,7 @@ async function checkCandidateMissing(
   // are not affected. Expressions now require their own content-bound review.
   const staleAi = (row: any) => String(row?.source).toLowerCase() === AI_SOURCE &&
     !(candidate.kind === 'expression' ? currentExpressionEvidence(row, candidate.id, candidate.selectedContext)
-      : hasCurrentAiEvidence(row?.enrichment_evidence));
+      : hasCurrentAiEvidence(row));
   const eligibleTranslations = (allTranslations ?? []).filter((t: any) =>
     (!candidate.revalidateAi || String(t.source).toLowerCase() !== AI_SOURCE) && !staleAi(t));
   const usableTranslations = eligibleTranslations.filter(isUsableForCompleteness);
