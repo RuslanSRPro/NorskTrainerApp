@@ -1,3 +1,5 @@
+import { readingOccurrence, readingOccurrences, type ReadingOccurrence } from '../../services/readingOccurrences';
+import { tokenize as tokenizeAnalysis } from '../../supabase/functions/_shared/nlp/normalize';
 import { analysisInputEntries, isUnitAuditInput, expressionInputKey, analysisUnitQuery } from '../../services/analysisInput';
 // app/(tabs)/reading.tsx — themed version
 // Logic identical to original. Colours driven by useTheme().
@@ -471,7 +473,8 @@ function getFormLabels(word: any):TrainingFormItem[]{
 
 function normalizeToken(v:string){return String(v||"").toLowerCase().replace(/[.,!?;:()"«»]/g,"").replace(/^å\s+/i,"").replace(/^(en|ei|et)\s+/i,"").trim();}
 
-function adaptV7ResponseToLegacyFormat(v7:any,dict:Map<string,any>,resolvedLexemes:Map<string,any>):{ok:boolean;known:any[];missing:any[];expressions:any[]}{
+function adaptV7ResponseToLegacyFormat(v7:any,dict:Map<string,any>,resolvedLexemes:Map<string,any>):{ok:boolean;known:any[];missing:any[];expressions:any[];occurrences:ReadingOccurrence[]}{
+  const occurrences:ReadingOccurrence[]=[];
   const items:any[]=v7?.ingestion?.planned_items??[];
   const isOk=v7?.ok===true&&items.length>0;
   const known:any[]=[],missing:any[]=[],expressions:any[]=[];
@@ -481,6 +484,7 @@ function adaptV7ResponseToLegacyFormat(v7:any,dict:Map<string,any>,resolvedLexem
     const resolvedId=item.resolved?.lexeme_id?String(item.resolved.lexeme_id):null;
     const exact=resolvedId?resolvedLexemes.get(resolvedId)||null:null;
     if(item.match_type==="expression"){
+      occurrences.push(readingOccurrence(item,exact));
       expressions.push({text:item.surface_form||item.normalized_lemma,lemma:item.normalized_lemma,type:"expression",expression_subtype:item.expression_subtype??null,in_base:!!exact,
         found:exact,
         meaning_ua:exact?.ua||"",meaning_en:exact?.en||"",cefr:exact?.cefr||item.cefr||"",frequency_level:exact?.frequency_level||item.frequency_level||"",chunk_index:item.chunk_index??0});
@@ -489,11 +493,12 @@ function adaptV7ResponseToLegacyFormat(v7:any,dict:Map<string,any>,resolvedLexem
       const ld=resolvedId
         ? exact
         : lm;
+      occurrences.push(readingOccurrence(item,ld));
       if(ld)known.push({text:item.surface_form,lemma:ld.lemma||item.normalized_lemma,match_type:"single",in_base:true,found:ld,meaning_ua:ld.ua||"",meaning_en:ld.en||""});
       else missing.push({text:item.surface_form,lemma:item.normalized_lemma,type:item.pos??null,in_base:false,found:null,meaning_ua:"",meaning_en:""});
     }
   }
-  return{ok:isOk,known,missing,expressions};
+  return{ok:isOk,known,missing,expressions,occurrences};
 }
 
 function splitWords(t:string){return String(t||"").split(/\s+/).map(i=>i.trim()).filter(Boolean);}
@@ -999,10 +1004,12 @@ export default function ReadingScreen() {
   }
 
   function rebuildAnalysisFromEdgeResult(result:any,learnedIds:Set<string>,countReadingHits=true){
-    const map=new Map<string,any>();
-    for(const item of result.known||[]){if(!item.found)continue;for(const tok of (item.text||"").split(/\s+/).filter(Boolean)){const k=normalizeToken(tok);if(!k)continue;const lx={...item.found,learned:learnedIds.has(item.found.id)};if(!map.has(k)||lx.learned)map.set(k,lx);}}
-    for(const item of result.expressions||[]){if(!item.in_base||!item.found)continue;for(const tok of (item.text||"").split(/\s+/).filter(Boolean)){const k=normalizeToken(tok);if(!k)continue;const lx={...item.found,ua:item.found.ua||item.meaning_ua||"",en:item.found.en||item.meaning_en||"",learned:learnedIds.has(item.found.id)};if(!map.has(k)||lx.learned)map.set(k,lx);}}
-    const na=splitWords(text).map(raw=>{const k=normalizeToken(raw),found=map.get(k);let status:WordStatus="unknown";if(found?.learned)status="learned";else if(found)status="in_base";else if(functionWordsRef.current.has(k))status="function";return{text:raw,normalized:k,status,lexeme:found||null,translation:found?pickTranslation(found,lang):""};});
+    const na:AnalysisItem[]=readingOccurrences(text,result.occurrences,tokenizeAnalysis).map(({raw,card})=>{
+      const k=normalizeToken(raw);
+      const found=card?{...card,learned:learnedIds.has(card.id)}:null;
+      const status:WordStatus=found?(found.learned?"learned":"in_base"):(functionWordsRef.current.has(k)?"function":"unknown");
+      return {text:raw,normalized:k,status,lexeme:found,translation:found?pickTranslation(found,lang):""};
+    });
     setAnalysis(na);setHomonyms(collectHomonyms(na,resolvedLexemesRef.current||new Map()));setSentences(splitSentences(text));if(countReadingHits)boostReadingHits(na,preferred_user);
   }
 
