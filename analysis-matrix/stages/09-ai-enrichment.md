@@ -1,5 +1,10 @@
 # 09 — ИИ: перевод, пример, «≈»
 
+## M302a · 13.12.2026 · Локальный пакет
+
+Собственные статьи BM. Импорт без перезаписи, группировка по разделам, контекст и проверка показа. Node 165/165, SQL только на временных объектах. Не применено в Production. Старые строки требуют отдельной сверки. [C-1213-03](../decisions/C-1213-03-ordbokene-example-sections.md).
+
+
 ## Код [проверено]
 `ai-enrichment-worker/index.ts`, `pos-sense-guard.ts` (контекст статьи `loadSelectedContext`, проверка
 `reviewGenerated`, `sourceSenseError`), `source-cascade.ts`, `homograph-translation-guard.ts`, `openai-json.ts`

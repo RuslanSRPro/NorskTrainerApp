@@ -10,7 +10,7 @@ import { usableExpressionCheck } from './source-check-state.ts';
 import { naobArticlePage, naobSearchPage, lexinAnswer, lexinValue } from './source-page-recognition.ts';   // C-1207-19 stage B fix
 import { basisReader, basisReaderFull, recordRead, applyRefreshed, guardFailureOf, type BasisRead, type BasisReadResult, type PublishVariant, type PublishContinuation } from './basis-manifest.ts';   // C-1207-19
 import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRepair, tidyHighlightAnswer } from './highlight-repair.ts';
-import { ownExpressionSnapshot } from './ordbokene-expression-context.ts';
+import { ownExpressionSnapshot, unpinnedExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { currentNaobRawSources } from './naob-current-raw.ts';
 import { needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
@@ -1932,6 +1932,12 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
         'ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING'))[0];
       if (!cached) throw new Error('ORDBOKENE_EXPRESSION_SNAPSHOT_MISSING');
       ordbokeneSnapshot = await ownExpressionSnapshot(cached.payload, articleId, data.lemma, cached.fetched_at, expected);
+    } else if (ob.quality === 'structured_entry_match' &&
+        String(ob.evidence?.dictionary_code ?? '').toLowerCase() === 'bm' &&
+        String(ob.evidence?.article_id) === articleId && /^\d+$/.test(String(ob.evidence?.parent_article_id))) {
+      const cached = await read('ordbokene_cache', { article_id: Number(articleId), dictionary_code: 'bm' },
+        'ORDBOKENE_EXPRESSION_SNAPSHOT_READ_FAILED');
+      if (cached.length === 1) ordbokeneSnapshot = await unpinnedExpressionSnapshot(cached[0], articleId, data.lemma);
     }
 
     const own = await read('ordbokene_candidates', { expression_id: data.id, article_id: Number(articleId) },

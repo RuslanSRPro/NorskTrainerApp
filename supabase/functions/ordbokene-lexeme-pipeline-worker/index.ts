@@ -6,7 +6,8 @@ import {
   parseOrdbokeneArticles,
 } from '../_shared/authoritative-morphology-v2/parser.ts';
 import { isAuthoritativeLookupForm } from '../_shared/authoritative-morphology-v2/lookup-identity.ts';
-import { collectOrdbokeneArticleExamples } from '../_shared/d10-ordbokene-examples.ts';
+import { isExactExpressionArticle } from '../verification/adapters/expression-article.ts';
+import { expressionSourceRows } from '../_shared/ordbokene-expression-groups.ts';
 import { resolveCatalogKey } from '../_shared/catalog-key.ts';
 
 const corsHeaders = {
@@ -243,16 +244,13 @@ async function persistExpressionArticleExamples(expressionId:string,articleId:nu
       expression_lemma:expression?.lemma??null,article_lemma:cache.lemma??null};
   }
   const payload=cache.payload as Record<string,unknown>|null;
-  const examples=[...collectOrdbokeneArticleExamples(payload?.body ?? payload)].slice(0,10);
-  if (dryRun || !examples.length) return {ok:true,dry_run:dryRun,examples:examples.length};
-  const rows=examples.map((exampleText)=>({lexeme_id:null,expression_id:expressionId,
-    language_code:dictionaryCode==='nn'?'nn':'nb',example_text:exampleText,
-    translation_uk:null,source:'ordbokene',source_type:'source_example',
-    enrichment_evidence:{source:'ordbokene',dictionary_code:dictionaryCode,
-      article_id:articleId,expression_id:expressionId},
-    updated_at:new Date().toISOString()}));
+  const exact = isExactExpressionArticle(payload,String(articleId),expressionLemma);
+  const rows=expressionSourceRows(payload?.body ?? payload,expressionId,articleId,dictionaryCode,exact);
+  if (dryRun || !rows.length) return {ok:true,dry_run:dryRun,examples:rows.length};
+  // Re-reading a source is not a review. Never replace a translation, refusal,
+  // highlights, proof or timestamp on conflict, even with a concurrent reviewer.
   const {error}=await supabase.from('entity_examples').upsert(rows,
-    {onConflict:'lexeme_id,expression_id,language_code,source,example_text'});
+    {onConflict:'lexeme_id,expression_id,language_code,source,example_text',ignoreDuplicates:true});
   if(error) throw toReadableError(error,`persistExpressionArticleExamples(${expressionId})`);
   return {ok:true,dry_run:false,examples:rows.length};
 }

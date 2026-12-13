@@ -812,6 +812,17 @@ export function sourceSenseError(input: ReviewInput): string | null {
     }
   }
   if (input.missing.includes('example')) {
+    // M302a: a verbatim dictionary example attributed only to another
+    // section cannot prove the proposed main sense. Other text still needs review.
+    const primary = answerSenseRefs(input.answer)[0];
+    if (source.basis === 'expression' && primary && Array.isArray(source.senses) &&
+        input.missing.some(f => f === 'translation_ua' || f === 'translation_en')) {
+      const key = (v: unknown) => String(v ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
+      const owners = source.senses.filter((s: any) => s?.source === 'Ordbokene' &&
+        Array.isArray(s.address?.path) && Array.isArray(s.examples) &&
+        s.examples.some((quote: string) => key(quote) === key(input.answer.example_nb)));
+      if (owners.length && !owners.some((s: any) => s.ref === primary)) return 'AI_SENSE_AMBIGUOUS';
+    }
     // Highlight validity is recorded independently after semantic review.
   }
   // A bounded, source-triggered regression guard. This is not a general

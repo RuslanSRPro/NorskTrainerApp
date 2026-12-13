@@ -1,3 +1,4 @@
+import { addressCode, type DefinitionGroup } from '../_shared/ordbokene-expression-groups.ts';
 import { expressionUsageEvidence } from '../_shared/expression-source-usage.ts';
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
@@ -38,11 +39,7 @@ export const NO_DEFINITION_CONSTRAINT = 'No dictionary explanation exists for th
 // is "lexin-idiom:<parent>:<n>" (n = order of that parent's idioms here; diagnostics, never a permanent identity).
 // C-1117-02: a short stable code of an idiom's composite address (idiom text + gloss) - the AI's reference no longer
 // depends on the order of the idioms in the answer; the binding itself is the composite address (record)
-export function addressCode(text: string): string {
-  let h = 0x811c9dc5;
-  for (const ch of text) { h ^= ch.codePointAt(0)!; h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, '0');
-}
+export { addressCode };
 
 // C-1117-02: records of a source are used only when that source's own check confirmed the unit (done, found);
 // Wiktionary records only when the Norwegian domain gave the result (its page is the one the records come from)
@@ -167,7 +164,8 @@ export function definitionSenses(records: Array<{ definition: string; provider: 
 
 // Only definitions belonging to this catalog entry; never the parent word's preview.
 export function expressionContext(row: any): string {
-  const raw = row.ordbokene_snapshot ? {} : row.raw_sources ?? {};
+  const raw = row.ordbokene_snapshot && !(row.ordbokene_snapshot.groups?.length && row.raw_sources?.source === 'NAOB')
+    ? {} : row.raw_sources ?? {};
   const evidence = row.verification_evidence ?? {};
   const definitions: string[] = [];
   const sources: Record<string, unknown>[] = [];
@@ -180,13 +178,22 @@ export function expressionContext(row: any): string {
   const define = (definition: string, provider: string, address: Record<string, unknown>, usage: string | null = null) => {
     definitions.push(definition); records.push({ definition, provider, address, usage });
   };
+  let groups: DefinitionGroup[] = [];
   const ob = evidence.Ordbokene;
   const article = String(ob?.article_id ?? ob?.evidence?.article_id ?? ob?.evidence?.raw_preview?.article_id ?? '');
   if (row.ordbokene_snapshot && ob?.status === 'done' && ob?.whole_unit_match === true &&
       String(row.ordbokene_snapshot.article_id) === article) {
-    (row.ordbokene_snapshot.definitions as string[]).forEach((d, i) => define(d, 'Ordbokene',
-      { provider: 'Ordbokene', dictionary: 'bm', article_id: article, position: i + 1 }));
-    examples.push(...row.ordbokene_snapshot.examples);
+    groups = row.ordbokene_snapshot.groups ?? [];
+    if (groups.length) {
+      for (const g of groups) define(g.glosses.join('; '), 'Ordbokene',
+        { provider: 'Ordbokene', dictionary: 'bm', article_id: article, path: g.path });
+      // Do not offer other sections' examples as undifferentiated evidence.
+      if (groups.length === 1) examples.push(...groups[0].examples);
+    } else {
+      (row.ordbokene_snapshot.definitions as string[]).forEach((d, i) => define(d, 'Ordbokene',
+        { provider: 'Ordbokene', dictionary: 'bm', article_id: article, position: i + 1 }));
+      examples.push(...row.ordbokene_snapshot.examples);
+    }
     sources.push({ provider: 'Ordbokene', dictionary: 'bm', article_id: article,
       snapshot: row.ordbokene_snapshot.snapshot });
   }
@@ -372,12 +379,17 @@ export function expressionContext(row: any): string {
         'Translate the whole expression, not its individual words.',
         'The example and its Ukrainian translation must illustrate the same sense as the equivalent.'] });
   }
-  const senses = definitionSenses(records);
+  const senses = groups.length ? groups.slice(0, EXPRESSION_SENSES_MAX).map((g, i) => ({
+    ref: g.ref, source: 'Ordbokene', definition: records[i].definition, address: records[i].address,
+    examples: g.examples, ...(g.aliases.length ? { legacy_refs: g.aliases } : {}),
+  })) : definitionSenses(records);
   if (senses.length >= 2) {
     return JSON.stringify({ basis: 'expression', expression_id: row.id, lemma: row.lemma,
       pos: row.pos ?? 'expression', definitions: [...new Set(definitions)], examples, sources, senses, ...hintFields,
       sense_choice_required: true,
-      translation_constraints: ['Translate the whole expression in its attested sense, not its individual words.',
+      translation_constraints: [...(groups.length ? [
+        'Each sense is one dictionary section. Its glosses are alternatives, not separate senses. Use only ref, never legacy_refs. Examples belong to their own section; use only the first selected sense for the example and its translation.'
+      ] : []), 'Translate the whole expression in its attested sense, not its individual words.',
         'Each translation renders ONE of context.senses; name it in sense_refs, in the same order as the translations.',
         'The expression has several explanations: the main sense is the first one; give TWO translations (one per sense, the ' +
           'same order in Ukrainian and English) only when the second is another standard use clearly different from the first.',

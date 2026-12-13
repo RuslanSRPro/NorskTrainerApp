@@ -1,18 +1,8 @@
 import { isExactExpressionArticle } from '../verification/adapters/expression-article.ts';
 import { renderOrdbokeneContent, collectOrdbokeneArticleExamples } from '../_shared/d10-ordbokene-examples.ts';
-import { conceptLabel, isLabelItem } from '../_shared/ordbokene-concepts.ts';   // C-1207-11
+import { expressionGroups, isReferenceOnlyExplanation } from '../_shared/ordbokene-expression-groups.ts';
+export { isReferenceOnlyExplanation };
 
-// C-1207-11 (query 1059, «sterk bøyning»): an explanation that is only a reference - a label of the reference role («jf» =
-// jamfør) and article references, no text of its own (content "$ $") - is a «see also», never a meaning of this expression.
-// Judged by the STRUCTURE of the node, as the extractor of the candidates and the word reader do (C-1117-07/08), not by
-// the word «jamfør» in the text: an explanation that mentions a reference beside its own text stays a meaning.
-export function isReferenceOnlyExplanation(node: any): boolean {
-  return typeof node?.content === 'string' && Array.isArray(node.items) && node.content.replace(/\$/g, '').trim() === '' &&
-    node.items.some((i: any) => i?.type_ === 'article_ref') &&
-    node.items.some((i: any) => isLabelItem(i) && conceptLabel(String(i.id ?? '')).role === 'reference') &&
-    node.items.every((i: any) => i?.type_ === 'article_ref' ||
-      (isLabelItem(i) && conceptLabel(String(i.id ?? '')).role === 'reference'));
-}
 /** The texts of the article's own explanations (nested sub-articles not entered), without the «see also» ones. */
 export function ownExplanationTexts(definitionsNode: unknown): string[] {
   const definitions: string[] = [];
@@ -42,7 +32,23 @@ export async function ownExpressionSnapshot(payload: any, articleId: string, lem
   }
   if (!isExactExpressionArticle(payload, articleId, lemma.replace(/^å\s+/i, '')) &&
       !isExactExpressionArticle(payload, articleId, lemma)) throw new Error('ORDBOKENE_EXPRESSION_IDENTITY_CHANGED');
+  return articleContext(payload, articleId, fetchedAt, hash);
+}
+
+// Earlier verified subarticles do not always pin a snapshot. Only an exact
+// registered BM expression, read through the publication manifest, qualifies.
+// This branch never replaces a missing/mismatched *pinned* snapshot.
+export async function unpinnedExpressionSnapshot(cache: any, articleId: string, lemma: string) {
+  if (!cache?.fetched_at || !isExactExpressionArticle(cache.payload, articleId, lemma)) return null;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(cache.payload)));
+  const hash = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+  const snapshot = articleContext(cache.payload, articleId, cache.fetched_at, hash);
+  return snapshot.groups.length ? snapshot : null;
+}
+
+function articleContext(payload: any, articleId: string, fetchedAt: string, hash: string) {
   const definitions = ownExplanationTexts(payload.body?.definitions);
-  return { article_id: articleId, dictionary_code: 'bm', definitions: [...new Set(definitions)],
+  const groups = expressionGroups(payload.body, articleId);
+  return { article_id: articleId, dictionary_code: 'bm', groups, definitions: [...new Set(definitions)],
     examples: [...collectOrdbokeneArticleExamples(payload)], snapshot: { fetched_at: fetchedAt, json_sha256: hash } };
 }

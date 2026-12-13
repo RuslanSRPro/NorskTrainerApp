@@ -13,11 +13,29 @@ export type KeptPlan = { action: 'keep' | 'reorder' | 'regenerate'; reason: stri
   uk: string[]; en: string[]; senseRefs: string[] };
 
 export function planKeptPairs(source: any, uk: OldRow[], en: OldRow[]): KeptPlan {
+  // Older reviews used one address per gloss. Accept only unambiguous
+  // aliases in this exact basis. Never mutate a stored proposal or its proof.
+  if (source?.basis === 'expression' && Array.isArray(source.senses) &&
+      source.senses.some((s: any) => Array.isArray(s?.legacy_refs))) {
+    const current = (r: OldRow): OldRow => {
+      if (!r.sense) return r;
+      const owners = source.senses.filter((s: any) => s.ref === r.sense ||
+        (s.source === 'Ordbokene' && Array.isArray(s.legacy_refs) && s.legacy_refs.includes(r.sense)));
+      return owners.length === 1 ? { ...r, sense: owners[0].ref } : r;
+    };
+    uk = uk.map(current);
+    en = en.map(current);
+  }
   const expected = expectedMainSense(source);
   const ukT = uk.map((r) => r.translation.trim()), enT = en.map((r) => r.translation.trim());
   const ukRefs = uk.map((r) => r.sense), enRefs = en.map((r) => r.sense);
   const same = (reason: string): KeptPlan => ({ action: 'keep', reason, expected, uk: ukT, en: enT,
     senseRefs: ukRefs.filter((x): x is string => Boolean(x)) });
+  // Two previously distinct gloss addresses can now resolve to the SAME section.
+  if ([ukRefs, enRefs].some(refs => refs.length > 1 && refs[0] && refs[0] === refs[1]) &&
+      source?.basis === 'expression' && source.senses?.some((s: any) => s?.legacy_refs?.length)) {
+    return { action: 'regenerate', reason: 'duplicate_section', expected, uk: [], en: [], senseRefs: [] };
+  }
   if (!expected.ref) return same(`no_expected_sense:${expected.reason ?? 'none'}`);
   if (basisSenses(source).senses.length < 2) return same('single_sense_basis');
   // both languages carry sense addresses: the pairs are built BY ADDRESS in every branch (external review 27.11: the
