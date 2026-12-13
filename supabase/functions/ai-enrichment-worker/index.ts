@@ -3656,14 +3656,12 @@ export async function reviewExistingTranslations(
         // C-1117-36: with the old example when it was reviewed and approved together with the translation
         const entry = await writeAiResult(supabase, c, reviewed, p.needsReview,
           p.existingEnglishTranslation, keptAnswer as any).finally(() => { c.g7KeepingNow = false; c.publishContinuation = null; });
-        if (!entry.write_errors || !('fromSecond' in old && old.fromSecond)) {
-          processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
-        }
         if (entry.write_errors) {   // C-1211-01: nothing was published (a word's card unchanged) - the item leaves this call
           const text = (entry.write_errors as string[]).join('; ');
           await keepFailed(ref, c, new Error(text), text);
           continue;
         }
+        processed.push({ ...entry, kept_existing_translation: true, ...(reviewed.includes('example') ? { kept_existing_example: true } : {}) });
         await finishG7(ref, true);   // C-1207-08
         p.missing = p.missing.filter((f) => !reviewed.includes(f));
         // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)
@@ -3859,6 +3857,10 @@ async function anchorExampleToCardTranslation(
           else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
         }
         const entry = await writeAiResult(supabase, c, ['example'], p.needsReview, p.existingEnglishTranslation, keptAnswer);
+        if ((Array.isArray(entry.write_errors) && entry.write_errors.length > 0) || entry.example_written !== true) {
+          deferExampleItem(c, errors, 'EXAMPLE_KEEP_WRITE_FAILED: publication was not confirmed');
+          continue;
+        }
         processed.push({ ...entry, kept_existing_example: true });
         p.missing = p.missing.filter((f) => f !== 'example');
         // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)

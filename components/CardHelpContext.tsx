@@ -15,16 +15,17 @@ export function CardHelpContext({entityId,lang,enabled,styles,part}:{
   if(!enabled)return null;
   if(!value&&!failed)return null;
   const tr=(ua:string,en:string,no:string)=>lang==='ua'?ua:lang==='no'?no:en;
-  const date=value?.analysis?.started_at?new Date(value.analysis.started_at):null;
+  const hasLastAnalysis = value != null && 'last_analysis_at' in value;
+  const stamp = hasLastAnalysis ? value?.last_analysis_at : value?.analysis?.started_at;
+  const date = stamp ? new Date(stamp) : null;
   const showMain=part!=='frequency',showFrequency=part!=='main';
   if(!showMain&&!value)return null;
   return <>
     {showMain?<View style={styles.definitionBox}>
-      <Text style={styles.sectionTitle}>{tr('Останній запуск аналізу','Last analysis started','Siste analysestart')}</Text>
+      <Text style={styles.sectionTitle}>{hasLastAnalysis ? tr('Останній аналіз','Last analysis','Siste analyse') : tr('Останній запуск аналізу','Last analysis started','Siste analysestart')}</Text>
       <Text style={styles.definitionItem}>{date&&!Number.isNaN(date.getTime())
         ?date.toLocaleString(lang==='ua'?'uk-UA':lang==='no'?'nb-NO':'en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
-        :failed?tr('Не вдалося завантажити','Could not load','Kunne ikke laste'):tr('Немає збереженої дати','No recorded date','Ingen lagret dato')}
-        {value?.analysis?.kind==='synonym_candidate'?tr(' · фоновий аналіз',' · background analysis',' · bakgrunnsanalyse'):''}</Text>
+        :failed?tr('Не вдалося завантажити','Could not load','Kunne ikke laste'):tr('Немає збереженої дати','No recorded date','Ingen lagret dato')}</Text>
     </View>:null}
     {showMain&&(()=>{
       // C-1117-32: all confirming sources when the server gives them, else the catalog type as before

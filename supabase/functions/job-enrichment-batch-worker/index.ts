@@ -617,12 +617,12 @@ function aiItemOutcomeCode(data: any, identity: string, itemId: string): string 
   // reviewed and kept (cheap) is told apart from a new generation (ai_kept vs ai_written / ai_example_written)
   const mine = rows.filter((r: any) => r && (String(r.id) === identity || String(r.lexeme_id) === identity ||
     String(r.id) === itemId));
-  if (!mine.length) return null;
+  if (!mine.length || mine.some(r => Array.isArray(r.write_errors) && r.write_errors.length)) return null;
   const fresh = mine.filter((r: any) => r.kept_existing_translation !== true && r.kept_existing_example !== true);
   if (fresh.some((r: any) => Number(r.translations_written ?? 0) > 0)) return 'ai_written';
   if (fresh.some((r: any) => r.example_written === true)) return 'ai_example_written';
   if (mine.some((r: any) => r.kept_existing_translation === true || r.kept_existing_example === true)) return 'ai_kept';
-  if (mine.some((r: any) => r.skipped === true)) return 'ai_not_needed';
+  if (mine.some((r: any) => r.skipped === true || r.kept_dictionary_example === true)) return 'ai_not_needed';
   return null;
 }
 
@@ -696,11 +696,18 @@ async function runAggregateResidue<T extends { id: string }>(params: {
       await writeBatchOutcome(params.jobId,params.chain,item.id,outcome.status,outcome.code,itemDetail,delay,
         matching.length?matchingRaw:undefined);
     }else{
-      successful++;
       // C-1114-13: the AI chains record what AI really did for the item (ai_written = translations written,
       // ai_example_written = only an example, ai_not_needed = nothing was missing, e.g. a Lexin translation exists);
       // the job window counts it (get_job_chain_progress)
       const aiCode=AI_OUTCOME_CHAINS.has(params.chain)?aiItemOutcomeCode(result.data,identity,item.id):null;
+      if (!aiCode && (params.chain === 'authoritative_ai_fallback' || params.chain === 'expression_ai_fallback')) {
+        failed++;
+        retryable++;
+        await writeBatchOutcome(params.jobId, params.chain, item.id, 'retry', 'ai_item_result_missing',
+          { id: item.id, identity }, 5);
+        continue;
+      }
+      successful++;
       await writeBatchOutcome(params.jobId,params.chain,item.id,'done',aiCode??outcome.code,result.data);
     }
   }
