@@ -382,6 +382,44 @@ function selectContextualResolutions(
   return normalizedResolutions;
 }
 
+// M305. Only after the original dictionary lookup misses. Use the contextual
+// V2 result already obtained for this token. Never rewrite the other words.
+const OBJECT_PRONOUNS = new Set(['meg','deg','ham','henne','den','det','oss','dere','dem']);
+
+function matchResolvedHead(
+  tokens: string[], start: number, stop: number,
+  dict: Map<string, ExpressionRow>, rows: SurfaceResolution[],
+): ReturnType<typeof findKnownExpression> {
+  if (rows.length !== 1 || start >= stop) return null;
+  const row = rows[0];
+  const features = row.grammatical_features;
+  if (!row.lexeme_id || row.pos !== 'verb' || features?.resolver !== 'resolve_surface_form_v2' ||
+      Number(features.v2_candidate_count) !== 1 ||
+      !Array.isArray(features.v2_form_types) || !features.v2_form_types.some(t => t && t !== 'base')) return null;
+  const lemma = normalizeExpression(row.lemma);
+  if (!lemma || lemma.includes(' ') || lemma === normalizeExpression(tokens[start])) return null;
+
+  const limit = Math.min(stop, start + MAX_PHRASE_TOKENS - 1);
+  for (let end = limit; end > start; end--) {
+    const tail = tokens.slice(start + 1, end + 1);
+    const key = normalizeExpression([lemma, ...tail].join(' '));
+    const expr = dict.get(key);
+    if (expr?.pos !== 'expression') continue;
+
+    // A registered short idiom can overlap a separated particle verb.
+    // Preserve the tokens for later analysis instead of guessing either sense.
+    if (end === start + 1 && end < stop && OBJECT_PRONOUNS.has(normalizeExpression(tail[0])) &&
+        dict.has(normalizeExpression(lemma + ' ' + tokens[end + 1]))) return null;
+
+    return {
+      expr, rawSurface: tokens.slice(start, end + 1).join(' '),
+      normalizedKey: expr.normalized_key || key, end,
+      matchStrategy: 'compound_normalized', compoundNormalized: key,
+    };
+  }
+  return null;
+}
+
 export async function planItems(
   text: string,
   expressionDict: Map<string, ExpressionRow>,
@@ -398,6 +436,39 @@ export async function planItems(
   const covered = new Set<number>();
   const items: PlannedItem[] = [];
 
+  function recordExpression(index: number, expressionMatch: NonNullable<ReturnType<typeof findKnownExpression>>) {
+    const expr = expressionMatch.expr;
+
+    items.push({
+      raw_input: expressionMatch.rawSurface,
+      normalized_input: expressionMatch.normalizedKey,
+      normalized_lemma: expressionMatch.normalizedKey,
+      surface_form: expressionMatch.rawSurface,
+      pos: 'expression',
+      match_type: 'expression',
+      // Legacy-only lexemes have no expression_catalog identity. Preserve
+      // recognition without passing a lexeme UUID as an expression UUID.
+      expression_id: expr.legacy_lexeme_id ? null : expr.id,
+      token_start: index,
+      token_end: expressionMatch.end,
+      expression_subtype: expr.expression_subtype,
+      resolved: expr.legacy_lexeme_id ? {
+        lexeme_id: expr.legacy_lexeme_id,
+        lemma: expr.lemma,
+        pos: 'expression',
+        form_type: 'expression',
+        grammatical_features: {resolver:'legacy_expression_lexeme'},
+        confidence: 'high',
+        source: 'legacy_expression_lexeme',
+      } : null,
+      match_strategy: expressionMatch.matchStrategy,
+      compound_normalized: expressionMatch.compoundNormalized,
+      network_root_lemma: null,
+    });
+
+    markCovered(covered, index, expressionMatch.end);
+  }
+
   for (let index = 0; index < tokensRaw.length; index++) {
     if (covered.has(index)) continue;
 
@@ -413,36 +484,7 @@ export async function planItems(
     );
 
     if (expressionMatch) {
-      const expr = expressionMatch.expr;
-
-      items.push({
-        raw_input: expressionMatch.rawSurface,
-        normalized_input: expressionMatch.normalizedKey,
-        normalized_lemma: expressionMatch.normalizedKey,
-        surface_form: expressionMatch.rawSurface,
-        pos: 'expression',
-        match_type: 'expression',
-        // Legacy-only lexemes have no expression_catalog identity. Preserve
-        // recognition without passing a lexeme UUID as an expression UUID.
-        expression_id: expr.legacy_lexeme_id ? null : expr.id,
-        token_start: index,
-        token_end: expressionMatch.end,
-        expression_subtype: expr.expression_subtype,
-        resolved: expr.legacy_lexeme_id ? {
-          lexeme_id: expr.legacy_lexeme_id,
-          lemma: expr.lemma,
-          pos: 'expression',
-          form_type: 'expression',
-          grammatical_features: {resolver:'legacy_expression_lexeme'},
-          confidence: 'high',
-          source: 'legacy_expression_lexeme',
-        } : null,
-        match_strategy: expressionMatch.matchStrategy,
-        compound_normalized: expressionMatch.compoundNormalized,
-        network_root_lemma: null,
-      });
-
-      markCovered(covered, index, expressionMatch.end);
+      recordExpression(index, expressionMatch);
       continue;
     }
 
@@ -514,6 +556,12 @@ export async function planItems(
       rawResolutions,
       resolutionContext,
     );
+
+    const byHead = matchResolvedHead(tokensRaw, index, sentenceStop, expressionDict, resolutions);
+    if (byHead) {
+      recordExpression(index, byHead);
+      continue;
+    }
 
     // ФИКС (v1.3): resolveSurfaceForm теперь возвращает МАССИВ вариантов,
     // а не один. Для слова внутри текста (есть соседние токены) RPC уже
