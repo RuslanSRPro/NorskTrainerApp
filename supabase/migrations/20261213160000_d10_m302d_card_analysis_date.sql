@@ -30,7 +30,13 @@ AS $fn$
       )
   )
   SELECT greatest(
-    (SELECT max(j.finished_at) FROM jobs h JOIN public.lexeme_processing_jobs j ON j.id = h.job_id
+    (SELECT max(greatest(j.finished_at,
+       CASE WHEN j.summary->'execution_completed' = 'true'::jsonb
+              AND fin.stamp ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+              AND pg_input_is_valid(fin.stamp, 'timestamptz')
+            THEN fin.stamp::timestamptz END))
+     FROM jobs h JOIN public.lexeme_processing_jobs j ON j.id = h.job_id
+     CROSS JOIN LATERAL (SELECT j.summary->>'supervisor_completed_at' AS stamp) fin
      WHERE j.status = 'completed'),
     (SELECT max(CASE WHEN stamp ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' AND pg_input_is_valid(stamp, 'timestamptz')
                      THEN stamp::timestamptz END) FROM reviews)
