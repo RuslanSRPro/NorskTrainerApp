@@ -27,7 +27,7 @@ export function componentMorphology(lemma: string, rows: any[]): SourceMorpholog
     : pos === 'noun' ? ['noun_singular_indefinite','noun_singular_definite','noun_plural_indefinite','noun_plural_definite'] : [];
   return { status: 'available', lemma: lower(list[0].lemma), pos, source: 'Ordbokene', article_id: String(list[0].article_id),
     url: `https://ord.uib.no/bm/article/${list[0].article_id}.json`, forms,
-    complete: required.length > 0 && required.every(k => keys.has(k)), via: 'expression_root' } as SourceMorphology;
+    complete: required.length > 0 && required.every(k => keys.has(k)), via: list[0].root_lexeme_id === null ? 'expression_v2_component' : 'expression_root' } as SourceMorphology;
 }
 // Batched reads of source caches only. A lexeme_id, a saved card form or old AI approval is never required.
 // C-1207-19 stage B: with readerOf every read of a card goes through d10_basis_read_v1 of that card (its manifest), so the

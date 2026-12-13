@@ -953,6 +953,10 @@ async function updateJobStatus(
     };
   }
 
+  const finalTerminal = completionPhase === 'final' &&
+    (status === 'completed' || status === 'needs_manual_review');
+  if (finalTerminal) payload.finished_at = payload.updated_at;
+
   const { error } = await supabase
     .from('lexeme_processing_jobs')
     .update(payload)
@@ -1033,6 +1037,7 @@ async function updateJobStatus(
       wake('main-sense-ai', () => pendingCount('main-sense-ai', 'd10_main_sense_ai_pending_v1'), 'main-sense-ai-worker'),
       // C-1119-05 (agreed 19.11.2026): frequency and display level - put the job's units in the queue first
       wake('frequency-level', async () => {
+        if (!finalTerminal) return false;
         const { data: queued, error: frequencyQueueError } = await supabase.rpc('d10_frequency_enqueue_job_v1', { p_job_id: jobId });
         if (frequencyQueueError) console.warn('[frequency-level] enqueue failed', jobId, safeStringify(frequencyQueueError));
         return Number(queued ?? 0) > 0 || await pendingCount('frequency-level', 'd10_frequency_pending_v1');
@@ -2254,21 +2259,21 @@ async function processOneStepInner(jobId: string): Promise<Record<string, unknow
           );
         }
 
-        state.stage = 'done';
-        state.last_error = null;
-
         // D10 25.10.2026 (point 4): words "for review" are listed with the
         // completed job (admission gate + translation marks).
         const reviewItems = [
           ...(admissionBlocked > 0 ? gateSplit.review : (await gateReviewSplit(jobId, 0)).review),
           ...(await markedReviewEntries(jobId)),
         ];
-        await updateJobStatus(jobId, 'completed', {
+        const finalized = await updateJobStatus(jobId, 'completed', {
           supervisor_completed_at: new Date().toISOString(),
           execution_completed: true,
           review_items: reviewItems,
           review_count: reviewItems.length,
         });
+        if (!finalized) throw new Error('Failed to persist final job status');
+        state.stage = 'done';
+        state.last_error = null;
         await refreshJobProblemCards(jobId);
 
         // Package 3B shadow observation is deliberately post-terminal:
