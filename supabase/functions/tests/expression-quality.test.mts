@@ -123,3 +123,33 @@ test('unconfirmed Ordbokene candidate cannot supply a definition', () => {
     verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true } } };
   assert.deepEqual(JSON.parse(expressionContext(r)).definitions, []);
 });
+
+test('M302b sends the scope check to both expression generation and review', async () => {
+  const { generateExpressions, reviewExpressions } = await import('../ai-enrichment-worker/expression-ai.ts');
+  const originalFetch = globalThis.fetch;
+  const originalDeno = (globalThis as any).Deno;
+  const prompts: string[] = [];
+  (globalThis as any).Deno = { env: { get: () => 'test-only' } };
+  globalThis.fetch = async (_url, request) => {
+    prompts.push(JSON.parse(String(request?.body)).input);
+    return Response.json({ status: 'completed', output: [{ type: 'message',
+      content: [{ type: 'output_text', text: '{"items":[]}' }] }] });
+  };
+  try {
+    const { answer: proposal, ...request } = input;
+    await generateExpressions([request]);
+    await reviewExpressions([{ ...request, answer: proposal }]);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /Generate corrected Norwegian expression/);
+    assert.match(prompts[1], /Independently review Norwegian expressions/);
+    for (const prompt of prompts) {
+      assert.match(prompt, /surrounding sentence changes but the selected sense stays the same/);
+      assert.match(prompt, /Preserve details required by the selected definition/);
+      assert.match(prompt, /allow natural grammatical restructuring/);
+      assert.ok(prompt.includes(row.lemma));
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (globalThis as any).Deno = originalDeno;
+  }
+});
