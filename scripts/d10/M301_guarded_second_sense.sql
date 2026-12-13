@@ -106,7 +106,7 @@ BEGIN
 END
 $f$;
 -- M300. Both replacements are atomic. No content rewrite.
-\ir ../../supabase/migrations/20261212163000_d10_preserve_accepted_second_sense.sql
+\ir p1-sources/20261212163000_d10_preserve_accepted_second_sense.sql
 
 
 -- FIXTURE ONLY
@@ -599,8 +599,8 @@ BEGIN
     'refreshed', private.d10_basis_refreshed_v1(p_manifest, NULL, p_expression_id));
 END $function$
 ;
-\ir ../../supabase/migrations/20261212183000_d10_m301_guarded_second_sense.sql
-\ir ../../supabase/migrations/20261212183000_d10_m301_guarded_second_sense.sql
+\ir p1-sources/20261212183000_d10_m301_guarded_second_sense.sql
+\ir p1-sources/20261212183000_d10_m301_guarded_second_sense.sql
 DO $integration$
 DECLARE
  k uuid:='11111111-1111-4111-8111-111111111111'; card uuid; item jsonb; ex boolean; lang text; peer text; p jsonb; ctx jsonb;

@@ -101,9 +101,12 @@ test('a matching cache label alone cannot issue a section proof',()=>{
   assert.ok(expressionSourceRows(body,'c',42,'bm',false).every(x=>!x.enrichment_evidence.ordbokene_binding));
 });
 test('the SQL fixture uses the packaged candidate function, isolated in pg_temp',()=>{
-  const migration=readFileSync(new URL('../../migrations/20261213093000_d10_m302a_expression_examples.sql',import.meta.url),'utf8').replaceAll('\r','');
+  const migration=readFileSync(new URL('../../migrations/20261213200837_d10_p1_m300_m301_m302a_m302d.sql',import.meta.url),'utf8').replaceAll('\r','');
   const fixture=readFileSync(new URL('../../../scripts/d10/M302a_expression_examples.sql',import.meta.url),'utf8').replaceAll('\r','');
-  const fn=migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION')).trim();
+  const start=migration.indexOf('CREATE OR REPLACE FUNCTION private.d10_card_example_candidates_v1');
+  const end=migration.indexOf('-- Latest completed analysis of this card',start);
+  assert.ok(start>=0 && end>start);
+  const fn=migration.slice(start,end).trim();
   assert.ok(fn.startsWith('CREATE OR REPLACE FUNCTION private.d10_card_example_candidates_v1'));
   assert.ok(fixture.includes(fn.replaceAll('public.','pg_temp.').replace('private.','pg_temp.').replace('SECURITY DEFINER','SECURITY INVOKER')));
   assert.ok(fixture.trim().endsWith('ROLLBACK;'));
