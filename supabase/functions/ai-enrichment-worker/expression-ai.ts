@@ -288,7 +288,8 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   }
   return decisions;
 }
-const EXPRESSION_SCOPE_RULE = `For a dictionary-defined sense, identify which actions, participants and circumstances belong to the expression itself. In each target language, check whether the equivalent still applies when the surrounding sentence changes but the selected sense stays the same. Keep details supplied only by the surrounding predicate or situation in the sentence translation. Preserve details required by the selected definition and allow natural grammatical restructuring.`;
+const EXPRESSION_SCOPE_RULE = `For a dictionary-defined sense, identify which actions, participants and circumstances belong to the expression itself. In each target language, check whether the equivalent still applies when the surrounding sentence changes but the selected sense stays the same. Keep details supplied only by the surrounding predicate or situation in the sentence translation. Preserve details required by the selected definition and allow natural grammatical restructuring.
+Distinguish alternative glosses for a sense from features combined in a single gloss. For each requested language, check that each required feature of the chosen gloss is conveyed explicitly or entailed by a natural paraphrase. An equivalent need not mirror the number of source words, but a required feature missing from one language cannot be supplied by the other language or the example. On a retry, repair the named omission or addition while preserving the features that already match the selected gloss.`;
 
 export async function generateExpressions(inputs: any[]): Promise<Map<number, any>> {
   const item = object({ ref: { type: 'integer' }, lemma: string,

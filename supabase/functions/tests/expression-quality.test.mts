@@ -153,6 +153,9 @@ test('M302b sends the scope check to both expression generation and review', asy
       assert.match(prompt, /surrounding sentence changes but the selected sense stays the same/);
       assert.match(prompt, /Preserve details required by the selected definition/);
       assert.match(prompt, /allow natural grammatical restructuring/);
+      assert.match(prompt, /alternative glosses for a sense from features combined in a single gloss/);
+      assert.match(prompt, /explicitly or entailed by a natural paraphrase/);
+      assert.match(prompt, /repair the named omission or addition while preserving the features/);
       assert.ok(prompt.includes(row.lemma));
     }
   } finally {
