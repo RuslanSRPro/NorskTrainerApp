@@ -310,6 +310,7 @@ Use exact source examples when suitable.
 ${EXPRESSION_SCOPE_RULE}
  Previous rejected proposals are not evidence.
 Use previous_rejection as reviewer feedback: repair the identified semantic error instead of repeating it; the fresh answer is reviewed independently.
+If retained_retry_translation is supplied, keep its field value exactly for its selected sense. Repair the other language using the Norwegian definition and the feedback. Return both fields and the same sense reference. The complete pair will be independently reviewed.
 For an expression without a supplied definition, use its established fixed or speech-act meaning. A plausible ordinary
 sentence with the same words is not evidence for that meaning. If you cannot distinguish them confidently, return the
 existing refusal format. For a figurative source sense, make the example illustrate that figurative use.

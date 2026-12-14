@@ -1,3 +1,4 @@
+import { sameJson } from '../_shared/canonical-json.ts';
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.
 uk_scope_supported and en_scope_supported: when own definitions are supplied (including definitions inside source records),
@@ -157,4 +158,53 @@ export function acceptedTranslations<T extends Record<string, any>>(ai: T, revie
   return { ...ai, translation_ua: approved.translation_ua, translation_en: approved.translation_en,
     ...(approved.sense_refs !== undefined ? { sense_refs: approved.sense_refs } : {}),
     ...(approved.sense_ref !== undefined ? { sense_ref: approved.sense_ref } : {}) };
+}
+
+// A rejected pair can supply one verified equivalent to the retry draft.
+export type RetainedRetryTranslation = {
+  field: 'translation_ua' | 'translation_en';
+  value: string;
+  senseRef: string;
+};
+
+export function retainedRetryTranslation(context: string | null | undefined, missing: string[],
+  diagnostic: any): RetainedRetryTranslation | null {
+  if (!context || !missing.includes('translation_ua') || !missing.includes('translation_en') ||
+      diagnostic?.status !== 'rejected') return null;
+  const proposal = diagnostic.approved_proposal;
+  let source: any;
+  try { source = JSON.parse(context); } catch { return null; }
+  if (!sameJson(source, proposal?.context) || !Array.isArray(proposal?.missing) ||
+      !proposal.missing.includes('translation_ua') || !proposal.missing.includes('translation_en')) return null;
+  const answer = proposal.answer;
+  const nonemptySingle = (values: unknown): values is [string] =>
+    Array.isArray(values) && values.length === 1 && typeof values[0] === 'string' && !!values[0].trim();
+  if (!nonemptySingle(answer?.translation_ua) || !nonemptySingle(answer?.translation_en)) return null;
+  const refs = refsOf(answer);
+  if (refs.length > 1) return null;
+  const senseRef = refs[0] ?? '';
+  const senses = Array.isArray(source?.senses) ? source.senses : [];
+  if (senseRef ? !senses.some((sense: any) => sense?.ref === senseRef)
+    : senses.length || !Array.isArray(source?.definitions) || source.definitions.length !== 1) return null;
+  const raw = diagnostic.checks?.translation_pairs;
+  if (!Array.isArray(raw) || raw.length !== 1 || !raw[0] || typeof raw[0] !== 'object') return null;
+  const [{ uk_supported, uk_well_formed, en_supported, same_sense }] = raw;
+  if ([uk_supported, uk_well_formed, en_supported, same_sense].some(value => typeof value !== 'boolean')) return null;
+  const pair = translationPairsResult(proposal, diagnostic.checks);
+  if (pair.error || !pair.first?.failed.length) return null;
+  const uk = uk_supported && uk_well_formed;
+  const en = en_supported;
+  if (uk === en) return null;
+  const field = uk ? 'translation_ua' : 'translation_en';
+  return { field, value: answer[field][0], senseRef };
+}
+
+export function applyRetainedRetryTranslation<T>(answer: T, retained?: RetainedRetryTranslation): T {
+  if (!retained || !answer || typeof answer !== 'object') return answer;
+  const refs = refsOf(answer);
+  const output = answer as Record<string, unknown>;
+  const uk = output.translation_ua, en = output.translation_en;
+  if (refs.length > 1 || (refs[0] ?? '') !== retained.senseRef ||
+      !Array.isArray(uk) || uk.length !== 1 || !Array.isArray(en) || en.length !== 1) return answer;
+  return { ...answer, [retained.field]: [retained.value] };
 }

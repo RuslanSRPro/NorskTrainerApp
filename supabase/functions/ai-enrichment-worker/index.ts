@@ -1,3 +1,4 @@
+import { applyRetainedRetryTranslation, retainedRetryTranslation, type RetainedRetryTranslation } from './translation-review-policy.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { reviewRefusalDetail } from './review-refusal-detail.ts';
 import { latestExpressionCheck } from './expression-source-check.ts';
@@ -1518,6 +1519,7 @@ type BatchInputItem = {
   max_variants: number;
   // D10 10.11.2026: reason of the review that rejected the first answer (retry only)
   previous_rejection?: string | null;
+  retained_retry_translation?: RetainedRetryTranslation;
   accepted_example?: ReturnType<typeof acceptedExampleFields>;
 };
 
@@ -2827,7 +2829,8 @@ async function processCandidatesBatch(
         if (byRef.get(ref) && chunk[ref].missing.includes('example')) byRef.set(ref, tidyHighlightAnswer(byRef.get(ref)));
         const current = byRef.get(ref);
         if (current && chunk[ref].candidate.selectedContext) {
-          byRef.set(ref, normalizeSenseAnswer(chunk[ref].candidate.selectedContext!, chunk[ref].missing, current));
+          const normalized = normalizeSenseAnswer(chunk[ref].candidate.selectedContext!, chunk[ref].missing, current);
+          byRef.set(ref, applyRetainedRetryTranslation(normalized, batchInput[ref].retained_retry_translation));
         }
       }
       for (const [ref, k] of kept) byRef.set(ref, k.row.proposal);
@@ -3222,6 +3225,9 @@ export function generationInputs(chunk: GenerationItem[], attempt: number): Batc
       p.missing.some(field => field === 'translation_ua' || field === 'translation_en')))
       ? g7FeedbackFor(p.candidate.g7Old) : null;
     const previousRejection = [last, g7].filter(Boolean).join(' Earlier review: ');
+    const retained = attempt > 0 && p.candidate.kind === 'expression'
+      ? retainedRetryTranslation(p.candidate.selectedContext, p.missing, p.candidate.qualityDiagnostic)
+      : null;
     return {
       ref: idx,
       lemma: p.candidate.lemma,
@@ -3233,6 +3239,7 @@ export function generationInputs(chunk: GenerationItem[], attempt: number): Batc
       authoritative_dictionary_context: p.candidate.selectedContext!,
       max_variants: maxVariantsForCandidate(p.candidate),
       ...(previousRejection ? { previous_rejection: previousRejection } : {}),
+      ...(retained ? { retained_retry_translation: retained } : {}),
     };
   });
 }
@@ -4208,15 +4215,17 @@ async function processSingleCandidate(
     }
     if (!exampleSubsetSaved && candidate.kind === 'expression' && decisions.get(0) !== null && REVIEW_RETRY_REASONS.has(decisions.get(0) ?? '')) {
       candidate.qualityReview = undefined;
+      const retained = retainedRetryTranslation(candidate.selectedContext, missing, candidate.qualityDiagnostic);
       const retryRequest = { ref: 0, lemma: candidate.lemma,
+        ...(retained ? { retained_retry_translation: retained } : {}),
         missing: fixedExample ? missing.filter(f => f !== 'example') : missing,
         ...(fixedExample ? { accepted_example: fixedExample } : {}),
         authoritative_dictionary_context: candidate.selectedContext,
         previous_rejection: candidate.qualityDiagnostic ?? candidate.retryReason ?? decisions.get(0) };
       recordGeneration(candidate, 1, retryRequest, true);   // C-1206-07b
       const retryAnswer = (await generateExpressions([retryRequest])).get(0);
-      ai = normalizeSenseAnswer(candidate.selectedContext!, missing,
-        fixedExample ? withAcceptedExample(retryAnswer, fixedExample) : retryAnswer);
+      ai = applyRetainedRetryTranslation(normalizeSenseAnswer(candidate.selectedContext!, missing,
+        fixedExample ? withAcceptedExample(retryAnswer, fixedExample) : retryAnswer), retained ?? undefined);
       decisions = await reviewAll([{ ref: 0, lemma: candidate.lemma, pos: candidate.pos,
         context: candidate.selectedContext!, missing, answer: ai }],
         (_ref, evidence) => { candidate.qualityReview = evidence; },
