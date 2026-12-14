@@ -113,3 +113,11 @@ export function sameAsSibling(values: { uk: string[]; en: string[] }, siblings: 
   }
   return out;
 }
+
+// The retry receives the specific code failure as well as the sibling list.
+export function homographRetryFeedback(clashes: readonly HomographClash[]): string {
+  return clashes.map(({ lang, value, card, kind }) => kind === 'identical'
+    ? `${lang}: «${value}» duplicates ${card}. Use this card's own meaning.`
+    : `${lang}: «${value}» lacks the required short clarification of this card's sense in parentheses.`)
+    .join(' ');
+}

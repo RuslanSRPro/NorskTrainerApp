@@ -139,7 +139,7 @@ import { NORWEGIAN_POS, lexinPosExcerpt, selectNaobSenses, wiktionaryPosExcerpt,
 import { loadNaobArticles } from '../naob-forms-worker/index.ts';
 // D10 27.10.2026 (agreed): homograph cards must not share an AI translation
 import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsSibling,
-  withHomographConstraint, hasClarification, type SiblingCard } from './homograph-translation-guard.ts';
+  withHomographConstraint, hasClarification, homographRetryFeedback, type SiblingCard } from './homograph-translation-guard.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
@@ -3085,6 +3085,7 @@ async function processCandidatesBatch(
         await finishAccepted(idx, true, 'not written: homograph clash');
         if (attempt === 0) {
           await applyHomographConstraint(supabase, p.candidate, p.missing, writtenThisRun);
+          p.candidate.retryReason = homographRetryFeedback(clash);
           p.candidate.qualityReview = undefined;
           p.candidate.qualityDiagnostic = undefined;
           retry.push(p);
@@ -3213,23 +3214,27 @@ async function processCandidatesBatch(
 type GenerationItem = { candidate: EntityCandidate; missing: string[]; existingEnglishTranslation: string | null;
   acceptedExample?: ReturnType<typeof acceptedExampleFields> };
 export function generationInputs(chunk: GenerationItem[], attempt: number): BatchInputItem[] {
-  return chunk.map((p, idx) => ({
-    ref: idx,
-    lemma: p.candidate.lemma,
-    display_form: p.candidate.displayForm ?? p.candidate.lemma,
-    pos: p.candidate.pos,
-    missing: p.acceptedExample ? p.missing.filter(f => f !== 'example') : p.missing,
-    ...(p.acceptedExample ? { accepted_example: p.acceptedExample } : {}),
-    existing_english_translation: p.existingEnglishTranslation,
-    authoritative_dictionary_context: p.candidate.selectedContext!,
-    max_variants: maxVariantsForCandidate(p.candidate),
-    // D10 10.11.2026 (agreed): the retry of a WORD also gets the review's reason (hete II: twice
-    // «називатися» for 'varme opp', the retry was blind). Expressions get it below as before.
-    ...(attempt > 0 && (p.candidate.retryReason || p.candidate.qualityDiagnostic)
-      ? { previous_rejection: p.candidate.retryReason ?? rejectionReason(p.candidate.qualityDiagnostic) }
-      // C-1207-11: the first generation after the old translation failed today's review (G7) gets the reviewer's reason
-      : attempt === 0 && p.candidate.g7Old && g7FeedbackFor(p.candidate.g7Old) ? { previous_rejection: g7FeedbackFor(p.candidate.g7Old) } : {}),
-  }));
+  return chunk.map((p, idx) => {
+    const last = attempt > 0
+      ? p.candidate.retryReason ?? (p.candidate.qualityDiagnostic ? rejectionReason(p.candidate.qualityDiagnostic) : null)
+      : null;
+    const g7 = (attempt === 0 || (p.candidate.kind === 'expression' &&
+      p.missing.some(field => field === 'translation_ua' || field === 'translation_en')))
+      ? g7FeedbackFor(p.candidate.g7Old) : null;
+    const previousRejection = [last, g7].filter(Boolean).join(' Earlier review: ');
+    return {
+      ref: idx,
+      lemma: p.candidate.lemma,
+      display_form: p.candidate.displayForm ?? p.candidate.lemma,
+      pos: p.candidate.pos,
+      missing: p.acceptedExample ? p.missing.filter(f => f !== 'example') : p.missing,
+      ...(p.acceptedExample ? { accepted_example: p.acceptedExample } : {}),
+      existing_english_translation: p.existingEnglishTranslation,
+      authoritative_dictionary_context: p.candidate.selectedContext!,
+      max_variants: maxVariantsForCandidate(p.candidate),
+      ...(previousRejection ? { previous_rejection: previousRejection } : {}),
+    };
+  });
 }
 
 // C-1207-12: the review step of one generated chunk (runChunk), exported for the handler-level tests. A generated
