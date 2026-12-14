@@ -2122,11 +2122,14 @@ async function checkCandidateMissing(
     !(candidate.kind === 'expression' ? currentExpressionEvidence(row, candidate.id, candidate.selectedContext)
       : hasCurrentAiEvidence(row));
   const sameJobRows = candidate.kind === 'expression' && candidate.revalidateAi && !candidate.diagnoseOnly &&
-    candidate.jobId && candidate.selectedContext
+    candidate.jobId
     ? (allTranslations ?? []).filter(t => (t.enrichment_evidence as any)?.g7_publication?.job_id === candidate.jobId)
     : [];
   const reused = new Set<string>();
   if (sameJobRows.length && candidate.lexemeId) {
+    // Full audit normally loads expression context after the missing-field check.
+    // A same-job retry needs today's basis before deciding whether G7 is needed.
+    if (!candidate.selectedContext) await loadExpressionContext(supabase, candidate);
     const displayed = await currentTranslationBasis(supabase, candidate);
     for (const row of sameJobRows) {
       if (currentJobG7Translation(row, candidate.id, candidate.jobId!, candidate.selectedContext!, displayed)) reused.add(row.id);
