@@ -14,7 +14,7 @@ import { ownExpressionSnapshot, unpinnedExpressionSnapshot } from './ordbokene-e
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { currentNaobRawSources } from './naob-current-raw.ts';
 import { needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
-  expressionOneLanguagePayload } from './expression-quality.ts';
+  expressionOneLanguagePayload, currentJobG7Translation } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
@@ -2107,7 +2107,7 @@ async function checkCandidateMissing(
 
   const { data: allTranslations, error: translationsReadError } = await supabase
     .from('entity_translations')
-    .select('language_code, translation, translation_type, source, translation_rank, enrichment_evidence')
+    .select('id, language_code, translation, translation_type, source, translation_rank, enrichment_evidence')
     .or(readFilter)
     .in('translation_type', ['primary', 'expression_primary']);
 
@@ -2121,8 +2121,19 @@ async function checkCandidateMissing(
   const staleAi = (row: any) => String(row?.source).toLowerCase() === AI_SOURCE &&
     !(candidate.kind === 'expression' ? currentExpressionEvidence(row, candidate.id, candidate.selectedContext)
       : hasCurrentAiEvidence(row));
+  const sameJobRows = candidate.kind === 'expression' && candidate.revalidateAi && !candidate.diagnoseOnly &&
+    candidate.jobId && candidate.selectedContext
+    ? (allTranslations ?? []).filter(t => (t.enrichment_evidence as any)?.g7_publication?.job_id === candidate.jobId)
+    : [];
+  const reused = new Set<string>();
+  if (sameJobRows.length && candidate.lexemeId) {
+    const displayed = await currentTranslationBasis(supabase, candidate);
+    for (const row of sameJobRows) {
+      if (currentJobG7Translation(row, candidate.id, candidate.jobId!, candidate.selectedContext!, displayed)) reused.add(row.id);
+    }
+  }
   const eligibleTranslations = (allTranslations ?? []).filter((t: any) =>
-    (!candidate.revalidateAi || String(t.source).toLowerCase() !== AI_SOURCE) && !staleAi(t));
+    reused.has(t.id) || ((!candidate.revalidateAi || String(t.source).toLowerCase() !== AI_SOURCE) && !staleAi(t)));
   const usableTranslations = eligibleTranslations.filter(isUsableForCompleteness);
   const hasUsableUk = usableTranslations.some((t: any) => t.language_code === 'uk');
   const hasUsableEn = usableTranslations.some((t: any) => t.language_code === 'en');
@@ -2293,6 +2304,13 @@ async function writeAiResult(
       const language_code = missing.includes('translation_ua') ? 'uk' : 'en';
       const oneLanguage = withMainSenseRecord(candidate, answerSenseRefs(ai), expressionOneLanguagePayload(candidate.selectedContext!, candidate.qualityReview, candidate.id,
         language_code, ai as any));
+      // Guarded publication stores this marker with the translation and closes the owned continuation atomically.
+      const continuation = candidate.publishContinuation;
+      const jobId = candidate.jobId;
+      const payload = candidate.g7KeepingNow && jobId && continuation && oneLanguage.length === 1
+        ? oneLanguage.map(row => ({ ...row, enrichment_evidence: { ...row.enrichment_evidence,
+          g7_publication: { job_id: jobId, continuation_id: continuation.id } } }))
+        : oneLanguage;
       const example = missing.includes('example') ? (() => {
         const example_text = String(ai.example_nb ?? '').trim();
         const translation_uk = String(ai.example_translation_ua ?? '').trim();
@@ -2300,7 +2318,7 @@ async function writeAiResult(
           candidate.qualityReview, candidate.id, { example_text, translation_uk }),
           example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
       })() : null;
-      const { error } = await publishExpressionGuarded(supabase, candidate, 'v5', oneLanguage, example);   // C-1207-19
+      const { error } = await publishExpressionGuarded(supabase, candidate, 'v5', payload, example);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: ' + error.message);
       const field = language_code === 'uk' ? 'translation_ua' : 'translation_en';
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,

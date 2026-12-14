@@ -497,3 +497,20 @@ export function currentExpressionEvidence(row: any, id: string, currentContext?:
     return true;
   } catch { return false; }
 }
+
+// A retry can reuse only the displayed row published by guarded G7 in this job.
+export function currentJobG7Translation(row: any, id: string, jobId: string, context: string,
+  displayed: readonly any[]): boolean {
+  const evidence = row.enrichment_evidence;
+  if (row.source !== 'ai_fallback' || row.translation_rank !== 1 ||
+      evidence?.g7_publication?.job_id !== jobId || !evidence.g7_publication.continuation_id ||
+      !currentExpressionEvidence(row, id, context)) return false;
+  const own = displayed.find(t => t.language_code === row.language_code);
+  const partner = displayed.find(t => t.language_code === (row.language_code === 'uk' ? 'en' : 'uk'));
+  const retained = evidence.source?.retained_language_basis;
+  const kept = evidence.source?.[row.language_code === 'uk' ? 'kept_english_translation' : 'kept_ukrainian_translation'];
+  return !!own && !!row.id && own.translation_id === row.id && own.value?.trim() === row.translation.trim() &&
+    !!partner && !!retained && partner.value?.trim() === kept &&
+    sameJson(retained, { language: partner.language_code, source: partner.source,
+      entry_id: partner.entry_id, sense_ref: partner.sense_ref });
+}
