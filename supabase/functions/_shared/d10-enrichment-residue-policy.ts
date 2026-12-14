@@ -31,7 +31,8 @@ const ORDBOKENE_SERVER_ERROR=/ordbokene returned http 5\d\d/i;
 // C-1207-10 (decided 08.12.2026): waiting for a continuation is not a failed attempt. An item whose every matched error
 // is a wait goes to d10_record_enrichment_wait_v1 (retry without attempt_count):
 //   budget / next_call (AI_RETRY_NEXT_CALL) - a real deferred run: counts towards the wait limit (8);
-//   claimed - another call holds the proposal: does not count, the retry waits for the claim (retry_after_s);
+//   claimed - ownership is unavailable. Honor retry_after_s, but count the wait because a closed
+//     continuation can also return claimed and can never release a live claim;
 //   timeout - a real review timeout: counted by the continuation itself (2 -> AI_REVIEW_TIMEOUT), not here.
 // A model error ('error'), a continuation the database could not keep, or any other error: the ordinary policy.
 export type ContinuationWait = { kind: 'budget' | 'next_call' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
@@ -48,7 +49,7 @@ export function continuationWaitOf(texts: readonly string[]): ContinuationWait |
       // towards the wait limit (so a proposal that never gets the long step cannot wait forever) and is retried at once;
       // it is recorded as kind 'timeout' (the database knows four kinds)
       kinds.push(m[1] === 'claimed'
-        ? { kind: 'claimed', counts: false, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
+        ? { kind: 'claimed', counts: true, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
         : m[1] === 'short_timeout' ? { kind: 'timeout', counts: true, retryAfter: 5 }
         : { kind: m[1] as 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
     } else if (/AI_RETRY_NEXT_CALL/.test(t)) kinds.push({ kind: 'next_call', counts: true, retryAfter: 30 });
