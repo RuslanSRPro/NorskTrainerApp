@@ -136,7 +136,7 @@ export function problemDetailText(reason: unknown, detail: unknown, lang: Reason
     const at = d.indexOf(' - ');
     return at >= 0 ? d.slice(at + 3).trim() || null : null;
   }
-  return null;
+  return !d.startsWith('{') && !d.startsWith('[') ? d : null;
 }
 
 // C-1201-08 (decided 01.12.2026): final (hopeless) problems - a decision of the AI or the reviewing model, no confirmed

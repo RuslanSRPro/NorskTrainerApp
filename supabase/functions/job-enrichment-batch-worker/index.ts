@@ -1,4 +1,4 @@
-import { aiReviewOutcome, boundedErrorText, withoutGenerationRequests } from '../_shared/ai-review-outcome.ts';
+import { aiReviewOutcome, boundedErrorText, enrichmentFailure, withoutGenerationRequests } from '../_shared/ai-review-outcome.ts';
 import { sourceFetch, sourceHandler, throwIfSourceDeferred, onSourceDeferred, isSourceDeferred } from '../_shared/source-request.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -515,7 +515,10 @@ async function writeBatchOutcome(
     p_job_id: jobId, p_chain: chain, p_item_id: itemId, p_status: status,
     p_outcome_code: code,
     p_error: detail == null ? null : boundedErrorText(safeStringify(withoutGenerationRequests(detail))),
-    p_evidence: aiReviewOutcome(evidenceDetail ?? detail), p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
+    p_evidence: {
+      ...aiReviewOutcome(evidenceDetail ?? detail),
+      ...(status !== 'done' ? { failure: enrichmentFailure(chain, status, code, evidenceDetail) } : {}),
+    }, p_retry_after_seconds: status === 'retry' ? retryAfterSeconds ?? 30 : null,
   });
   if (error) throw new Error(`ENRICHMENT_OUTCOME_WRITE_FAILED:${safeStringify(error)}`);
 }
@@ -527,7 +530,7 @@ async function writeBatchWait(jobId: string, chain: Chain, itemId: string,
   const { data, error } = await supabase.rpc('d10_record_enrichment_wait_v1', {
     p_job_id: jobId, p_chain: chain, p_item_id: itemId, p_kind: wait.kind, p_counts: wait.counts,
     p_limit: CONTINUATION_WAIT_LIMIT, p_retry_after_seconds: wait.retryAfter,
-    p_error: boundedErrorText(safeStringify(withoutGenerationRequests(detail))),
+    p_error: enrichmentFailure(chain, 'retry', 'continuation_pending', detail).reason,
   });
   if (error) throw new Error(`ENRICHMENT_WAIT_WRITE_FAILED:${safeStringify(error)}`);
   return String((data as any)?.status ?? 'retry');

@@ -141,13 +141,9 @@ async function readJob(jobId: string): Promise<JobView> {
           if (row.reason === 'example_reserve') { reserves.push(`${row.lemma}: ${problemDetailText(row.reason,row.detail,'ua') ?? ''}`); continue; }
           const groups = row.is_final === true ? byReasonFinal : byReason;
           const set = groups.get(row.reason) ?? new Set<string>();
+          const detail = problemDetailText(row.reason, row.detail, 'ua');
           set.add(row.reason === 'step_skipped' ? String(row.detail ?? row.lemma)
-            : row.detail && row.reason === 'enrichment_error' ? `${row.lemma} (${row.detail})`
-            // C-1117-27: the card with what stood behind its main-sense refusal
-            // C-1206-03: check_incomplete with the sources that did not answer
-            : row.detail && ['ai_main_sense_undetermined', 'example_no_translation', 'check_incomplete'].includes(row.reason)
-              ? `${row.lemma}${problemDetailText(row.reason, row.detail, 'ua') ? ` (${problemDetailText(row.reason, row.detail, 'ua')})` : ''}`
-            : row.lemma);
+            : detail ? `${row.lemma} (${detail})` : row.lemma);
           groups.set(row.reason, set);
         }
         problems = [...byReason].map(([reason, words]) => ({ reason, words: [...words] }));

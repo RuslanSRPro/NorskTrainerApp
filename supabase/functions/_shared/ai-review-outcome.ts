@@ -49,3 +49,16 @@ export function withoutGenerationRequests(detail: unknown, depth = 0): unknown {
   }
   return detail;
 }
+
+// Only use a reason attached to this item. Batch errors can describe another card.
+export function enrichmentFailure(stage: string, status: string, code: string, itemDetail: unknown) {
+  const items = Array.isArray(itemDetail) ? itemDetail : [itemDetail];
+  const reasons = items.flatMap(item => {
+    if (typeof item === 'string') {
+      try { item = JSON.parse(item); } catch { return [item]; }
+    }
+    const reason = item?.review_reason ?? item?.refusal?.reason ?? item?.reason ?? item?.message ?? item?.error;
+    return typeof reason === 'string' ? [reason] : [];
+  }).map((reason: string) => reason.trim()).filter(Boolean);
+  return { stage, status, code, reason: boundedErrorText([...new Set(reasons)].join(' | ') || code, 500) };
+}
