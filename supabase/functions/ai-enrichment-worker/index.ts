@@ -935,7 +935,7 @@ export async function withPreviousMainSense(supabase: ReturnType<typeof createEn
   candidate.selectedContext = JSON.stringify(parsed);
 }
 
-function withUsageContext(context: string | undefined, usage: unknown): string | undefined {
+export function withUsageContext(context: string | undefined, usage: unknown): string | undefined {
   if (!context) return context;
   let parsed: any;
   try { parsed = JSON.parse(context); } catch { throwIfSourceDeferred(); return context; }
@@ -2130,9 +2130,12 @@ async function checkCandidateMissing(
     // Full audit normally loads expression context after the missing-field check.
     // A same-job retry needs today's basis before deciding whether G7 is needed.
     if (!candidate.selectedContext) await loadExpressionContext(supabase, candidate);
-    const displayed = await currentTranslationBasis(supabase, candidate);
-    for (const row of sameJobRows) {
-      if (currentJobG7Translation(row, candidate.id, candidate.jobId!, candidate.selectedContext!, displayed)) reused.add(row.id);
+    const context = withUsageContext(candidate.selectedContext, candidate.usageContext);
+    if (context) {
+      const displayed = await currentTranslationBasis(supabase, candidate);
+      for (const row of sameJobRows) {
+        if (currentJobG7Translation(row, candidate.id, candidate.jobId!, context, displayed)) reused.add(row.id);
+      }
     }
   }
   const eligibleTranslations = (allTranslations ?? []).filter((t: any) =>

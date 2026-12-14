@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { withUsageContext } from '../ai-enrichment-worker/index.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION, expressionContext, expressionEvidence, currentExpressionEvidence, currentJobG7Translation } from '../ai-enrichment-worker/expression-quality.ts';
 import { QUALITY_VERSION, sourceSenseError, reviewDecisions, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
 const row = { id: 'expression-1', lemma: 'gripe seg i det', pos: 'expression',
@@ -162,7 +163,8 @@ test('M302b sends the scope check to both expression generation and review', asy
 
 test('guarded G7 publication satisfies a same-job retry only with unchanged displayed pair', () => {
   const partner = { language_code: 'en', source: 'lexin', entry_id: '42', sense_ref: 's1', value: 'stop oneself' };
-  const source = { ...JSON.parse(context), kept_english_translation: partner.value,
+  const resumedContext = withUsageContext(context, undefined)!;
+  const source = { ...JSON.parse(resumedContext), kept_english_translation: partner.value,
     retained_language_basis: { language: 'en', source: 'lexin', entry_id: '42', sense_ref: 's1' } };
   const value = { language_code: 'uk' as const, translation: 'стриматися' };
   const saved = { ...value, id: 't1', source: 'ai_fallback', translation_rank: 1,
@@ -172,10 +174,13 @@ test('guarded G7 publication satisfies a same-job retry only with unchanged disp
       g7_publication: { job_id: 'job1', continuation_id: 'c1' },
     } };
   const shown = [{ language_code: 'uk', translation_id: saved.id, value: saved.translation }, partner];
-  assert.equal(currentJobG7Translation(saved, row.id, 'job1', context, shown), true);
-  assert.equal(currentJobG7Translation(saved, row.id, 'job2', context, shown), false);
-  assert.equal(currentJobG7Translation(saved, row.id, 'job1', context, [shown[0], { ...partner, entry_id: '43' }]), false);
-  assert.equal(currentJobG7Translation(saved, row.id, 'job1', context, [{ ...shown[0], translation_id: 't2' }, partner]), false);
+  assert.equal(currentJobG7Translation(saved, row.id, 'job1', context, shown), false);
+  assert.equal(currentJobG7Translation(saved, row.id, 'job1', resumedContext, shown), true);
+  const differentUsage = withUsageContext(context, { status: 'no_sentence', reason: 'different' })!;
+  assert.equal(currentJobG7Translation(saved, row.id, 'job1', differentUsage, shown), false);
+  assert.equal(currentJobG7Translation(saved, row.id, 'job2', resumedContext, shown), false);
+  assert.equal(currentJobG7Translation(saved, row.id, 'job1', resumedContext, [shown[0], { ...partner, entry_id: '43' }]), false);
+  assert.equal(currentJobG7Translation(saved, row.id, 'job1', resumedContext, [{ ...shown[0], translation_id: 't2' }, partner]), false);
   assert.equal(currentJobG7Translation(saved, row.id, 'job1', JSON.stringify({ ...source, definitions: ['Changed'] }), shown), false);
-  assert.equal(currentJobG7Translation({ ...saved, translation: 'інше' }, row.id, 'job1', context, shown), false);
+  assert.equal(currentJobG7Translation({ ...saved, translation: 'інше' }, row.id, 'job1', resumedContext, shown), false);
 });
