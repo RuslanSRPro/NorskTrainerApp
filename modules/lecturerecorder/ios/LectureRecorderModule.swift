@@ -1264,6 +1264,14 @@ public final class LectureRecorderModule: Module {
               } ??
             0
 
+          // Same reasoning as the merge-failure diagnostics: Supabase
+          // only ever sees the error *code*, never this free-text
+          // message, so fold the real underlying reconciliation failure
+          // (no segments at all vs. a sequence gap vs. a segment that
+          // failed validation vs. a zero-byte file, etc.) into the code
+          // itself instead of one opaque ERR_RECOVERY_RECONCILIATION.
+          let reconciliationFailureCode = (error as NSError).userInfo["recorderCode"] as? String ?? "UNKNOWN"
+
           let result =
             self.makeValidationResult(
               valid: false,
@@ -1271,7 +1279,7 @@ public final class LectureRecorderModule: Module {
               durationMillis: committedDurationMillis,
               uri: destinationURL.absoluteString,
               bytes: committedBytes,
-              code: "ERR_RECOVERY_RECONCILIATION",
+              code: "ERR_RECOVERY_RECONCILIATION_\(reconciliationFailureCode)",
               message: error.localizedDescription
             )
 
