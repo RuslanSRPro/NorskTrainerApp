@@ -1301,7 +1301,7 @@ async function enqueueAuthoritativeEnrichment(jobId: string, offset: number, lim
   return buildResult(items.length, stats, count, offset, limit);
 }
 
-async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
+export async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
     .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
@@ -1355,6 +1355,9 @@ async function enqueueAiFallbackEnrichment(jobId: string, offset: number, limit:
       // call cut at 20 s was recorded as failed although the worker could still write the card (fremst, 087f2713)
       usage_contexts:usageContextsOf(selected,'lexeme_id')}, AI_WORD_CALL_TIMEOUT_MS)});
   stats.successful += skippedDone;
+  // C-1215-02: words keep their verdicts too; the ones of items with a final outcome are closed (as for expressions)
+  const { error: reconcileError } = await supabase.rpc('d10_ai_review_continuation_reconcile_v1', { p_job_id: jobId });
+  if (reconcileError) console.error('job-enrichment-batch-worker: continuation reconcile failed', safeStringify(reconcileError));
 
   return buildResult(items.length, stats, count, offset, limit);
 }

@@ -40,7 +40,7 @@ let calls: any[] = []; let active = 0; let maxActive = 0;
   active++; maxActive = Math.max(maxActive, active);
   await new Promise(r => setTimeout(r, 30));
   active--;
-  return new Response(JSON.stringify({ ok: true, processed: body.expression_ids.map((e: string) => ({ id: e })), errors: [] }));
+  return new Response(JSON.stringify({ ok: true, processed: body.expression_ids.map((e: string) => ({ id: e, skipped: true })), errors: [] }));
 };
 const B = await import('../job-enrichment-batch-worker/index.ts');
 const reset = (o: string[]) => { open = o; outcomes = []; calls = []; active = 0; maxActive = 0; };

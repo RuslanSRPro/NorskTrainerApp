@@ -108,7 +108,7 @@ function client(db: ReturnType<typeof store>, published: any[], publish: (args: 
     if (name === 'd10_basis_read_v1' && args.p_kind === 'card_ai_content') return basisReadFromTables(q, args);   // C-1207-19 stage B
     if (name === 'd10_basis_read_v1') return { data: { rows: args.p_kind === 'expression_row' ? [{ id: 'e1', lemma: 'fare feil',
       raw_sources: {}, verification_evidence: {} }] : args.p_kind === 'card_content' ? [{ translations: [], examples: [] }] : [], fp: 'fp-' + args.p_kind }, error: null };
-    if (name === 'd10_publish_expression_guarded_v1' || name === 'd10_publish_word_guarded_v1') { published.push(args); return publish(args); }
+    if (name === 'd10_publish_expression_guarded_v1' || name === 'd10_publish_word_guarded_v1' || name === 'd10_publish_word_owned_v1') { published.push(args); return publish(args); }
     if (name.startsWith('d10_ai_review_')) return db.rpc(name, args);
     return { data: null, error: null };
   } } as any;

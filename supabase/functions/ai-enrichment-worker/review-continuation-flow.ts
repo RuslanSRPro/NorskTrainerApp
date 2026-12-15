@@ -6,6 +6,8 @@
 import { throwIfSourceDeferred } from '../_shared/source-request.ts';
 import { AI_REVIEW_PROTOCOL_ERROR } from './review-protocol.ts';
 import { RISK_REVIEWER, EXPRESSION_POLICY } from './expression-ai.ts';
+import { QUALITY_VERSION, REVIEW_POLICY_VERSION } from './pos-sense-guard.ts';
+import { OPENAI_WORD_MODEL } from './openai-json.ts';
 import { reviewDeferral, deferredDecision, AI_REVIEW_TIMEOUT } from './review-risk.ts';
 import { repeatedRefusedTranslation, repeatedRefusalDecision } from './refused-translations.ts';   // C-1207-11
 import { continuationIdentity, rowIntact, proposalSha, afterDeferral, type ContinuationStore, type ContinuationRow,
@@ -21,8 +23,16 @@ export const reviewTimeoutError = (c: { kind: string; id: string; lemma: string 
 export function continuationIdentityFor(c: { jobId?: string | null; kind: string; id: string; selectedContext?: string | null },
   path: ContinuationPath, missing: string[]) {
   return continuationIdentity({ jobId: c.jobId!, entityKind: c.kind, entityId: c.id, path, context: c.selectedContext ?? null,
-    missing, policy: EXPRESSION_POLICY,
-    reviewer: { provider: RISK_REVIEWER.provider, model: RISK_REVIEWER.model, effort: RISK_REVIEWER.effort ?? null } });
+    missing, ...verdictRules(c.kind) });
+}
+// C-1215-02: the rules a verdict was made by. A word has its own rules version and two reviewers (the first attempt and
+// the retry); a verdict of either one belongs to the same proposal, so both are named in one identity.
+function verdictRules(kind: string): { policy: string; reviewer: Record<string, unknown> } {
+  return kind === 'lexeme'
+    ? { policy: `${QUALITY_VERSION}/${REVIEW_POLICY_VERSION}`, reviewer: { kind: 'word',
+        first: (globalThis as any).Deno?.env?.get?.('GEMINI_MODEL') ?? 'gemini-2.5-flash-lite', retry: OPENAI_WORD_MODEL } }
+    : { policy: EXPRESSION_POLICY,
+        reviewer: { provider: RISK_REVIEWER.provider, model: RISK_REVIEWER.model, effort: RISK_REVIEWER.effort ?? null } };
 }
 // a kept row of this item: used when intact and (for G7) of the same proposal; claimed for this call or left alone
 export async function resumeContinuation(store: ContinuationStore, token: string,
@@ -171,7 +181,7 @@ export async function settleContinuations(store: ContinuationStore, token: strin
 // C-1207-10: a review verdict about the content itself (not a deferral, not a protocol error of the model answer)
 export function isSemanticRefusal(decision: string | null | undefined): decision is string {
   return typeof decision === 'string' && decision.length > 0 && reviewDeferral(decision) === null &&
-    !decision.startsWith(AI_REVIEW_PROTOCOL_ERROR);
+    !decision.startsWith(AI_REVIEW_PROTOCOL_ERROR) && !/REVIEW_MISSING|^(?:\w*Error): /.test(decision);   // C-1215-02: an exception text is no verdict
 }
 /** C-1207-11: the generated answer repeats a translation already refused for this card, basis and senses in this job. */
 export async function repeatedRefusal(store: ContinuationStore,
@@ -184,7 +194,32 @@ export async function repeatedRefusal(store: ContinuationStore,
 /** C-1207-10: the kept semantic G7 refusal of exactly this old proposal and basis (code + evidence), or null. */
 export async function rememberedRefusal(store: ContinuationStore,
   c: { jobId?: string | null; kind: string; id: string; selectedContext?: string | null }, missing: string[],
-  proposal: unknown): Promise<{ code: string; evidence: unknown } | null> {
-  const row = await store.refusal(await continuationIdentityFor(c, 'g7', missing), proposal);
+  proposal: unknown, path: ContinuationPath = 'g7'): Promise<{ code: string; evidence: unknown } | null> {
+  const row = await store.refusal(await continuationIdentityFor(c, path, missing), proposal);
   return row?.refusal_code ? { code: row.refusal_code, evidence: row.review_evidence ?? null } : null;
+}
+// C-1215-02: the refusal of exactly one old example for one card translation and basis. The key holds the basis and the
+// translation, not the whole prompt: the next call of the job asks for the example alone (the translation is already
+// published), its prompt differs, the example and what it was judged against do not.
+type ExampleVerdict = { context: Record<string, unknown>; proposal: Record<string, unknown> };
+const exampleIdentity = (c: { jobId?: string | null; kind: string; id: string; basisSha?: string | null }, v: ExampleVerdict) =>
+  continuationIdentityFor({ ...c, selectedContext: JSON.stringify({ ...v.context, basis_sha: c.basisSha }) }, 'g7', ['example']);
+export async function rememberOldExampleRefusal(store: ContinuationStore, token: string,
+  c: { jobId?: string | null; kind: string; id: string; basisSha?: string | null }, v: ExampleVerdict | null, code: string,
+  evidence: unknown): Promise<boolean> {
+  if (!v || !c.basisSha || !isSemanticRefusal(code)) return false;
+  const row = await store.open(await exampleIdentity(c, v), { proposal: v.proposal, context: { ...v.context, basis_sha: c.basisSha } }, token);
+  return row.claimed === true && await store.refused(row.id, token, code, evidence ?? {});
+}
+export async function rememberedOldExampleRefusal(store: ContinuationStore,
+  c: { jobId?: string | null; kind: string; id: string; basisSha?: string | null }, v: ExampleVerdict | null):
+  Promise<{ code: string; evidence: unknown } | null> {
+  if (!v || !c.basisSha) return null;
+  const row = await store.refusal(await exampleIdentity(c, v), v.proposal);
+  return row?.refusal_code ? { code: row.refusal_code, evidence: row.review_evidence ?? null } : null;
+}
+/** C-1215-02: whether a verdict / proposal of this job waits for exactly these fields of the card (nothing is claimed) */
+export async function hasLiveContinuation(store: ContinuationStore, c: { jobId?: string | null; kind: string; id: string;
+  selectedContext?: string | null }, path: ContinuationPath, missing: string[]): Promise<boolean> {
+  return (await store.find(await continuationIdentityFor(c, path, missing))) !== null;
 }

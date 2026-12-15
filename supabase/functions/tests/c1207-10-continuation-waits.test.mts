@@ -73,13 +73,13 @@ test('blind: a kept word translation re-checked (G7) reaches the word reviewer w
   }
 });
 
-test('waits: budget and next call count; claimed waits for the claim without counting; a review timeout is counted elsewhere', () => {
+test('waits: budget and next call count; claimed waits for the claim and is counted (M310: a closed continuation answers claimed too and never frees); a review timeout is counted elsewhere', () => {
   const err = (e: string) => JSON.stringify({ kind: 'expression', id: 'e-1', error: e });
   assert.deepEqual(continuationWaitOf([err(deferredDecision('budget', 'too little time left'))]), { kind: 'budget', counts: true, retryAfter: 30 });
   assert.deepEqual(continuationWaitOf([err('AI_RETRY_NEXT_CALL: the second attempt is left for the next call (time budget of this call, temporarily unavailable)')]),
     { kind: 'next_call', counts: true, retryAfter: 30 });
   assert.deepEqual(continuationWaitOf([err(deferredDecision('claimed', 'another call is reviewing this proposal; retry_after_s=95'))]),
-    { kind: 'claimed', counts: false, retryAfter: 100 });
+    { kind: 'claimed', counts: true, retryAfter: 100 });
   assert.deepEqual(continuationWaitOf([err(deferredDecision('timeout', '30000 ms'))]), { kind: 'timeout', counts: false, retryAfter: 30 });
   // ordinary policy: a model error, a continuation the database could not keep, another error, nothing matched
   assert.equal(continuationWaitOf([err(deferredDecision('error', 'EXPRESSION_OPENAI_HTTP_500'))]), null);
@@ -144,5 +144,5 @@ test('claimed: the waiting call is told how long the other claim still runs', as
   db.rows[0].claim_token = 'other'; db.rows[0].claimed_until = Date.now() + 90_000;
   const r = await resumeContinuation(store, 'me', card, 'generation', T);
   const wait = continuationWaitOf([JSON.stringify({ error: r.skip })]);
-  assert.equal(wait!.kind, 'claimed'); assert.equal(wait!.counts, false); assert.ok(wait!.retryAfter >= 90 && wait!.retryAfter <= 96);
+  assert.equal(wait!.kind, 'claimed'); assert.equal(wait!.counts, true); assert.ok(wait!.retryAfter >= 90 && wait!.retryAfter <= 96);
 });
