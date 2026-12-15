@@ -899,6 +899,16 @@ export function useLectureRecorder(
       }
     };
 
+  // Lets the caller claim the recovery scan's right-of-way the instant
+  // Start is tapped, before the async permission/setup work that runs
+  // ahead of startRecording() itself -- closing the small window during
+  // which a new native recovery round-trip could still be dispatched
+  // after the tap but before startRecording() takes over.
+  const markRecordingStartPending =
+    (pending: boolean) => {
+      recordingStartInFlight = pending;
+    };
+
 
   const commitStartedRecording =
     (
@@ -1055,6 +1065,7 @@ export function useLectureRecorder(
     recoverInterruptedRecordings,
     assembleSavedRecording,
     startRecording,
+    markRecordingStartPending,
     commitStartedRecording,
     getRecordingElapsedMillis,
     getRecorderStatus,

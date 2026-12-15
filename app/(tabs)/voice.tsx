@@ -258,6 +258,7 @@ export default function VoiceScreen() {
     recoverInterruptedRecordings,
     assembleSavedRecording,
     startRecording,
+    markRecordingStartPending,
     commitStartedRecording,
     getRecordingElapsedMillis,
     getRecorderStatus,
@@ -1052,6 +1053,13 @@ export default function VoiceScreen() {
 
       try {
 
+        // Claim right-of-way over the background recovery scan as early
+        // as possible -- before the permission/setup work below, not
+        // only inside startRecording() -- so a new recovery round-trip
+        // cannot sneak in during that window. Always cleared in this
+        // handler's own finally below, regardless of which path is taken.
+        markRecordingStartPending(true);
+
         if (
           isLectureProcessing || processingLockRef.current
         ) {
@@ -1251,6 +1259,7 @@ export default function VoiceScreen() {
 
       } finally {
 
+        markRecordingStartPending(false);
         recordingActionPendingRef.current =
           false;
         setRecordingActionPhase(
