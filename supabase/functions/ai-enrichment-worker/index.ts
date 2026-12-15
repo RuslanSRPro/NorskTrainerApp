@@ -146,7 +146,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
-import { retireReasonOf, basisContinuityOf, basisFactRequests, AI_BASIS_LOST, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
+import { retireReasonOf, basisContinuityOf, basisFactRequests, basisLossText, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
 import { naobIdentityOf } from '../_shared/naob-article-identity.ts';   // C-1207-14
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -3616,9 +3616,8 @@ export async function reviewExistingTranslations(
     if (continuity && !continuity.lost) { c.basisContinuity = continuity; continue; }
     if (!continuity) continue;
     g7Out.add(ref);
-    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: `${AI_BASIS_LOST}: ${continuity.reason}: the continuity of the ` +
-      'meaning basis the old AI translation was approved with is not proven today; the existing content is kept, not ' +
-      `re-checked, not retired ${safeStringify(continuity.evidence).slice(0, 600)}` });
+    errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: basisLossText(continuity.reason, continuity.evidence),
+      basis: continuity.evidence });
   }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;

@@ -6,6 +6,7 @@
 // MEANING_UNKNOWN alone retires nothing (the AI does not know; old content that passes today's review stays).
 import { ENRICHMENT_REVIEW_CODES } from '../_shared/d10-review-decisions.ts';
 import { normalizeWord } from '../_shared/d10-naob-forms.ts';
+import { decodeHtmlEntities } from '../_shared/html-entities.ts';
 
 // C-1201-06: the refusal codes that say the word has no meaning of its own in this part of speech
 export const OWN_MEANING_REFUSALS = new Set(['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN']);
@@ -53,9 +54,10 @@ function contextObject(context: unknown): any {
   return c && typeof c === 'object' ? c : null;
 }
 const normText = (v: unknown) => String(v ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
-/** An explanation for the comparison: spacing, case and edge punctuation normalized; bracketed labels KEPT. */
+/** An explanation for the comparison: spacing, case and edge punctuation normalized; bracketed labels KEPT. C-1215-04:
+ *  HTML entities decoded (old contexts keep «&eacute;n», today's text is «én» since C-1118-08: the same letters). */
 export function comparableExplanation(v: unknown): string {
-  return normText(v).replace(/^[\s;,.:|]+|[\s;,.:|]+$/g, '').trim();
+  return normText(decodeHtmlEntities(String(v ?? ''))).replace(/^[\s;,.:|]+|[\s;,.:|]+$/g, '').trim();
 }
 /** The identity of one source record (an address of an explanation / sense / source): null = not identifiable. */
 export function basisIdentityKey(address: unknown): string | null {
@@ -273,7 +275,23 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
   const matched = [...new Map(candidates.filter(same).map((r) => [r.sense, r])).values()];
   if (matched.length === 1) return keep('content', { provider: sel.provider, old, today: show(matched[0]) });
   if (matched.length > 1) return lose('ambiguous_candidates', { old, today: matched.map(show) });
+  // C-1215-04: the same paragraphs, stored in another shape. Until 10.12 every explanation of ONE Ordbøkene definition was
+  // its own sense («fra forstanden» + «tullete, forstyrret»), now they are one sense joined by «; ». Proven only when ALL
+  // the old explanations of this article, in their order, are exactly today's one explanation - nothing added or removed.
+  if (candidates.length === 1) {
+    const parts = basisRecords(oldContext, false).filter((r) => r.key === sel.key).map((r) => r.text.trim());
+    if (parts.length > 1 && comparableExplanation(parts.join('; ')) === comparableExplanation(candidates[0].text)) {
+      return keep('content', { provider: sel.provider, old, today: show(candidates[0]), checks: ['all_old_explanations_joined'] });
+    }
+  }
   return lose('explanation_differs', { old, today: candidates.map(show) });
+}
+/** C-1215-04: the problem in one short line (the report shows it as it is); the full comparison goes in its own field. */
+export function basisLossText(reason: BasisLossReason | null, evidence: any): string {
+  const q = (v: unknown) => { const t = String(v ?? '').trim(); return `«${t.length > 90 ? t.slice(0, 89) + '…' : t}»`; };
+  const before = evidence?.old?.explanation ? ` ${evidence.old.provider}: ${q(evidence.old.explanation)}` : '';
+  const now = Array.isArray(evidence?.today) && evidence.today.length ? ` -> ${evidence.today.slice(0, 2).map((t: any) => q(t?.explanation)).join(', ')}` : '';
+  return `${AI_BASIS_LOST}: ${reason}:${before}${now}${before || now ? '; ' : ' '}the old translation is kept, not re-checked`;
 }
 /** The continuity of the old rows: the first row whose basis is lost, otherwise the first proven one (or null). */
 export function basisContinuityOf(candidate: { selectedContext?: string | null; g7Old?: unknown; basisFacts?: NaobBasisFacts },

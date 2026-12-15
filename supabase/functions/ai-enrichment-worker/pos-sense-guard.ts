@@ -673,6 +673,16 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
   try { source = JSON.parse(context); } catch { return answer; }
   const out: any = { ...answer };
   const notes: string[] = [];
+  // C-1215-04: one language is asked for, the card keeps the other one. The pair the reviewer judges is the pair the card
+  // will show: the generator also returns a translation of the kept language, and the review approved «вийшов з-під
+  // контролю» next to ITS English «got out of control», not next to the card's «go on the rocks» (gå over styr,
+  // 8c226662); the next review compared the real pair and refused what had just been published.
+  for (const [asked, other, kept] of [['translation_ua', 'translation_en', source.kept_english_translation],
+    ['translation_en', 'translation_ua', source.kept_ukrainian_translation]] as const) {
+    if (!missing.includes(asked) || missing.includes(other) || typeof kept !== 'string' || !kept.trim()) continue;
+    if (Array.isArray(out[other]) && out[other].length === 1 && out[other][0] === kept.trim()) continue;
+    out[other] = [kept.trim()]; notes.push('retained_language_used');
+  }
   const uk = Array.isArray(out.translation_ua) ? out.translation_ua : null;
   const en = Array.isArray(out.translation_en) ? out.translation_en : null;
   // A single supplied sense needs no model choice. Bind only an absent reference or

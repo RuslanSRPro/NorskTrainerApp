@@ -75,6 +75,7 @@ const JOB = uuid(900);
 const article = (id: string, lemma: string) => ({ article_id: Number(id), lemmas: [{ lemma, paradigm_info: [{ to: null, tags: ['VERB'] }] }], word_class: 'VERB',
   body: { definitions: [{ type_: 'definition', id: 1, elements: [{ type_: 'explanation', content: 'granske et ukjent område', items: [] }] }] } });
 const evidence = (id: string) => ({ Ordbokene: { status: 'done', evidence: { raw_preview: { dictionary_code: 'bm', pos: 'verb', article_ids: [id] } } } });
+let refreshExpressionCard = true;   // false = the function before C-1215-04
 function database() {
   const tr: any[] = [], ex: any[] = [], verdictRows: any[] = []; let seq = 100;
   const log: string[] = []; let failPublish: string | null = null; let basis = 'v1';
@@ -111,6 +112,9 @@ function database() {
   };
   const owner = (c: any, id: string): string | null => { const r = verdictRows.find((x) => x.id === c?.id);
     return !r || r.status !== 'reviewed' || r.claim_token !== c.token || r.claimed_until <= now() || r.context_sha !== c.context_sha || r.entity_id !== id ? 'AI_CONTINUATION_NOT_OWNER: test' : null; };
+  // d10_basis_refreshed_v1 (C-1215-04): the reads of THIS card after the own write, the shown translation of an expression too
+  const refreshed = (a: any, id: string) => a.p_manifest.filter((m: any) => ['card_ai_content', 'card_content', 'word_card', 'card_translation_basis'].includes(m.kind) &&
+    [id, (id === CARD.expression && refreshExpressionCard) ? uuid(22) : id].includes(m.args.expression_id ?? m.args.lexeme_id)).map((m: any) => ({ ...m, fp: 'fp' + JSON.stringify(read(m.kind, m.args).rows) }));
   const rpc = async (name: string, a: any): Promise<{ data: any; error: any }> => {
     const ok = (data: any) => ({ data, error: null }); const bad = (message: string) => ({ data: null, error: { message } });
     const r = verdictRows.find((x) => x.id === a?.p_id);
@@ -122,11 +126,11 @@ function database() {
         if (failPublish) { const m = failPublish; return bad(m); }
         const word = name !== 'd10_publish_expression_guarded_v1', id = word ? a.p_lexeme_id : a.p_expression_id;
         if (name === 'd10_publish_word_owned_v1' || a.p_continuation) { const e = owner(a.p_continuation, id); if (e) return bad(e); }
-        for (const m of a.p_manifest) if (!['card_ai_content', 'card_content', 'card_translation_basis'].includes(m.kind) && 'fp' + JSON.stringify(read(m.kind, m.args).rows) !== m.fp) return bad('AI_BASIS_CHANGED: ' + m.kind);
+        for (const m of a.p_manifest) if ('fp' + JSON.stringify(read(m.kind, m.args).rows) !== m.fp) return bad('AI_BASIS_CHANGED: ' + m.kind);
         if (word) replace('lexeme_id', id, a.p_actions.translations?.rows ?? null, a.p_actions.example?.row ?? null);
         else replace('expression_id', id, a.p_translations, a.p_example);
         if (a.p_continuation) { const c = verdictRows.find((x) => x.id === a.p_continuation.id); c.status = 'closed'; c.claim_token = null; c.claimed_until = null; }
-        return ok(word ? { ok: true, translations_written: a.p_actions.translations?.rows?.length ?? 0, example_written: !!a.p_actions.example?.row, refreshed: [] } : { ok: true, refreshed: [] });
+        return ok(word ? { ok: true, translations_written: a.p_actions.translations?.rows?.length ?? 0, example_written: !!a.p_actions.example?.row, refreshed: refreshed(a, id) } : { ok: true, refreshed: refreshed(a, id) });
       }
       case 'd10_ai_review_continuation_find_v1': { const f = verdictRows.filter((x) => x.prefix_key === a.p_prefix_key && live(x)).at(-1); return ok(f ? view(f, !!f.claimed_until && f.claimed_until > now()) : null); }
       case 'd10_ai_review_continuation_claim_v1': if (!r || !live(r) || !free(r, a.p_token)) return ok(false); r.claim_token = a.p_token; r.claimed_until = now() + a.p_ttl_s * 1000; return ok(true);
@@ -401,3 +405,32 @@ test('a wait is free: only an unpaid deferral or a verdict another call holds; e
   assert.equal(continuationWaitOf(d('budget'))?.kind, 'budget'); assert.equal(continuationWaitOf(d('claimed'))?.kind, 'claimed');
   for (const e of [d('error'), d('short_timeout'), ['AI_RETRY_NEXT_CALL: x (temporarily unavailable)']]) { assert.equal(continuationWaitOf(e), null); assert.equal(isResidueRetryable(200, e), true); }
 });
+
+// ---------------------------------------------------------------- C-1215-04: gå over styr, audit 8c226662 (15.12.2026)
+// an expression (and a word) with one language from the dictionary: only the other one is asked for
+for (const kind of ['lexeme', 'expression'] as const) for (const asked of ['uk', 'en'] as const) {
+  const other = asked === 'uk' ? 'en' : 'uk', kept = `lexin ${other}`;
+  const fresh = () => { const db = database(); db.tr.push({ id: uuid(50), [kind === 'lexeme' ? 'lexeme_id' : 'expression_id']: CARD[kind], card: kind === 'lexeme' ? CARD[kind] : uuid(22), language_code: other, translation: kept,
+    translation_type: kind === 'lexeme' ? 'primary' : 'expression_primary', translation_rank: 1, source: 'lexin', enrichment_evidence: null }); return db; };
+  test(`own write, ${kind} ${asked}: the translation is written, then its example in the same call - the own write is no foreign change`, async () => {
+    const run = async () => { const db = fresh(); let n = 0;
+      const r = await queue(db, kind, (c) => brain((x) => ({ example: !(x.missing.length > 1 && x.missing.includes('example')) || n++ > 0 }))(c)); return { db, r }; };
+    const { db, r } = await run();
+    assert.equal(r.end, 'done', say(r)); assert.equal(r.calls, 1, say(r)); assert.equal(db.ex.length, 1);
+    if (kind === 'expression') { refreshExpressionCard = false;   // the database function before C-1215-04
+      try { const old = await run(); assert.ok(old.r.calls > 1, 'reproduces the live failure: ' + say(old.r)); } finally { refreshExpressionCard = true; } }
+  });
+  test(`retained language, ${kind} ${asked}: every review judges the pair the card shows, never the generator's own ${other}`, async () => {
+    const db = fresh(); const pairs: string[] = [];
+    const r = await queue(db, kind, (c) => { if (c.kind === 'review') for (const x of c.refs) pairs.push(String(x.answer?.[other === 'en' ? 'translation_en' : 'translation_ua'])); return brain(() => ({}))(c); });
+    assert.equal(r.end, 'done', say(r)); assert.ok(pairs.length > 0 && pairs.every((p) => p === kept), say(pairs));
+    assert.deepEqual(shown(db, other), [`lexin:${kept}`], 'the dictionary translation is untouched');
+  });
+  test(`retained language, ${kind} ${asked}: just published, the example failed technically -> recognised, not reviewed again`, async () => {
+    const db = fresh(); let reviews = 0;
+    const r = await queue(db, kind, (c, n) => { if (c.kind === 'review' && c.refs.some((x) => x.missing.some((f: string) => f.startsWith('translation')))) reviews++;
+      if (c.kind === 'generation' && !n && c.refs.every((x) => x.missing.join() === 'example')) return new Response('busy', { status: 503 });
+      return brain((x) => ({ example: !(x.missing.length > 1) }))(c); });
+    assert.equal(r.end, 'done', say(r)); assert.ok(reviews <= 2, 'the pair with its example and the translation alone, once: ' + reviews);
+  });
+}
