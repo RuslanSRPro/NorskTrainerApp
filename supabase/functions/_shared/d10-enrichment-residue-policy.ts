@@ -30,30 +30,28 @@ const ORDBOKENE_SERVER_ERROR=/ordbokene returned http 5\d\d/i;
 
 // C-1207-10 (decided 08.12.2026): waiting for a continuation is not a failed attempt. An item whose every matched error
 // is a wait goes to d10_record_enrichment_wait_v1 (retry without attempt_count):
-//   budget / next_call (AI_RETRY_NEXT_CALL) - a real deferred run: counts towards the wait limit (8);
+//   budget - the model was not called, or its verdict is kept: counts towards the wait limit (8);
 //   claimed - ownership is unavailable. Honor retry_after_s, but count the wait because a closed
 //     continuation can also return claimed and can never release a live claim;
 //   timeout - a real review timeout: counted by the continuation itself (2 -> AI_REVIEW_TIMEOUT), not here.
+// C-1215-03 (decided 15.12.2026): a wait is only for a call that did not pay for a model answer it then lost. A second
+// attempt left for the next call (AI_RETRY_NEXT_CALL: its generation and review are paid and refused) and a timeout in the
+// short window are ordinary attempts (at most three); with the wait limit one card paid up to nine times.
 // A model error ('error'), a continuation the database could not keep, or any other error: the ordinary policy.
-export type ContinuationWait = { kind: 'budget' | 'next_call' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
+export type ContinuationWait = { kind: 'budget' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
 export const CONTINUATION_WAIT_LIMIT = 8;
 export function continuationWaitOf(texts: readonly string[]): ContinuationWait | null {
   if (!texts.length) return null;
   const kinds: ContinuationWait[] = [];
   for (const t of texts) {
     if (/continuation not kept/i.test(t)) return null;
-    const m = /AI_REVIEW_DEFERRED: (budget|claimed|short_timeout|timeout)\b/.exec(t);
+    const m = /AI_REVIEW_DEFERRED: (budget|claimed|timeout)\b/.exec(t);
     if (m) {
       const after = Number(/retry_after_s=(\d+)/.exec(t)?.[1]);
-      // C-1207-18: a timeout in the SHORT window is not counted by the continuation (not a real timeout); here it counts
-      // towards the wait limit (so a proposal that never gets the long step cannot wait forever) and is retried at once;
-      // it is recorded as kind 'timeout' (the database knows four kinds)
       kinds.push(m[1] === 'claimed'
         ? { kind: 'claimed', counts: true, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
-        : m[1] === 'short_timeout' ? { kind: 'timeout', counts: true, retryAfter: 5 }
         : { kind: m[1] as 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
-    } else if (/AI_RETRY_NEXT_CALL/.test(t)) kinds.push({ kind: 'next_call', counts: true, retryAfter: 30 });
-    else return null;
+    } else return null;
   }
   const counting = kinds.find(k => k.counts);
   return counting ?? kinds.reduce((a, b) => (b.retryAfter > a.retryAfter ? b : a));

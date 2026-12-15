@@ -41,6 +41,13 @@ export async function resumeContinuation(store: ContinuationStore, token: string
   const ident = await continuationIdentityFor(c, path, missing);
   const row = await store.find(ident);
   if (!row) {
+    // C-1215-03: no live row does not mean no verdict. A published verdict is closed; a call that died, or a content this
+    // job does not recognise as its own, came back here, paid for the same review and then found the closed row (slå av,
+    // 14.12.2026: 11 high reviews in one job). The same proposal on the same basis takes its verdict, without a model.
+    if (currentProposal !== undefined) {
+      const again = await store.reuse(ident, currentProposal, token);
+      if (again && await rowIntact(again)) { again.claimed = true; return { kept: { row: again, ident } }; }
+    }
     // C-1207-18: a changed basis makes the old continuation of this card inapplicable - it is closed, never published
     try { await store.supersedeStale(ident); } catch (e) { throwIfSourceDeferred(); console.warn('continuation supersede failed', String(e)); }
     return {};
@@ -79,9 +86,9 @@ export async function confirmBeforePublish(store: ContinuationStore, token: stri
 export const publishBlockedError = (c: { kind: string; id: string; lemma: string }, why: PublishBlock) =>
   deferredItemError(c, why === 'not_owner'
     ? deferredDecision('claimed', 'the continuation is no longer ours; retry_after_s=30')
-    : deferredDecision('budget', why === 'basis_changed'
-      ? 'the basis changed during the review - the verdict is not published, the item is reviewed again on the current basis'
-      : 'the current basis could not be read again - nothing written'));
+    : why === 'basis_changed'   // C-1215-03: the review is paid for - a counted attempt (3), not a free wait (8)
+      ? deferredDecision('error', 'the basis changed during the review - the verdict is not published, the item is reviewed again on the current basis')
+      : deferredDecision('budget', 'the current basis could not be read again - nothing written'));
 // C-1207-19: the guarded publication refused to write. The item is retried (a deferral, never a refusal):
 //   basis_changed - the basis changed after the review read it: the kept verdict is closed (superseded), reviewed again;
 //   basis_busy    - a writer of the basis was running: the kept verdict is given back and reused in the next call;
@@ -89,9 +96,9 @@ export const publishBlockedError = (c: { kind: string; id: string; lemma: string
 export const guardDeferredError = (c: { kind: string; id: string; lemma: string }, guard: 'basis_changed' | 'not_owner' | 'basis_busy') =>
   deferredItemError(c, guard === 'not_owner'
     ? deferredDecision('claimed', 'the continuation is held by another call (checked in the publication); retry_after_s=30')
-    : deferredDecision('budget', guard === 'basis_changed'
-      ? 'the basis changed after the review read it (checked in the publication) - nothing written, reviewed again on the current basis'
-      : 'a writer of the basis was running - the publication gave way, nothing written'));
+    : guard === 'basis_changed'   // C-1215-03: paid for - a counted attempt
+      ? deferredDecision('error', 'the basis changed after the review read it (checked in the publication) - nothing written, reviewed again on the current basis')
+      : deferredDecision('budget', 'a writer of the basis was running - the publication gave way, nothing written'));
 export async function afterGuardFailure(store: ContinuationStore, token: string, k: KeptReview | undefined,
   guard: 'basis_changed' | 'not_owner' | 'basis_busy'): Promise<void> {
   if (!k || guard === 'not_owner') return;
@@ -138,7 +145,12 @@ export async function settleContinuations(store: ContinuationStore, token: strin
       if (cause) {
         if (!row) row = await open();
         out.add(it.ref);
-        if (row.claimed === false) { errors.push(deferredItemError(it.candidate, deferredDecision('claimed', 'another call holds this proposal'))); continue; }
+        if (row.claimed === false) {
+          // C-1215-03: only a review that was not started is a free wait; a failed or timed out one is a counted attempt
+          errors.push(deferredItemError(it.candidate, cause === 'budget' || cause === 'claimed' ? deferredDecision('claimed', 'another call holds this proposal')
+            : deferredDecision('error', `the review did not finish (${cause}) and another call holds this proposal`)));
+          continue;
+        }
         const after = await afterDeferral(store, row.id, token, cause);
         errors.push(after.final ? reviewTimeoutError(it.candidate, after.timeouts) : deferredItemError(it.candidate, it.decision!));
       } else if (it.decision === null) {
@@ -146,7 +158,8 @@ export async function settleContinuations(store: ContinuationStore, token: strin
         // C-1212-03: required reviews must leave via accepted or out, never the ordinary unowned path.
         if (row.claimed !== true) {
           out.add(it.ref);
-          errors.push(deferredItemError(it.candidate, deferredDecision('claimed', 'no confirmed claim for this verdict')));
+          // C-1215-03: the review is paid for - a counted attempt, never one of the eight free waits
+          errors.push(deferredItemError(it.candidate, deferredDecision('error', 'no confirmed claim for this paid verdict')));
           continue;
         }
         if (!await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {

@@ -3267,6 +3267,9 @@ export async function processCandidatesBatch(
             id: p.candidate.id,
             lemma: p.candidate.lemma,
             error: 'AI_RETRY_NEXT_CALL: the second attempt is left for the next call (time budget of this call, temporarily unavailable)',
+            // C-1215-03: a counted attempt; after the last one the card shows why its proposals were refused (without the
+            // refusal codes: they would end the item at once)
+            retry_reason: String(p.candidate.retryReason ?? '').replace(/AI_[A-Z_]+:?/g, '').slice(0, 300) || undefined,
           });
         }
       } else {

@@ -79,10 +79,11 @@ test('a refused publication is a deferral: the right cause, retried; the continu
   assert.equal(guardFailureOf('AI_BASIS_BUSY: a writer'), 'basis_busy');
   assert.equal(guardFailureOf('EXPRESSION_TRANSLATION_REVIEW_REQUIRED'), null);
   const card = { kind: 'expression', id: 'e1', lemma: 'fare feil' };
-  for (const [g, cause] of [['basis_changed', 'budget'], ['basis_busy', 'budget'], ['not_owner', 'claimed']] as const) {
+  for (const [g, cause] of [['basis_changed', 'error'] /* C-1215-03: paid for, an attempt */, ['basis_busy', 'budget'], ['not_owner', 'claimed']] as const) {
     const e = guardDeferredError(card, g);
     assert.equal(reviewDeferral(String(e.error)), cause, g);
-    assert.ok(continuationWaitOf([String(e.error)]), `${g}: recorded as a continuation wait`);
+    assert.equal(continuationWaitOf([String(e.error)]) !== null, g !== 'basis_changed', `${g}: a free wait only while the verdict is kept`);
+    assert.equal(isResidueRetryable(200, { error: e.error }), true, g);
   }
   assert.equal(isResidueRetryable(200, { error: 'EXPRESSION_ATOMIC_PUBLISH_FAILED: AI_BASIS_CHANGED: x' }), true);
   assert.equal(isResidueRetryable(200, { error: 'G7_KEEP_WRITE_FAILED: AI_BASIS_BUSY' }), true);

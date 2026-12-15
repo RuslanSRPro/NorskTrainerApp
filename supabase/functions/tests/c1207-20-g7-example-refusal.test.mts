@@ -37,6 +37,7 @@ function store() {
   const rpc = async (name: string, a: any): Promise<{ data: any; error: any }> => {
     const byId = () => rows.find(r => r.id === a.p_id);
     switch (name) {
+      case 'd10_ai_review_continuation_reuse_v1': return { data: null, error: null };   // C-1215-03
       case 'd10_ai_review_continuation_find_v1': {
         const r = rows.filter(r => r.prefix_key === a.p_prefix_key && live(r)).at(-1);
         return { data: r ? view(r, !!r.claimed_until && r.claimed_until > now()) : null, error: null };

@@ -134,7 +134,10 @@ function database() {
         for (const o of verdictRows) if (o.job_id === p.job_id && o.entity_id === p.entity_id && o.path === p.path && o.prefix_key !== p.prefix_key && live(o) && free(o, a.p_token)) { o.status = 'superseded'; o.claim_token = null; o.claimed_until = null; }
         let x = verdictRows.find((y) => y.continuation_key === p.continuation_key);
         if (!x) { x = { id: uuid(seq++), status: 'open', timeout_count: 0, review_evidence: null, ...jsonb(p) }; verdictRows.push(x); }
+        if (!live(x) && !x.refusal_code) Object.assign(x, { status: 'open', review_evidence: null, claim_token: null, claimed_until: null });   // C-1215-03
         const got = live(x) && free(x, a.p_token); if (got) { x.claim_token = a.p_token; x.claimed_until = now() + a.p_ttl_s * 1000; } return ok(view(x, got)); }
+      case 'd10_ai_review_continuation_reuse_v1': { const x = verdictRows.filter((y) => y.prefix_key === a.p_prefix_key && y.proposal_sha === a.p_proposal_sha && !live(y) && !y.refusal_code && y.review_evidence && Object.keys(y.review_evidence).length).at(-1);
+        if (!x) return ok(null); Object.assign(x, { status: 'reviewed', claim_token: a.p_token, claimed_until: now() + a.p_ttl_s * 1000 }); return ok(view(x, true)); }
       case 'd10_ai_review_continuation_reviewed_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(false); r.status = 'reviewed'; r.review_evidence = jsonb(a.p_evidence); return ok(true);
       case 'd10_ai_review_continuation_release_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(-1); r.claim_token = null; r.claimed_until = null; if (a.p_timed_out) r.timeout_count++; return ok(r.timeout_count);
       case 'd10_ai_review_continuation_refused_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(false); Object.assign(r, { status: 'closed', refusal_code: a.p_code, review_evidence: jsonb(a.p_evidence), claim_token: null, claimed_until: null }); return ok(true);
@@ -345,4 +348,56 @@ test('a definite publication error stays the item\'s own error and is not retrie
 test('a full audit in a NEW job reviews the translation again: the memory belongs to one job', async () => {
   const db = await oldContent('lexeme', ['uk', 'en'], true);
   const r = await step(db, 'lexeme', brain(() => ({}))); assert.equal(r.review, 1); assert.equal(r.generation, 0);
+});
+
+// ---------------------------------------------------------------- C-1215-03: one card is never paid for again and again
+// the rules of job-enrichment-batch-worker until the item is final: at most 3 attempts, at most 8 free waits
+async function queue(db: DB, kind: string, react: (c: Call, n: number) => any, before?: (n: number) => void) {
+  let attempts = 0, waits = 0, paid = 0, reviews = 0, calls = 0, end = 'endless';
+  for (let n = 0; n < 20; n++) {
+    before?.(n); const r = await step(db, kind, (c) => react(c, n)); calls++; paid += r.review + r.generation; reviews += r.review;
+    const e = aiErrors(r); if (!e.length) { end = 'done'; break; }
+    const w = continuationWaitOf(e);
+    if (w) { if (w.counts && ++waits > 8) { end = 'waits'; break; } }
+    else if (isResidueRetryable(200, e)) { if (++attempts >= 3) { end = 'attempts'; break; } }
+    else { end = 'final'; break; }
+  }
+  return { end, calls, paid, reviews, attempts, waits };
+}
+const failing = (db: DB, times: number, message = 'AI_BASIS_CHANGED: x') => { const rpc = db.client.rpc; let left = times;
+  db.client.rpc = async (n: string, a: any) => /^d10_publish/.test(n) && left-- > 0 ? { data: null, error: { message } } : rpc(n, a); };
+for (const kind of ['lexeme', 'expression'] as const) {
+  test(`loops, ${kind}: a published translation the next call does not recognise (slå av, 14.12.2026) is not reviewed again`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], false);
+    const r = await queue(db, kind, (c, n) => c.kind === 'generation' && !n ? new Response('busy', { status: 503 }) : brain(() => ({}))(c),
+      () => { for (const t of db.tr) { delete t.enrichment_evidence?.job_publication; delete t.enrichment_evidence?.g7_publication; } });
+    assert.deepEqual(r, { end: 'done', calls: 2, paid: 4, reviews: 2, attempts: 1, waits: 0 });   // the pair once, the example once; two generations
+  });
+  test(`loops, ${kind}: the old example was published, the call died -> its repetition pays nothing`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); for (const t of db.tr) t.source = 'lexin';
+    await step(db, kind, brain(() => ({}))); const r = await queue(db, kind, brain(() => ({ example: false })));
+    assert.deepEqual([r.end, r.calls, r.paid], ['done', 1, 0]);
+  });
+  test(`loops, ${kind}: the basis "changed" at the publication and is the same again -> the paid verdict is published`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); failing(db, 1);
+    const r = await queue(db, kind, brain(() => ({}))); assert.deepEqual([r.end, r.calls, r.reviews], ['done', 2, 1]);
+  });
+  test(`loops, ${kind}: the publication never succeeds -> three attempts, one paid review`, async () => {
+    for (const message of ['AI_BASIS_CHANGED: x', 'connection reset by peer']) { const db = await oldContent(kind, ['uk', 'en'], true); failing(db, 99, message);
+      const r = await queue(db, kind, brain(() => ({}))); assert.deepEqual([r.end, r.calls, r.paid], ['attempts', 3, 1], message); }
+  });
+  test(`loops, ${kind}: every proposal is refused and the second attempt is left for the next call -> three attempts`, async () => {
+    const db = database(); const real = Date.now; let shift = 0, k = 0; Date.now = () => real() + shift;
+    try {
+      const r = await queue(db, kind, (c) => { if (c.kind === 'review') shift += 19000;
+        if (c.kind === 'generation') { k++; generated = () => ({ translation_ua: ['варіант ' + k], translation_en: ['variant ' + k], example_translation_ua: 'Вони хотіли варіант ' + k, example_highlights_uk: ['варіант ' + k] }); }
+        return brain(() => ({ uk: false, en: false, example: false }))(c); });
+      assert.deepEqual([r.end, r.calls, r.waits], ['attempts', 3, 0]); assert.ok(r.paid <= 6, say(r));
+    } finally { Date.now = real; generated = () => ({}); }
+  });
+}
+test('a wait is free: only an unpaid deferral or a verdict another call holds; every paid loss is an attempt', () => {
+  const d = (c: string) => [`AI_REVIEW_DEFERRED: ${c} - x (temporarily unavailable, the item is not written)`];
+  assert.equal(continuationWaitOf(d('budget'))?.kind, 'budget'); assert.equal(continuationWaitOf(d('claimed'))?.kind, 'claimed');
+  for (const e of [d('error'), d('short_timeout'), ['AI_RETRY_NEXT_CALL: x (temporarily unavailable)']]) { assert.equal(continuationWaitOf(e), null); assert.equal(isResidueRetryable(200, e), true); }
 });

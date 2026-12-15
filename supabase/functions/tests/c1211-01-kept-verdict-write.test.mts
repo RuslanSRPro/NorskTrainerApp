@@ -51,6 +51,7 @@ function store() {
   const rpc = async (name: string, a: any): Promise<{ data: any; error: any }> => {
     const byId = () => rows.find(r => r.id === a.p_id);
     switch (name) {
+      case 'd10_ai_review_continuation_reuse_v1': return { data: null, error: null };   // C-1215-03
       case 'd10_ai_review_continuation_find_v1': {
         const r = rows.filter(r => r.prefix_key === a.p_prefix_key && live(r)).at(-1);
         return { data: r ? view(r, !!r.claimed_until && r.claimed_until > now()) : null, error: null };
@@ -205,7 +206,7 @@ test('a basis change at the publication: the verdict is superseded, the item lea
   const r = await g7Call(db, failure('AI_BASIS_CHANGED: word_row'));
   assert.equal(r.calls, 1);
   assert.equal(r.c.reviewDeferred, true);
-  assert.ok(r.errors.some((e) => /AI_REVIEW_DEFERRED: budget/.test(String(e.error))), text(r.errors));
+  assert.ok(r.errors.some((e) => /AI_REVIEW_DEFERRED: error/.test(String(e.error))), text(r.errors));
   assert.ok(db.rows.some((x) => x.status === 'superseded'), JSON.stringify(db.rows.map((x) => x.status)));
   assert.ok(!db.rows.some((x) => x.status === 'reviewed'), 'no verdict left to reuse');
 });

@@ -79,8 +79,8 @@ test('short_timeout is never counted: any number of them leaves the proposal ope
   assert.equal(st.closed, 'failed');
 });
 
-test('wait kinds: short_timeout is recorded as a counted wait (bounded), a claimed one too (M310)', () => {
-  assert.deepEqual(continuationWaitOf(['AI_REVIEW_DEFERRED: short_timeout 30000 ms']), { kind: 'timeout', counts: true, retryAfter: 5 });
+test('wait kinds: short_timeout is a counted attempt (C-1215-03), a claimed one a counted wait (M310)', () => {
+  assert.deepEqual(continuationWaitOf(['AI_REVIEW_DEFERRED: short_timeout 30000 ms']), null);
   assert.equal(continuationWaitOf(['AI_REVIEW_DEFERRED: timeout x'])?.counts, false);
   assert.equal(continuationWaitOf(['AI_REVIEW_DEFERRED: claimed retry_after_s=20'])?.counts, true);
 });

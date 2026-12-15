@@ -75,6 +75,11 @@ export function continuationStore(rpc: Rpc) {
         reviewer: id.reviewer, sense_refs: p.senseRefs ?? [], proposal_sha: sha, proposal: p.proposal,
         context: parsed(p.context), generation_requests: p.generationRequests ?? [] }, p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S });
     },
+    /** C-1215-03: the accepted verdict this job already has about exactly this proposal and basis although its row is closed
+     *  (published, replaced, or its item ended): taken again as 'reviewed' and claimed, so it is not paid for again */
+    reuse: async (id: ContinuationIdentity, proposal: unknown, token: string): Promise<ContinuationRow | null> =>
+      (await call('d10_ai_review_continuation_reuse_v1', { p_prefix_key: id.prefixKey, p_proposal_sha: await proposalSha(proposal),
+        p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S })) ?? null,
     claim: async (rowId: string, token: string): Promise<boolean> =>
       (await call('d10_ai_review_continuation_claim_v1', { p_id: rowId, p_token: token, p_ttl_s: CONTINUATION_CLAIM_TTL_S })) === true,
     /** C-1207-18: before the publish - the claim is still OURS and live, the basis is the reviewed one (extends the claim) */

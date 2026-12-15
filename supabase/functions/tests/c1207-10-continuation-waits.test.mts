@@ -73,11 +73,10 @@ test('blind: a kept word translation re-checked (G7) reaches the word reviewer w
   }
 });
 
-test('waits: budget and next call count; claimed waits for the claim and is counted (M310: a closed continuation answers claimed too and never frees); a review timeout is counted elsewhere', () => {
+test('waits: budget counts; a second attempt left for the next call is a paid attempt, no wait (C-1215-03); claimed waits for the claim and is counted (M310: a closed continuation answers claimed too and never frees); a review timeout is counted elsewhere', () => {
   const err = (e: string) => JSON.stringify({ kind: 'expression', id: 'e-1', error: e });
   assert.deepEqual(continuationWaitOf([err(deferredDecision('budget', 'too little time left'))]), { kind: 'budget', counts: true, retryAfter: 30 });
-  assert.deepEqual(continuationWaitOf([err('AI_RETRY_NEXT_CALL: the second attempt is left for the next call (time budget of this call, temporarily unavailable)')]),
-    { kind: 'next_call', counts: true, retryAfter: 30 });
+  assert.deepEqual(continuationWaitOf([err('AI_RETRY_NEXT_CALL: the second attempt is left for the next call (time budget of this call, temporarily unavailable)')]), null);
   assert.deepEqual(continuationWaitOf([err(deferredDecision('claimed', 'another call is reviewing this proposal; retry_after_s=95'))]),
     { kind: 'claimed', counts: true, retryAfter: 100 });
   assert.deepEqual(continuationWaitOf([err(deferredDecision('timeout', '30000 ms'))]), { kind: 'timeout', counts: false, retryAfter: 30 });
@@ -98,6 +97,7 @@ function fakeDb() {
   const rpc = async (name: string, a: any) => {
     const r = rows.find(x => x.id === a.p_id);
     switch (name) {
+      case 'd10_ai_review_continuation_reuse_v1': return { data: null, error: null };   // C-1215-03
       case 'd10_ai_review_continuation_find_v1': { const x = rows.filter(y => y.prefix_key === a.p_prefix_key && live(y)).at(-1); return { data: x ? view(x, !!x.claimed_until && x.claimed_until > Date.now()) : null, error: null }; }
       case 'd10_ai_review_continuation_claim_v1': if (!r || !live(r) || !free(r, a.p_token)) return { data: false, error: null }; r.claim_token = a.p_token; r.claimed_until = Date.now() + a.p_ttl_s * 1000; return { data: true, error: null };
       case 'd10_ai_review_continuation_open_v1': { let x = rows.find(y => y.continuation_key === a.p_row.continuation_key); if (!x) { x = { id: `r${rows.length}`, status: 'open', timeout_count: 0, ...a.p_row }; rows.push(x); } const ok = live(x) && free(x, a.p_token); if (ok) { x.claim_token = a.p_token; x.claimed_until = Date.now() + a.p_ttl_s * 1000; } return { data: view(x, ok), error: null }; }
