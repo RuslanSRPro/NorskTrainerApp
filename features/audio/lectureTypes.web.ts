@@ -72,6 +72,7 @@ export type LectureMetadata = {
     | 'ready'
     | 'interrupted';
   interruptionReason?: string | null;
+  recoveryAttempts?: number;
   transcription?: LectureTranscription;
 };
 

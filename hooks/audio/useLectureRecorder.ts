@@ -20,6 +20,7 @@ import LectureRecorder, {
   type LectureAudioInfo,
   type LectureRecorderErrorEvent,
   type LectureRecorderCheckpointEvent,
+  type LectureRecorderInterruptionEvent,
   type LectureRecorderResult,
   type LectureRecorderStatus,
 } from '@/modules/lecturerecorder';
@@ -79,6 +80,9 @@ type UseLectureRecorderOptions = {
   onCheckpointCommitted?: (
     event: LectureRecorderCheckpointEvent
   ) => void;
+  onRecorderInterruption?: (
+    event: LectureRecorderInterruptionEvent
+  ) => void;
 };
 
 
@@ -91,6 +95,9 @@ let startupRecoveryScan: {
   active: Set<string>;
   completed: Set<string>;
 } | null = null;
+
+// A fresh recording Start always takes priority over the background recovery scan.
+let recordingStartInFlight = false;
 
 /** Share an in-flight startup scan across screen remounts; observers own no files. */
 export function observeStartupLectureRecovery(
@@ -127,17 +134,25 @@ export function useLectureRecorder(
   {
     pollingActive,
     onCheckpointCommitted,
+    onRecorderInterruption,
   }: UseLectureRecorderOptions
 ) {
 
   const requestedAudioUriRef = useRef<string | null>(null);
   const onCheckpointCommittedRef =
     useRef(onCheckpointCommitted);
+  const onRecorderInterruptionRef =
+    useRef(onRecorderInterruption);
 
   useEffect(() => {
     onCheckpointCommittedRef.current =
       onCheckpointCommitted;
   }, [onCheckpointCommitted]);
+
+  useEffect(() => {
+    onRecorderInterruptionRef.current =
+      onRecorderInterruption;
+  }, [onRecorderInterruption]);
 
   const [
     recorderState,
@@ -273,11 +288,27 @@ export function useLectureRecorder(
         }
       );
 
+    const interruptionSubscription =
+      LectureRecorder.addListener(
+        'onRecorderInterruption',
+        event => {
+          onRecorderInterruptionRef.current?.(event);
+
+          if (__DEV__) {
+            devConsole.log(
+              'LECTURE INTERRUPTION EVENT',
+              event
+            );
+          }
+        }
+      );
+
     return () => {
       readySubscription.remove();
       stoppedSubscription.remove();
       checkpointSubscription.remove();
       errorSubscription.remove();
+      interruptionSubscription.remove();
     };
   }, []);
 
@@ -492,6 +523,8 @@ export function useLectureRecorder(
     const root = new Directory(Paths.document, 'lectures');
     if (!root.exists) return;
     for (const entry of root.list()) {
+      // A fresh recording Start always wins; resume the rest of this scan on the next launch.
+      if (!onlyLectureId && recordingStartInFlight) break;
       if (!(entry instanceof Directory) || (onlyLectureId && entry.name !== onlyLectureId)) continue;
       if (!claimLectureRecovery(entry.uri)) continue;
       const generation = lectureWorkGeneration(entry.name);
@@ -615,6 +648,20 @@ export function useLectureRecorder(
                   latest.durationMillis ?? 0,
                   inventory.durationMillis
                 );
+        // A lecture with zero recoverable audio after 3 consecutive failed
+        // attempts cannot recover by retrying again; stop retrying forever and
+        // delete the empty shell instead of re-scanning it on every launch.
+        const priorRecoveryAttempts = latest.recoveryAttempts ?? 0;
+        const recoveryAttempts = state === 'interrupted' && interrupted ? priorRecoveryAttempts + 1 : 0;
+        if (recoveryAttempts >= 3) {
+          void enqueueAudioDiagnostic({session_id:newAudioDiagnosticId(),mode:'normal',status:'failed',
+            started_at:new Date().toISOString(),finished_at:new Date().toISOString(),
+            error_code:'RECOVERY_ABANDONED_DELETED',
+            events:[{name:'RECOVERY_ABANDONED_DELETED',at_ms:0,lecture_id:entry.name}]}).catch(() => {});
+          try { if (entry.exists) entry.delete(); }
+          catch (error) { devConsole.warn('Could not delete an unrecoverable lecture after 3 failed attempts:', error); }
+          continue;
+        }
         const transcript = new File(entry, 'transcript.txt');
         writeMetadata(entry, {...latest,
           id: latest.id || entry.name, createdAt: inferRecoveredCreatedAt(latest.id || entry.name, latest.createdAt),
@@ -626,6 +673,7 @@ export function useLectureRecorder(
             (latest.transcription?.status === undefined || latest.transcription.status === 'done'),
           characters:transcript.exists ? (latest.characters || transcript.textSync().length):0,
           recordingState:state,
+          recoveryAttempts,
           partialRecovery: latest.partialRecovery === true || inventory.partialRecovery,
           interruptionReason:ready ? null : inventory.error || reason || 'Audio preparation is incomplete. Source audio was preserved; retry recovery.',
           transcription:latest.transcription || getDefaultTranscription(duration),source:latest.source || 'recorded',
@@ -708,7 +756,11 @@ export function useLectureRecorder(
         );
       }
 
-      return null;
+      // JavaScript timers can resume after their deadline when the app returns
+      // from the background. Native may already have written the first buffer.
+      const finalStatus = LectureRecorder.getStatus();
+      return finalStatus.uri === audioUri && finalStatus.isRecording &&
+        !finalStatus.isStarting && !finalStatus.cleanupPending ? finalStatus : null;
     };
 
   const attemptNativeRecordingStart =
@@ -761,7 +813,10 @@ export function useLectureRecorder(
 
       if (
         !readyEvent ||
-        !verified.isRecording
+        !verified.isRecording ||
+        verified.uri !== audioUri ||
+        verified.isStarting ||
+        verified.cleanupPending
       ) {
         return null;
       }
@@ -786,11 +841,29 @@ export function useLectureRecorder(
     ):
       Promise<VerifiedRecordingStart> => {
 
-      const verifiedAttempt =
-        await attemptNativeRecordingStart(
-          audioUri,
-          1
-        );
+      recordingStartInFlight = true;
+      try {
+
+      let verifiedAttempt: VerifiedRecordingStart | null = null;
+      try {
+        verifiedAttempt = await attemptNativeRecordingStart(audioUri, 1);
+      } catch (startError) {
+        // The JS deadline only ends the wait. It does not cancel native Start.
+        // After foregrounding, accept the exact active owner only after the
+        // native reply has completed and a real microphone write succeeded.
+        const status = LectureRecorder.getStatus();
+        if (status.uri !== audioUri || !status.isRecording ||
+            status.isStarting || status.cleanupPending ||
+            status.hasSuccessfulWrite !== true || status.writerFailureMessage) {
+          throw startError;
+        }
+        recordingStartedAtRef.current = Date.now() - Math.max(0, status.durationMillis);
+        verifiedAttempt = {
+          started: { ok: true, isRecording: true, uri: audioUri,
+            durationMillis: status.durationMillis, bytes: status.bytes },
+          verified: status,
+        };
+      }
 
       if (!verifiedAttempt) {
         const nativeError =
@@ -821,6 +894,9 @@ export function useLectureRecorder(
       }
 
       return verifiedAttempt;
+      } finally {
+        recordingStartInFlight = false;
+      }
     };
 
 

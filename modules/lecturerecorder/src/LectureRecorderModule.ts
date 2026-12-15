@@ -73,6 +73,12 @@ export type LectureRecorderCheckpointEvent = {
   uri: string;
 };
 
+export type LectureRecorderInterruptionEvent = {
+  event: string;
+  details: string | null;
+  uri: string | null;
+};
+
 export type LectureRecorderEvents = {
   onRecorderReady(
     event: LectureRecorderResult
@@ -88,6 +94,10 @@ export type LectureRecorderEvents = {
 
   onRecorderCheckpoint(
     event: LectureRecorderCheckpointEvent
+  ): void;
+
+  onRecorderInterruption(
+    event: LectureRecorderInterruptionEvent
   ): void;
 };
 

@@ -1,6 +1,3 @@
-import { useSpeakerDiarization } from '@/hooks/audio/useSpeakerDiarization';
-import { SpeakerAnalysisControls } from '@/components/audio/SpeakerAnalysisControls';
-import { readSpeakerAnalysis } from '@/features/audio/lectureStorage';
 // app/(tabs)/voice.tsx
 
 import { useEffect, useRef, useState } from 'react';
@@ -283,6 +280,9 @@ export default function VoiceScreen() {
             : 'SEGMENT_COMMITTED',
           event.index
         );
+      },
+      onRecorderInterruption: event => {
+        addNormalDiagnosticEvent(event.event);
       },
     });
 
@@ -910,18 +910,9 @@ export default function VoiceScreen() {
     lectureExport;
 
 
-  const speakerJob = useSpeakerDiarization({
-    processingLockRef,
-    onChanged: id => {
-      loadLectures();
-      if (openedLectureId === id) setOpenedTranscriptSegments(readTranscriptSegments(getLectureDirectory(id)));
-    },
-  });
-
   const isLectureProcessing =
     !!(
       transcribingLectureId ||
-      speakerJob.lectureId ||
       translatingLectureId
     );
 
@@ -3855,24 +3846,7 @@ export default function VoiceScreen() {
                       </View>
 
 
-                      {openedTextTab === 'source' && lecture.transcriptReady && openedTranscriptSegments.length > 0 && (
-                        <SpeakerAnalysisControls
-                          language={String(app_language)}
-                          analysis={readSpeakerAnalysis(getLectureDirectory(lecture.id), openedTranscriptSegments)}
-                          busy={speakerJob.lectureId === lecture.id}
-                          blocked={isLectureProcessing || liveBusy || status === 'recording' || recordingActionPhase !== 'idle' || isRecovering || isInterrupted}
-                          progress={speakerJob.progress}
-                          error={speakerJob.error}
-                          accent={T.accent} textColor={T.textSecondary} fontSize={F.base - 1}
-                          onRun={() => {
-                            if (isLectureProcessing || processingLockRef.current || liveBusy || recordingActionPendingRef.current || isRecovering || isInterrupted) return;
-                            pauseIfLecturePlaying(lecture.id);
-                            void speakerJob.run(lecture);
-                          }}
-                          onCancel={speakerJob.cancel}
-                          onRename={(id, name) => speakerJob.rename(lecture, id, name)}
-                        />
-                      )}
+
 
                       {openedTextTab ===
                         'source' ? (

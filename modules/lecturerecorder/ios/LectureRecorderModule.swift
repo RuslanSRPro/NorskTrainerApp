@@ -512,7 +512,8 @@ public final class LectureRecorderModule: Module {
       "onRecorderReady",
       "onRecorderStopped",
       "onRecorderError",
-      "onRecorderCheckpoint"
+      "onRecorderCheckpoint",
+      "onRecorderInterruption"
     )
 
     AsyncFunction("recordTimingEvent") {
@@ -1955,6 +1956,17 @@ public final class LectureRecorderModule: Module {
       return
     }
 
+    appendTimingEvent(
+      type == .began ? "INTERRUPTION_BEGAN_RECEIVED" : "INTERRUPTION_ENDED_RECEIVED",
+      destinationURL: currentDestinationURL,
+      details: "isPausedForInterruption=\(isPausedForInterruption);isStopping=\(isStopping);interruptionCleanupPending=\(interruptionCleanupPending)"
+    )
+
+    emitRecorderInterruption(
+      type == .began ? "INTERRUPTION_BEGAN_RECEIVED" : "INTERRUPTION_ENDED_RECEIVED",
+      details: "isPausedForInterruption=\(isPausedForInterruption);isStopping=\(isStopping);interruptionCleanupPending=\(interruptionCleanupPending)"
+    )
+
     switch type {
     case .began:
       handleInterruptionBegan()
@@ -2019,6 +2031,8 @@ public final class LectureRecorderModule: Module {
 
     if interruptionCleanupPending {
       interruptionResumeRequested = true
+      appendTimingEvent("INTERRUPTION_ENDED_DEFERRED", destinationURL: currentDestinationURL)
+      emitRecorderInterruption("INTERRUPTION_ENDED_DEFERRED")
       return
     }
 
@@ -2050,6 +2064,9 @@ public final class LectureRecorderModule: Module {
       return
     }
 
+    appendTimingEvent("RESUME_ATTEMPT_BEGIN", destinationURL: currentDestinationURL, details: "attempt=\(attempt)")
+    emitRecorderInterruption("RESUME_ATTEMPT_BEGIN", details: "attempt=\(attempt)")
+
     do {
       try configureAudioSessionForRecording()
       try startCaptureEngine()
@@ -2057,7 +2074,13 @@ public final class LectureRecorderModule: Module {
       isPausedForInterruption = false
       resumeToken = nil
 
+      appendTimingEvent("RESUME_SUCCEEDED", destinationURL: currentDestinationURL, details: "attempt=\(attempt)")
+      emitRecorderInterruption("RESUME_SUCCEEDED", details: "attempt=\(attempt)")
+
     } catch {
+      appendTimingEvent("RESUME_ATTEMPT_FAILED", destinationURL: currentDestinationURL, details: "attempt=\(attempt);error=\(error.localizedDescription)")
+      emitRecorderInterruption("RESUME_ATTEMPT_FAILED", details: "attempt=\(attempt);error=\(error.localizedDescription)")
+
       if attempt < 3 {
         let delay =
           attempt == 1
@@ -2076,6 +2099,9 @@ public final class LectureRecorderModule: Module {
       }
 
       resumeToken = nil
+
+      appendTimingEvent("RESUME_EXHAUSTED", destinationURL: currentDestinationURL, details: "attempts=\(attempt)")
+      emitRecorderInterruption("RESUME_EXHAUSTED", details: "attempts=\(attempt)")
 
       emitRecorderError(
         code: "ERR_RESUME_AFTER_INTERRUPTION",
@@ -3694,11 +3720,20 @@ public final class LectureRecorderModule: Module {
             else {
               self.removeFileIfPresent(temporaryURL)
 
+              // The Supabase diagnostics pipeline only ever sees the
+              // error *code* (no free-text message reaches it), so fold
+              // the real validateAudioFile failure reason into the code
+              // itself instead of leaving a single opaque ERR_INVALID_MERGE
+              // every time, which made this unrecoverable without
+              // connecting the device and reading the local timing log.
+              let invalidOutputCode = (temporaryValidation["code"] as? String) ?? "UNKNOWN"
+              let invalidOutputMessage = (temporaryValidation["message"] as? String) ?? "no detail available"
+
               if exportPreset == AVAssetExportPresetPassthrough {
                 self.appendTimingEvent(
                   "ASSEMBLY_PASSTHROUGH_FALLBACK",
                   destinationURL: destinationURL,
-                  details: "reason=invalid_output"
+                  details: "reason=invalid_output;cause=\(invalidOutputCode)"
                 )
                 self.mergeSegmentsAttempt(
                   segmentURLs,
@@ -3711,8 +3746,8 @@ public final class LectureRecorderModule: Module {
                 operation.finish(
                   .failure(
                     self.makeNSError(
-                      code: "ERR_INVALID_MERGE",
-                      message: "The merged temporary M4A is not playable. All source segments were preserved."
+                      code: "ERR_INVALID_MERGE_\(invalidOutputCode)",
+                      message: "The merged temporary M4A is not playable (\(invalidOutputCode): \(invalidOutputMessage)). All source segments were preserved."
                     )
                   )
                 )
@@ -5358,6 +5393,24 @@ public final class LectureRecorderModule: Module {
         "bytes": bytes,
         "durationMillis":
           durationMillis
+      ]
+    )
+  }
+
+  // Diagnostics-only mirror of the native interruption/resume lifecycle.
+  // Never gates or changes recording behavior; a failed sendEvent is silently dropped.
+  private func emitRecorderInterruption(
+    _ event: String,
+    details: String? = nil
+  ) {
+    sendEvent(
+      "onRecorderInterruption",
+      [
+        "event": event,
+        "details": details ?? NSNull(),
+        "uri":
+          currentDestinationURL?.absoluteString ??
+          NSNull()
       ]
     )
   }

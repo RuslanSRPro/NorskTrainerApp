@@ -86,6 +86,7 @@ export type LectureMetadata = {
     | 'saved';
   interruptionReason?: string | null;
   partialRecovery?: boolean;
+  recoveryAttempts?: number;
   transcription?: LectureTranscription;
 };
 

@@ -4,6 +4,7 @@ export type {
   LectureAudioInfo,
   LectureRecorderErrorEvent,
   LectureRecorderCheckpointEvent,
+  LectureRecorderInterruptionEvent,
   LectureRecorderResult,
   LectureRecorderStatus,
   LectureRecordingValidation,
