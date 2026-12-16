@@ -175,6 +175,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
+import { withNaobNodeExamples } from './naob-node-examples.ts';   // C-1216-16
 import { retireReasonOf, G7_DOUBLE_REFUSAL, basisContinuityOf, basisFactRequests, basisLossText, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
 import { naobIdentityOf } from '../_shared/naob-article-identity.ts';   // C-1207-14
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
@@ -1923,8 +1924,8 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
   let naobReferenceGlosses: unknown[] = [];
   if (needsNaobReferenceGlosses(data)) {
     const currentGlosses = async (lemmas: string[] | null, slugs: string[] | null, type: string,
-      withLink = false, limit = 100): Promise<any[]> => {
-      return await read('naob_glosses', { lemmas, slugs, gloss_type: type, with_link: withLink, limit },
+      withLink = false, limit = 100, anchors: string[] | null = null): Promise<any[]> => {
+      return await read('naob_glosses', { lemmas, slugs, gloss_type: type, with_link: withLink, limit, ...(anchors ? { anchors } : {}) },
         'AI_EXPRESSION_NAOB_REFERENCE_READ_FAILED');
     };
     // The infinitive marker may be present in the catalog and absent in the source.
@@ -1972,6 +1973,20 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
             sameNaobExpression(target.expression_lemma, data.lemma)) {
           naobReferenceGlosses.push({ ...target, via_link: { slug: link.reference_slug, anchor_id: link.reference_anchor_id ?? null } });
         }
+      }
+      // C-1216-16 (audit 08ac6ffb, sette seg noe fore -> AI_BASIS_LOST): NAOB renumbered its homographs, the link still says
+      // fore_3 while its node 52884511 stands in fore_1 (271 links). The node is the identity of the target, the number is
+      // only its address: a node not found under the address is read by itself. naobReferenceDefinitions still takes only
+      // exactly this expression.
+      const lost = [...new Set(links.filter((l: any) => l.reference_anchor_id &&
+        !targets.some((t: any) => t.anchor_id === l.reference_anchor_id)).map((l: any) => String(l.reference_anchor_id)))] as string[];
+      const byNode = lost.length ? await currentGlosses(null, null, 'direct', false, 40, lost.slice(0, 8)) : [];
+      for (const target of byNode) {
+        const link = links.find((l: any) => String(l.reference_anchor_id) === String(target.anchor_id));
+        // one node under two addresses (1941 of 8440) is one record; two addresses with different explanations prove none
+        const at = (slug: string) => JSON.stringify(byNode.filter((t: any) => t.anchor_id === target.anchor_id && t.naob_slug === slug).map((t: any) => t.gloss_text).sort());
+        const agreed = byNode.every((t: any) => t.anchor_id !== target.anchor_id || at(t.naob_slug) === at(target.naob_slug));
+        if (link && agreed) naobReferenceGlosses.push({ ...target, via_link: { slug: link.reference_slug, anchor_id: link.reference_anchor_id, by_node: true } });
       }
     }
     // C-1207-01c (query 1022): the articles that confirmed this expression in its own NAOB verification (records of
@@ -2024,6 +2039,17 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
   candidate.selectedContext = expressionContext({ ...data, pos: candidate.pos,
     ordbokene_own_records: ordbokeneOwnRecords, ordbokene_snapshot: ordbokeneSnapshot, naob_synonym_roots: naobSynonymRoots,
     naob_reference_glosses: naobReferenceGlosses });
+  // C-1216-16: NAOB's own examples at the node of each explanation (read with the basis, only the node of the page)
+  const own = JSON.parse(candidate.selectedContext);
+  const addresses = [...(own.senses ?? []).map((s: any) => s.address), ...(own.senses ? [] : own.sources ?? [])]
+    .filter((a: any) => a?.provider === 'NAOB' && typeof a.slug === 'string' && /^\d+$/.test(String(a.anchor_id ?? '')));
+  const nodes = new Map<string, string>();
+  for (const id of [...new Set(addresses.map((a: any) => `${a.slug}#${a.anchor_id}`))].slice(0, 4) as string[]) {
+    const [slug, anchor_id] = id.split('#');
+    const row = (await read('naob_node', { slug, anchor_id }, 'AI_EXPRESSION_NAOB_NODE_READ_FAILED'))[0];
+    if (typeof row?.node === 'string') nodes.set(id, row.node);
+  }
+  candidate.selectedContext = withNaobNodeExamples(candidate.selectedContext, nodes);
 }
 
 function buildEntityOrFilter(candidate: EntityCandidate): string {

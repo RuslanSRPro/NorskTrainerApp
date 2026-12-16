@@ -79,6 +79,12 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
   const usable = morph?.status === 'available' && headIndex >= 0 && (headIndex === 0 || input.pos === 'expression') &&
     (input.pos === 'expression' ? basePos(morph.pos) != null : basePos(morph.pos) === basePos(input.pos));
   const forms = usable ? morph!.forms ?? [] : [];
+  // C-1216-16: the forms of the other words of the expression with a paradigm of their own (the leading verb beside a noun)
+  const otherForms = new Map<number, string[]>();
+  if (usable && input.pos === 'expression') for (const o of (morph as any).other_components ?? []) {
+    const at = pattern.findIndex((p, i) => i !== headIndex && p.kind === 'fixed' && p.forms.includes(norm(o?.lemma)));
+    if (at >= 0) otherForms.set(at, (o.forms ?? []).map((f: any) => norm(f.value)));
+  }
   const text = String(input.answer?.example_nb ?? ''); const tokens = words(text);
   const pos = basePos(input.pos);
   const requested = input.missing.includes('example');
@@ -116,6 +122,7 @@ export function exampleTarget(input: { lemma: string; pos: string | null; contex
     if (part.kind === 'slot') { proven = false; continue; }
     const alternatives = new Set(part.forms);
     if (n === headIndex && usable) for (const f of forms) alternatives.add(norm(f.value));
+    for (const f of otherForms.get(n) ?? []) alternatives.add(f);
     let found: number[] = [];
     for (const alternative of alternatives) {
       const sequence = words(alternative).map(t => t.value);
@@ -237,6 +244,8 @@ to be recognized. Exact source examples/citations also attest their actual wordi
 Judge the TARGET expression's words, not an auxiliary or another verb (fikk henne til å fare sammen targets fare, not fikk).
 Infinitives after å, modal verbs and constructions such as fikk ... til å are not finite past-tense forms.
 For expressions, morphology of the head word can support its inflection without a separate paradigm of the entire phrase.
+example_morphology.other_components lists the paradigms of other words of the same expression; they support the inflection of
+those words in the same way, each word as the part of speech it has in this expression.
 An expression may be nominal, adjectival or fixed; never require a verb paradigm merely because pos is expression.
 For an otherwise unknown inflection with no source support, reject with the exact target form and concrete missing evidence;
 never invent forms or borrow a homonym. A missing paradigm alone must not set example_sense/example_translation false.

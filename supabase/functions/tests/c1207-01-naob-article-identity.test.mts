@@ -222,7 +222,7 @@ test('generation reads NAOB glosses only through the current-publication filter 
   assert.doesNotMatch(region, /from\('naob_expression_glosses'\)/);
   // C-1207-19: the reads go through d10_basis_read_v1 (rows + fingerprint); its naob_glosses / naob_gloss_ids kinds keep
   // the current-publication filter of d10_naob_current_glosses_v1 / d10_naob_current_gloss_ids_v1
-  assert.match(region, /read\('naob_glosses', \{ lemmas, slugs, gloss_type: type, with_link: withLink, limit \}/);
+  assert.match(region, /read\('naob_glosses', \{ lemmas, slugs, gloss_type: type, with_link: withLink, limit, \.\.\.\(anchors \? \{ anchors \} : \{\}\) \}/);
   assert.match(region, /read\('naob_gloss_ids', \{ ids: synGlossIds \}/);
   const sql = src('../../migrations/20261210100000_d10_c1207_19_guarded_publication_v1.sql');
   const glossKind = sql.slice(sql.indexOf("p_kind = 'naob_glosses'"), sql.indexOf("p_kind = 'synonym_hints'"));

@@ -7,7 +7,18 @@ const lower = (s: unknown) => String(s ?? '').normalize('NFC').toLocaleLowerCase
 // through a NAOB / Ordbøkene parent article, its forms published from its own Ordbøkene article
 // (d10_expression_component_forms_v1). Only a root whose lemma is a word of the expression; one candidate (or exactly
 // one verb among several), otherwise none. A read failure or no candidate keeps the previous result.
+// C-1216-16 (audit 08ac6ffb: stå elg, ligge på egg, ha i sitt brød): the root card is the noun (elg), and only its forms were
+// sent - the reviewer refused the right «stod», «ligger», «har» as unsupported. The paradigm of the leading verb comes beside
+// the noun's (other_components), never instead of it: «like tall» begins with a word that is no verb there.
 export function componentMorphology(lemma: string, rows: any[]): SourceMorphology | null {
+  // a confirmed verb root and the fallback verb would compete: decided together, as before
+  if (rows.some((r: any) => r?.root_lexeme_id != null && r.pos === 'verb')) return oneComponent(lemma, rows);
+  const confirmed = oneComponent(lemma, rows.filter((r: any) => r?.root_lexeme_id != null));
+  const leading = oneComponent(lemma, rows.filter((r: any) => r?.root_lexeme_id == null));
+  if (!confirmed || !leading) return confirmed ?? leading;
+  return { ...confirmed, other_components: [leading] } as SourceMorphology;
+}
+function oneComponent(lemma: string, rows: any[]): SourceMorphology | null {
   const words = new Set(examplePattern(lemma, true).filter(p => p.kind === 'fixed').flatMap(p => p.forms));
   const byRoot = new Map<string, any[]>();
   for (const r of rows) if (words.has(lower(r?.lemma))) byRoot.set(String(r.root_lexeme_id), [...(byRoot.get(String(r.root_lexeme_id)) ?? []), r]);
@@ -151,7 +162,13 @@ function attachOne(item: any, bm: { data: any[] | null; error: any }, naob: { da
     // refused «behersker», «sitter» as unsupported. The same word's full paradigm of the confirmed root card completes it.
     else if (item.candidate.pos === 'expression' && morphology.source === 'NAOB' && !componentForms.error) {
       const own = (componentForms.data ?? []).filter((r: any) => String(r.expression_id) === item.candidate.id);
-      morphology = completedMorphology(morphology, componentMorphology(item.candidate.lemma, own));
+      const component: any = componentMorphology(item.candidate.lemma, own);
+      // C-1216-16: the paradigm of the NAOB headword may be the leading verb beside a noun root
+      const all = component ? [component, ...(component.other_components ?? [])] : [];
+      const same = all.find((c: any) => lower(c.lemma) === lower(morphology.lemma) && c.pos === morphology.pos) ?? component;
+      const { other_components: _own, ...paradigm } = same ?? {};
+      const others = all.filter((c: any) => lower(c.lemma) !== lower(morphology.lemma)).map(({ other_components: _o, ...c }: any) => c);
+      morphology = { ...completedMorphology(morphology, same ? paradigm as SourceMorphology : null), ...(others.length ? { other_components: others } : {}) } as SourceMorphology;
     }
     item.candidate.selectedContext = JSON.stringify({ ...item.context, example_pattern: examplePattern(item.candidate.lemma,item.candidate.pos==='expression'),
       example_morphology: morphology });
