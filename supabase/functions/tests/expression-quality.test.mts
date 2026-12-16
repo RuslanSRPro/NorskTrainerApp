@@ -151,11 +151,11 @@ test('M302b sends the scope check to both expression generation and review', asy
     assert.match(prompts[1], /Independently review Norwegian expressions/);
     for (const prompt of prompts) {
       assert.match(prompt, /surrounding sentence changes but the selected sense stays the same/);
-      assert.match(prompt, /Preserve details required by the selected definition/);
+      assert.match(prompt, /Preserve the features that distinguish the selected sense/);
       assert.match(prompt, /allow natural grammatical restructuring/);
-      assert.match(prompt, /alternative glosses for a sense from features combined in a single gloss/);
-      assert.match(prompt, /explicitly or entailed by a natural paraphrase/);
-      assert.match(prompt, /repair the named omission or addition while preserving the features/);
+      assert.match(prompt, /an equivalent renders the sense, not each of them/);   // C-1216-05: replaces the rule of 14.12 (every feature of the gloss)
+      assert.match(prompt, /It must keep every feature that DISTINGUISHES the sense/);
+      assert.match(prompt, /repair the named error and keep the equivalent short/);
       assert.ok(prompt.includes(row.lemma));
     }
   } finally {

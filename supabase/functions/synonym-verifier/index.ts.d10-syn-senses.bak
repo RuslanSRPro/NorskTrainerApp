@@ -1,0 +1,225 @@
+// supabase/functions/synonym-verifier/index.ts
+// D10 29.10.2026 v3 (agreed): the model comes from synonym_verifier_config_v1.model;
+// the code checks the model's steps (applyGuards); every answer is logged
+// (synonym_verifier_log_v1).
+// D10 29.10.2026 (agreed, variant A): before the pairs, the expression
+// resolver runs (expression-resolver.ts; Ordbøkene, no AI).
+// D10 28.10.2026 (agreed, stage B, DRY-RUN): decides the synonym pairs that
+// stage A prepared (synonym_pair_v1, status 'queued').
+//   1. rule without AI: mutual reference (d10_synonym_rule_verify_v1);
+//   2. the rest: Gemini (GEMINI_MODEL, default gemini-2.5-flash-lite),
+//      pairs_per_call pairs per call, at most daily_ai_pair_limit pairs per
+//      24 h (synonym_verifier_config_v1; set 10 / 200).
+// Decisions go to synonym_pair_v1 only; published stays false (stage C).
+// Woken by pipeline-supervisor after a finished job (answers at once, works
+// in the background); {"wait": true} runs in the foreground (manual check).
+// Only the service role may call it (the AI costs money).
+
+import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+// D10 29.10.2026 v3 (agreed): model from synonym_verifier_config_v1, guards, decision log
+import { PROMPT_VERSION, applyGuards, buildPrompt, geminiText, parseDecisions, responseSchema, targetDefinitions,
+  verifierVersion, type LeasedPair } from './verifier-core.ts';
+// D10 29.10.2026 (agreed, variant A): expression resolver (Ordbøkene, no AI)
+import { bmArticleIds, resolveOne, type ResolutionRow, type ResolverDeps } from './expression-resolver.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
+const RUN_BUDGET_MS = 110_000;
+const MAX_CALLS_PER_RUN = 10;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+async function callGemini(prompt: string, model: string) {
+  const apiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!apiKey) throw new Error('GEMINI_API_KEY is not set');
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: 'application/json', responseSchema: responseSchema() },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Gemini HTTP ${res.status}: ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return { model, text: geminiText(data), usage: data?.usageMetadata ?? null };
+}
+
+async function rpc(name: string, args: Record<string, unknown>) {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw new Error(`${name}: ${error.message}`);
+  return data;
+}
+
+const RESOLVER_BUDGET_MS = 50_000;
+const RESOLVER_ROWS_PER_LEASE = 2;
+
+async function fetchJsonWithTimeout(url: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const text = await res.text();
+    let data: any = null;
+    try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const resolverDeps: ResolverDeps = {
+  async searchArticleIds(phrase) {
+    const r = await fetchJsonWithTimeout(`https://ord.uib.no/api/articles?w=${encodeURIComponent(phrase)}&dict=bm&scope=e`, {}, 15_000);
+    if (!r.ok) throw new Error(`Ordbøkene search HTTP ${r.status}`);
+    return bmArticleIds(r.data);
+  },
+  async fetchArticle(articleId) {
+    const r = await fetchJsonWithTimeout(`https://ord.uib.no/bm/article/${articleId}.json`, {}, 15_000);
+    if (!r.ok) throw new Error(`Ordbøkene article HTTP ${r.status}`);
+    return r.data;
+  },
+  async state(norm, ownArticleId, parentArticleIds) {
+    const data = await rpc('d10_expr_resolver_state_v1', { p_norm: norm, p_own_article_id: ownArticleId,
+      p_parent_article_ids: parentArticleIds });
+    return { expression_id: data?.expression_id ?? null, parent: data?.parent ?? null };
+  },
+  async runHeadWordPipeline(parent) {
+    // the same call the ordbokene enrichment chain makes for a word card
+    const r = await fetchJsonWithTimeout(`${SUPABASE_URL}/functions/v1/ordbokene-lexeme-pipeline-worker`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lemma: parent.lemma, parent_lexeme_id: parent.lexeme_id, entity_mode: 'lexeme',
+        pos: parent.pos, expression_id: null, article_id: parent.article_id, parent_article_id: null,
+        dictionary_code: 'bm', dry_run: false, force_refresh: false }),
+    }, 60_000);
+    return { ok: r.ok && r.data?.ok !== false, detail: r.ok ? null : r.data };
+  },
+};
+
+async function runResolver(): Promise<Record<string, unknown>> {
+  const started = Date.now();
+  let leased = 0;
+  const counts: Record<string, number> = {};
+  while (Date.now() - started < RESOLVER_BUDGET_MS) {
+    const lease = await rpc('d10_expr_resolver_lease_v1', { p_limit: RESOLVER_ROWS_PER_LEASE });
+    const rows = (lease?.rows ?? []) as ResolutionRow[];
+    if (!rows.length) break;
+    leased += rows.length;
+    for (const row of rows) {
+      // a row left over when the time is up stays leased; its lease ends in 5 min
+      if (Date.now() - started >= RESOLVER_BUDGET_MS) break;
+      let result;
+      try {
+        result = await resolveOne(row, resolverDeps);
+      } catch (error) {
+        result = { outcome: 'retry' as const, data: { error: error instanceof Error ? error.message : String(error) } };
+      }
+      await rpc('d10_expr_resolver_record_v1', { p_norm: row.norm_text, p_lease_token: row.lease_token,
+        p_outcome: result.outcome, p_data: result.data });
+      counts[result.outcome] = (counts[result.outcome] ?? 0) + 1;
+    }
+  }
+  const headWordJob = await rpc('d10_expr_resolver_parent_jobs_v1', {});
+  return { leased, outcomes: counts, head_word_job: headWordJob };
+}
+
+async function run(reason: string, jobId: string | null) {
+  const started = Date.now();
+  const result: Record<string, unknown> = { ok: true, reason, ai_calls: 0, decided: 0, released: 0, stale: 0 };
+  try {
+    result.resolver = await runResolver();
+  } catch (error) {
+    result.resolver = { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  result.rule = await rpc('d10_synonym_rule_verify_v1', { p_limit: 500 });
+
+  for (let call = 0; call < MAX_CALLS_PER_RUN && Date.now() - started < RUN_BUDGET_MS; call++) {
+    const lease = await rpc('d10_synonym_lease_pairs_v1', { p_limit: null });
+    const pairs = (lease?.pairs ?? []) as LeasedPair[];
+    if (!pairs.length) { result.stopped = lease?.reason ?? 'nothing_queued'; break; }
+
+    const callStarted = Date.now();
+    // the model is set in synonym_verifier_config_v1.model (lease answer)
+    const model = String(lease?.model || Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash-lite');
+    const version = String(lease?.verifier_version || verifierVersion(model));
+    const log: Record<string, unknown> = { reason, job_id: jobId, pairs: pairs.length, ok: false, model,
+      prompt_version: PROMPT_VERSION };
+    const logRows: Record<string, unknown>[] = [];
+    let decisions = new Map();
+    try {
+      const answer = await callGemini(buildPrompt(pairs), model);
+      log.model = answer.model;
+      log.prompt_tokens = answer.usage?.promptTokenCount ?? null;
+      log.output_tokens = answer.usage?.candidatesTokenCount ?? null;
+      decisions = parseDecisions(answer.text, pairs.length);
+      log.ok = true;
+    } catch (error) {
+      log.error = error instanceof Error ? error.message : String(error);
+    }
+    result.ai_calls = Number(result.ai_calls) + 1;
+
+    let decided = 0;
+    for (let i = 0; i < pairs.length; i++) {
+      const pair = pairs[i];
+      const d = decisions.get(i);
+      if (!d) {
+        await rpc('d10_synonym_release_pair_v1', { p_pair_id: pair.id, p_lease_token: pair.lease_token,
+          p_error: String(log.error ?? 'no answer for this pair') });
+        result.released = Number(result.released) + 1;
+        logRows.push({ pair_id: pair.id, content_key: pair.content_key ?? null, snapshot: pair.snapshot,
+          error: String(log.error ?? 'no answer for this pair') });
+        continue;
+      }
+      const g = applyGuards(d, targetDefinitions(pair));
+      const saved = await rpc('d10_synonym_record_decision_v1', {
+        p_pair_id: pair.id, p_lease_token: pair.lease_token, p_snapshot_hash: pair.snapshot_hash,
+        p_decision: g.final, p_confidence: g.confidence,
+        p_evidence: { reason: g.reason, example_nb: g.example_nb, model, prompt_version: PROMPT_VERSION,
+          matched_definition: g.matched_definition, matched_text: g.matched_text, pattern: g.pattern,
+          ai_decision: g.decision, guard: g.guard },
+        p_verifier_version: version,
+      });
+      if (saved?.applied) decided++; else result.stale = Number(result.stale) + 1;
+      logRows.push({ pair_id: pair.id, content_key: pair.content_key ?? null, snapshot: pair.snapshot,
+        ai_decision: g.decision, final_decision: g.final, guard: g.guard, matched_definition: g.matched_definition,
+        matched_text: g.matched_text, pattern: g.pattern, confidence: g.confidence, reason: g.reason,
+        example_nb: g.example_nb, applied: Boolean(saved?.applied) });
+    }
+    result.decided = Number(result.decided) + decided;
+    log.decided = decided;
+    log.duration_ms = Date.now() - callStarted;
+    // the call (budget, tokens) and every answer go to the decision log
+    await rpc('d10_synonym_log_ai_call_v2', { p_call: log, p_rows: logRows })
+      .catch((e) => console.warn('[synonym-verifier] log failed', e));
+    if (!log.ok) { result.stopped = 'ai_error'; break; }
+  }
+  result.duration_ms = Date.now() - started;
+  console.log('[synonym-verifier]', JSON.stringify(result));
+  return result;
+}
+
+serve(async (req) => {
+  if (req.method !== 'POST') return json({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+  const auth = req.headers.get('Authorization') ?? '';
+  if (!SERVICE_KEY || auth !== `Bearer ${SERVICE_KEY}`) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+  const body = await req.json().catch(() => ({}));
+  const reason = String(body?.reason ?? 'manual').slice(0, 40);
+  const jobId = typeof body?.job_id === 'string' ? body.job_id : null;
+
+  if (body?.wait === true) {
+    try { return json(await run(reason, jobId)); }
+    catch (error) { return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500); }
+  }
+  const task = run(reason, jobId).catch((error) =>
+    console.error('[synonym-verifier] failed', error instanceof Error ? error.message : String(error)));
+  // background work after the answer (the supervisor does not wait)
+  (globalThis as any).EdgeRuntime?.waitUntil?.(task);
+  return json({ ok: true, started: true }, 202);
+});

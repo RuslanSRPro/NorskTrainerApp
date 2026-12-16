@@ -1,0 +1,85 @@
+// D10 synonym verifier, pure parts (prompt, schema, parsing, guards). v3 29.10.2026.
+//   node --experimental-strip-types --test supabase/functions/tests/d10-synonym-verifier/synonym_verifier_core_test.mts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyGuards, buildPrompt, DECISIONS, geminiText, pairInput, parseDecisions, PATTERNS, PROMPT_VERSION,
+  responseSchema, targetDefinitions, verifierVersion } from '../../synonym-verifier/verifier-core.ts';
+
+const pair = (lemma: string, target: string, defs: unknown) => ({
+  id: 'p-' + target, lease_token: 't', snapshot_hash: 'h',
+  snapshot: { source: { lemma, part_of_speech: 'verb', definition_nb: 'iverksette; realisere', translations: { uk: 'впроваджувати' } },
+    target: { lemma: target, part_of_speech: 'verb', definitions_nb: defs, translations: { uk: ['впроваджувати'], en: 'implement' } } },
+});
+const answer = (o: Record<string, unknown>) => JSON.stringify([{ ref: 0, matched_definition: 0, pattern: 'same_meaning',
+  decision: 'verified_synonym', confidence: 0.9, reason: 'r', example_nb: 'Eks.', ...o }]);
+
+test('version names the model', () => {
+  assert.equal(PROMPT_VERSION, 'v3');
+  assert.equal(verifierVersion('gemini-2.5-flash'), 'ai:synonym_pair_v3:gemini-2.5-flash');
+});
+test('pair input: numbered definitions, translations normalised', () => {
+  const x = pairInput(pair('sette i verk', 'iverksette', ['sette i gang;  realisere', '', null, 'gjennomføre']) as any, 3);
+  assert.equal(x.ref, 3);
+  assert.deepEqual(x.target.definitions, [{ n: 0, text: 'sette i gang; realisere' }, { n: 1, text: 'gjennomføre' }]);
+  assert.deepEqual(x.target.translations, { uk: ['впроваджувати'], en: ['implement'] });
+});
+test('prompt: steps, all patterns and decisions, the three worked examples', () => {
+  const p = buildPrompt([pair('sette i verk', 'iverksette', []), pair('sette i verk', 'realisere', [])] as any);
+  assert.match(p, /"ref":0/); assert.match(p, /"ref":1/);
+  for (const d of DECISIONS) assert.ok(p.includes(d), d);
+  for (const k of PATTERNS) assert.ok(p.includes(k), k);
+  assert.match(p, /STEP 1 - matched_definition: read ALL target definitions/);
+  assert.match(p, /"gjøre åpen" matches "åpne"/);
+  assert.match(p, /matched_definition 1, same_meaning,\s+verified_synonym/);
+});
+test('schema: matched_definition and pattern required', () => {
+  const s: any = responseSchema();
+  assert.equal(s.type, 'ARRAY');
+  assert.deepEqual(s.items.properties.pattern.enum, [...PATTERNS]);
+  assert.ok(s.items.required.includes('matched_definition'));
+});
+test('parse: fields, clamped confidence, unknown pattern -> insufficient_data, example only for synonyms', () => {
+  const m = parseDecisions(JSON.stringify([
+    { ref: 0, matched_definition: 1, pattern: 'same_meaning', decision: 'verified_synonym', confidence: 1.4, reason: 'same', example_nb: 'Vi iverksetter planen.' },
+    { ref: 1, matched_definition: -1, pattern: 'xx', decision: 'related', confidence: -1, reason: 'broader', example_nb: 'Skal bort.' },
+  ]), 2);
+  assert.equal(m.get(0)?.confidence, 1); assert.equal(m.get(0)?.matched_definition, 1);
+  assert.equal(m.get(1)?.pattern, 'insufficient_data'); assert.equal(m.get(1)?.example_nb, null);
+});
+test('parse: unknown ref, duplicate, invalid decision, broken JSON dropped; code fence ok', () => {
+  const m = parseDecisions(JSON.stringify([
+    { ref: 5, decision: 'related' }, { ref: 0, decision: 'maybe' },
+    { ref: 1, decision: 'rejected', matched_definition: -1, pattern: 'target_other_sense' }, { ref: 1, decision: 'verified_synonym' },
+  ]), 2);
+  assert.deepEqual([...m.keys()], [1]);
+  assert.equal(parseDecisions('not json', 2).size, 0);
+  assert.equal(parseDecisions('```json\n' + answer({}) + '\n```', 1).size, 1);
+});
+test('guards: synonym without a matching definition -> manual', () => {
+  const d = parseDecisions(answer({ matched_definition: -1 }), 1).get(0)!;
+  const g = applyGuards(d, ['være sømmelig']);
+  assert.equal(g.final, 'needs_manual_review'); assert.equal(g.guard, 'synonym_without_matching_definition');
+});
+test('guards: rejected although same meaning with a match -> manual', () => {
+  const d = parseDecisions(answer({ decision: 'rejected', matched_definition: 0 }), 1).get(0)!;
+  assert.equal(applyGuards(d, ['gjøre åpen']).final, 'needs_manual_review');
+});
+test('guards: synonym but other sense -> manual; consistent answer kept with matched text', () => {
+  const d1 = parseDecisions(answer({ pattern: 'target_other_sense' }), 1).get(0)!;
+  assert.equal(applyGuards(d1, ['x']).guard, 'synonym_but_other_sense');
+  const d2 = parseDecisions(answer({ matched_definition: 1 }), 1).get(0)!;
+  const g2 = applyGuards(d2, ['overrumple, distrahere', 'hindre i å fungere delta']);
+  assert.equal(g2.final, 'verified_synonym'); assert.equal(g2.matched_text, 'hindre i å fungere delta');
+});
+test('guards: index out of range -> -1; no definitions -> synonym allowed (translations)', () => {
+  const d = parseDecisions(answer({ matched_definition: 7 }), 1).get(0)!;
+  const g = applyGuards(d, ['a']);
+  assert.equal(g.matched_definition, -1); assert.equal(g.final, 'needs_manual_review');
+  const d0 = parseDecisions(answer({ matched_definition: -1 }), 1).get(0)!;
+  assert.equal(applyGuards(d0, []).final, 'verified_synonym');
+});
+test('target definitions and gemini text helpers', () => {
+  assert.deepEqual(targetDefinitions(pair('a', 'b', ['x', '', 'y']) as any), ['x', 'y']);
+  assert.equal(geminiText({ candidates: [{ content: { parts: [{ text: '[' }, { text: ']' }] } }] }), '[]');
+  assert.equal(geminiText({}), '');
+});

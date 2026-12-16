@@ -1,0 +1,1773 @@
+import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  buildCompletionEnforcementFailureSummary,
+  COMPLETION_ENFORCEMENT_CANARY_JOB_IDS_ENV,
+  COMPLETION_ENFORCEMENT_MODE_ENV,
+  COMPLETION_ENFORCEMENT_SUMMARY_FIELD,
+  resolveCompletionEnforcementRollout,
+  type CompletionEnforcementRollout,
+  type CompletionEnforcementSummary,
+} from '../_shared/completion-contract/v1/enforcement.ts';
+import { enrichmentPageStep, evaluateEnrichmentPage } from '../_shared/d10-enrichment-page-contract.ts';
+import { isFunctionWordItem, isGateReviewItem, isSurfaceProbeItem } from '../_shared/d10-review-decisions.ts';
+// D10 27.10.2026 (agreed, speed): several steps per tick
+import { continueAfterStep } from '../_shared/d10-supervisor-tick.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const COMPLETION_ENFORCEMENT_MODE = Deno.env.get(
+  COMPLETION_ENFORCEMENT_MODE_ENV,
+);
+const COMPLETION_ENFORCEMENT_CANARY_JOB_IDS = Deno.env.get(
+  COMPLETION_ENFORCEMENT_CANARY_JOB_IDS_ENV,
+);
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+const MAX_JOBS_PER_TICK = 3;
+const LOCK_STALE_SECONDS = 60;
+const WORKER_TIMEOUT_MS = 45000;
+const BATCH_LIMIT = 3;
+
+// D10 27.10.2026 (agreed, speed): the timeline of job 8ae6d6f2 (bar, 26 items)
+// showed 81 ticks in 80 minutes: ONE step per job per tick (cron: every
+// minute), the rest of the minute idle. Now a tick repeats the steps of a job
+// while the tick is young: a new step starts only within STEP_START_BUDGET_MS
+// of the tick start (a step itself may take up to WORKER_TIMEOUT_MS), at most
+// MAX_STEPS_PER_TICK, and only after a step that succeeded and is not waiting
+// (retry cooldown, lock of another run, terminal stage). The jobs of a tick
+// run in parallel, each under its own lock, renewed before every step. The
+// AI calls and dictionary requests per job are exactly the same as before:
+// only the waiting between steps is removed.
+// D10 27.10.2026 (agreed after the step log of job 5c260c10): 25 s -> 40 s.
+// Every tick of that job stopped on the budget after ~25 s of work, the rest
+// of the minute was idle. A step started at 40 s ends within the 45 s worker
+// timeout; the lock is renewed before every step, the cron call waits 120 s.
+const STEP_START_BUDGET_MS = 40000;
+const MAX_STEPS_PER_TICK = 30;
+// Pages of steps that work only in the database: the admission functions
+// accept at most 10 (5 before); the completion auditor at most 18 (3 before).
+const DB_ADMISSION_PAGE_LIMIT = 10;
+const AUDIT_PAGE_LIMIT = 10;
+
+// ДОБАВЛЕНО (05.08.2026): для этих цепочек job-enrichment-batch-worker
+// НЕ использует runChunked/CONCURRENCY=3 (как остальные) — весь список
+// уходит ОДНИМ HTTP-вызовом в ai-enrichment-worker, который сам батчит до
+// BATCH_SIZE=10 в ОДИН запрос к Gemini (см. ai-enrichment-worker/index.ts,
+// processCandidatesBatch/callGeminiBatch). Значит больший limit здесь — не
+// больше параллельных внешних вызовов (всё ещё один round-trip к Gemini),
+// а полнее использование уже поддерживаемой пакетности. Замер на живых
+// данных (job a958eced, 05.08.2026): при limit=3 цепочка
+// expression_ai_fallback давала ~6.2 items/мин — практически на пределе
+// теоретического максимума для BATCH_LIMIT=3 при тике 30с. Подняли до 10,
+// совпадает с BATCH_SIZE самого ai-enrichment-worker — тот же один
+// Gemini-вызов, но до ~3.3x больше items за тик.
+// ФИКС (07.08.2026): поднято 10→20, синхронно с BATCH_SIZE в
+// ai-enrichment-worker (оба числа держим вместе — раздельное поднятие
+// эффекта не даёт, см. комментарий там).
+// ФИКС (20.08.2026): добавлена 'translation_reorder' — та же логика, её
+// собственный job-scoped вызов теперь тоже уходит одним HTTP-вызовом с
+// массивом lexeme_ids в translation-aspect-reorder-worker (который сам
+// эффективно батчит группы по 20 в один Gemini-вызов внутри, см. её
+// отдельный файл v2). limit здесь фактически больше не имеет значения для
+// этой конкретной цепочки — enqueueTranslationReorderEnrichment теперь
+// игнорирует offset/limit и всегда забирает job целиком за один шаг (см.
+// её собственный комментарий в job-enrichment-batch-worker) — но
+// добавление в AI_FALLBACK_CHAINS оставлено для консистентности и на
+// случай, если это поведение когда-нибудь изменится обратно на постраничное.
+const AI_FALLBACK_BATCH_LIMIT = 20;
+// D10 15.10.2026: 'translation_canonicalization' added. Its worker batches
+// Gemini by 10 itself, but received only 3 words per page (BATCH_LIMIT), so
+// a job paid one AI round-trip per 3 words. Now up to 20 words per page.
+const AI_FALLBACK_CHAINS = new Set(['expression_ai_fallback', 'authoritative_ai_fallback', 'translation_reorder', 'translation_canonicalization']);
+// D10 27.10.2026 (agreed after the step log of job 5c260c10): dictionary chains
+// that need under 1 s per row (ordbokene 0.9, naob_synonyms 0.9,
+// expression_translation 0.4, lexeme_translation 0.8 s/row) get pages of 8
+// (= MAX_BATCH_LIMIT of job-enrichment-batch-worker; 3 rows in parallel ->
+// about 8-10 s per page, well inside the 45 s worker timeout). naob (2.7 s/row)
+// and forms (3 s/row) keep pages of 3. Same requests to the dictionaries,
+// fewer steps.
+const FAST_DICTIONARY_CHAINS = new Set(['ordbokene', 'naob_synonyms', 'expression_translation', 'lexeme_translation']);
+const FAST_DICTIONARY_BATCH_LIMIT = 8;
+
+// ФИКС (20.08.2026, найдено при разборе стоимости): добавлена
+// 'translation_reorder' — раньше эта цепочка была полностью реализована
+// в job-enrichment-batch-worker, но НИКОГДА не входила в этот список, то
+// есть обычный round-robin её никогда не вызывал. Единственный путь, каким
+// она реально работала — отдельный глобальный pg_cron (каждые 2 минуты,
+// по всей базе, независимо от job'ов), вызывавший translation-aspect-
+// reorder-worker напрямую и притом БЕЗ батчинга по группам (Gemini
+// вызывался отдельно на каждую multi-variant группу) — измерено 4132
+// реальных AI-решения за 05.08-19.08, вероятная главная статья расхода.
+// Позиция — МЕЖДУ 'authoritative_ai_fallback' и
+// 'translation_canonicalization', как и предписано собственным
+// комментарием enqueueTranslationReorderEnrichment в
+// job-enrichment-batch-worker (все варианты перевода уже на месте к этому
+// моменту, а canonicalization должна видеть УЖЕ переставленный порядок).
+// Отдельный глобальный cron (id=3 в cron.job) предлагается отключить —
+// `SELECT cron.unschedule(3)` — ПОСЛЕ деплоя этой правки, не раньше.
+const ENRICHMENT_CHAINS = [
+  'ordbokene',
+  'naob',
+  'naob_synonyms',
+  'lexeme_translation',
+  'expression_translation',
+  'authoritative',
+  'expression_ai_fallback',
+  'authoritative_ai_fallback',
+  'translation_reorder',
+  'translation_canonicalization',
+  'forms',
+] as const;
+
+type Chain = (typeof ENRICHMENT_CHAINS)[number];
+
+// Enrichment state keys. The previous deferred-page / single-item isolation
+// keys were removed (plan §2.5); the live snapshot showed no unfinished job
+// using them.
+const FAILED_PAGE_PREFIX = '__d10_failed_page__';
+const NETWORK_RETRY_PREFIX = '__d10_network_retry__';
+const AUDIT_RETRY_PREFIX = '__d10_audit_retry__';
+const ORCHESTRATOR_RETRY_KEY = '__d10_orchestrator_retry__';
+const MAX_NETWORK_PAGE_ATTEMPTS = 3;
+const MAX_AUDIT_ATTEMPTS = 3;
+const ADMISSION_PAGE_KEY = '__d10_admission_page_v3__';
+const ADMISSION_ROOT_KEY = '__d10_admission_root_v3__';
+const ADMISSION_COMPLETE_KEY = '__d10_admission_complete_v3__';
+// D10 27.10.2026: 5 -> 10 (the admission page functions accept 1..10)
+const ADMISSION_PAGE_LIMIT = DB_ADMISSION_PAGE_LIMIT;
+const MAX_ORCHESTRATOR_ATTEMPTS = 3;
+const MISSING_OFFICIAL_FORMS_PREFIX = '__d10_missing_official_forms__';
+
+// D10 job continuity v1: steps that used to stop the whole job after 3
+// failures now record the failure, skip only the affected part and let the
+// job continue. The final needs_manual_review report lists every skipped part.
+const PROMOTION_STALL_KEY = '__d10_promotion_stall_v1__';
+const PROMOTION_FAILED_KEY = '__d10_promotion_failed_items_v1__';
+const MAX_PROMOTION_STALLS = 3;
+const PROMOTION_PAGE_LIMIT = 3; // = PROMOTION_BATCH_LIMIT in job-orchestrator
+const FAMILY_INJECTION_FAILURE_KEY = '__d10_family_injection_failures_v1__';
+const FAMILY_INJECTION_SKIPPED_KEY = '__d10_family_injection_skipped_v1__';
+const MAX_FAMILY_INJECTION_FAILURES = 3;
+const PRE_ADMISSION_SKIPPED_PREFIX = '__d10_pre_admission_skipped_page__';
+const SKIPPED_PAGE_PREFIX = '__d10_skipped_page__';
+
+function keysWithPrefix(offsets: Record<string, number>, prefix: string): string[] {
+  return Object.keys(offsets).filter((key) => key.startsWith(prefix))
+    .map((key) => key.slice(prefix.length));
+}
+
+// Everything the job could not finish, for the final report. Read failures of
+// the two lists are reported as such instead of hiding the skipped parts.
+async function jobFailureReport(jobId: string, offsets: Record<string, number>) {
+  const [enrichment, promotion] = await Promise.all([
+    supabase.rpc('d10_job_enrichment_failures_v1', { p_job_id: jobId }),
+    supabase.rpc('d10_job_promotion_failures_v1', { p_job_id: jobId }),
+  ]);
+  const enrichmentItems = Array.isArray(enrichment.data) ? enrichment.data : [];
+  const promotionItems = Array.isArray(promotion.data) ? promotion.data : [];
+  const failedPageKeys = failedPages(offsets);
+  const skippedPages = keysWithPrefix(offsets, SKIPPED_PAGE_PREFIX);
+  const skippedAdmissionPages = keysWithPrefix(offsets, PRE_ADMISSION_SKIPPED_PREFIX);
+  const familySkipped = offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1;
+  const summary: Record<string, unknown> = {
+    enrichment_failed_items: enrichment.error ? failedPageKeys : enrichmentItems,
+    promotion_failed_items: promotionItems,
+    enrichment_skipped_pages: skippedPages,
+    pre_admission_skipped_pages: skippedAdmissionPages,
+    family_injection_skipped: familySkipped,
+  };
+  if (enrichment.error) summary.enrichment_failures_read_error = safeStringify(enrichment.error);
+  if (promotion.error) summary.promotion_failures_read_error = safeStringify(promotion.error);
+  const hasFailures = failedPageKeys.length > 0 || enrichmentItems.length > 0 ||
+    promotionItems.length > 0 || skippedPages.length > 0 ||
+    skippedAdmissionPages.length > 0 || familySkipped ||
+    Boolean(enrichment.error) || Boolean(promotion.error);
+  const counts = [
+    enrichmentItems.length ? `${enrichmentItems.length} enrichment items failed` : '',
+    !enrichmentItems.length && failedPageKeys.length ? `${failedPageKeys.length} enrichment pages failed` : '',
+    promotionItems.length ? `${promotionItems.length} items could not be promoted` : '',
+    skippedPages.length ? `${skippedPages.length} enrichment pages skipped` : '',
+    skippedAdmissionPages.length ? `${skippedAdmissionPages.length} admission pages skipped` : '',
+    familySkipped ? 'family injection skipped' : '',
+  ].filter(Boolean).join('; ');
+  return { hasFailures, summary, message: counts || 'job failure lists could not be read' };
+}
+
+// D10 25.10.2026 (agreed, point 4): words stopped at the admission gate are
+// split into "for review" (a reason from _shared/d10-review-decisions.ts) and
+// real blockers. Function words (rejected by design) are neither. A gate item
+// this read cannot see, or a read error, counts as a blocker (fail closed).
+type ReviewEntry = { kind: 'gate' | 'translation'; item_id?: string; lexeme_id?: string;
+  word: string | null; pos: string | null; code: string };
+
+async function gateReviewSplit(jobId: string, admissionBlocked: number):
+  Promise<{ blocking: number; review: ReviewEntry[]; readError?: string }> {
+  const { data, error } = await supabase.from('lexeme_processing_items')
+    .select('id, status, current_stage, normalized_lemma, pos, lexeme_id, expression_id, result_summary')
+    .eq('job_id', jobId).eq('current_stage', 'admission_gate')
+    .is('lexeme_id', null).is('expression_id', null).limit(2000);
+  if (error) return { blocking: admissionBlocked, review: [], readError: safeStringify(error) };
+  const review: ReviewEntry[] = [];
+  let blocking = 0;
+  let functionWords = 0;
+  for (const row of (data ?? []) as any[]) {
+    const summary = row?.result_summary ?? {};
+    if (summary.promotion_status !== 'not_promoted') continue;
+    const item = { status: row.status, current_stage: row.current_stage,
+      admission_reason: summary.admission_reason, admission_status: summary.admission_status,
+      promotion_status: summary.promotion_status };
+    if (isFunctionWordItem(item)) { functionWords += 1; continue; }
+    // D10 27.10.2026: a closed surface probe is rejected by design, like a function word
+    if (isSurfaceProbeItem(item)) { functionWords += 1; continue; }
+    if (isGateReviewItem(item)) {
+      review.push({ kind: 'gate', item_id: String(row.id), word: row.normalized_lemma ?? null,
+        pos: row.pos ?? null, code: String(summary.admission_reason) });
+    } else {
+      blocking += 1;
+    }
+  }
+  const seen = review.length + blocking + functionWords;
+  if (admissionBlocked > seen) blocking += admissionBlocked - seen;
+  return { blocking, review };
+}
+
+// Lexemes of the job that carry the "for review" mark (translation).
+async function markedReviewEntries(jobId: string): Promise<ReviewEntry[]> {
+  const { data: rows, error } = await supabase.from('lexeme_processing_items')
+    .select('lexeme_id').eq('job_id', jobId).not('lexeme_id', 'is', null).limit(2000);
+  if (error) return [];
+  const ids = [...new Set(((rows ?? []) as any[]).map((r) => String(r.lexeme_id)))];
+  if (!ids.length) return [];
+  const { data: marked, error: markedError } = await supabase.rpc('d10_ai_review_marked_v1', { p_lexeme_ids: ids });
+  if (markedError || !Array.isArray(marked) || !marked.length) return [];
+  const { data: lexemes } = await supabase.from('lexemes').select('id, lemma, pos').in('id', marked.map(String));
+  return ((lexemes ?? []) as any[]).map((l) => ({ kind: 'translation' as const, lexeme_id: String(l.id),
+    word: l.lemma ?? null, pos: l.pos ?? null, code: 'TRANSLATION_REVIEW' }));
+}
+
+async function countJobItems(jobId: string): Promise<number | null> {
+  const { count, error } = await supabase
+    .from('lexeme_processing_items')
+    .select('id', { count: 'exact', head: true })
+    .eq('job_id', jobId);
+  return error ? null : count ?? 0;
+}
+
+function missingOfficialForms(offsets: Record<string, number>): string[] {
+  return Object.keys(offsets)
+    .filter((key) => key.startsWith(MISSING_OFFICIAL_FORMS_PREFIX))
+    .map((key) => key.slice(MISSING_OFFICIAL_FORMS_PREFIX.length));
+}
+
+
+function networkRetryKey(chain: Chain, offset: number): string {
+  return `${NETWORK_RETRY_PREFIX}${chain}__${offset}`;
+}
+
+function auditRetryKey(step: 'admission' | 'completion', offset: number): string {
+  return `${AUDIT_RETRY_PREFIX}${step}__${offset}`;
+}
+
+function failedPages(offsets: Record<string, number>): string[] {
+  return Object.keys(offsets).filter((key) => key.startsWith(FAILED_PAGE_PREFIX));
+}
+
+
+type WorkerCallResult = {
+  ok: boolean;
+  status: number;
+  data: any;
+  network_error?: string;
+};
+
+type Classification =
+  | 'success'
+  | 'retryable_error'
+  | 'permanent_error'
+  | 'blocked_manual_review';
+
+type SupervisorState = {
+  job_id: string;
+  stage: 'orchestrator' | 'enrichment' | 'audit' | 'done' | 'needs_manual_review';
+  enrichment_chain_index: number;
+  enrichment_offsets: Record<string, number>;
+  audit_offset: number;
+  last_error: string | null;
+};
+
+type AppliedCompletionEnforcementSummary = Omit<
+  CompletionEnforcementSummary,
+  'enforcement_applied'
+> & {
+  enforcement_applied: true;
+  rollout_mode: CompletionEnforcementRollout['mode'];
+  enforced_status: 'completed' | 'needs_manual_review';
+  enforced_at: string;
+};
+
+function isCompletionEnforcementSummary(
+  value: unknown,
+): value is CompletionEnforcementSummary {
+  if (!value || typeof value !== 'object') return false;
+  const summary = value as Record<string, unknown>;
+  return summary.shadow_mode === false &&
+    summary.enforcement_applied === false &&
+    (summary.decision === 'allow_completed' ||
+      summary.decision === 'needs_manual_review') &&
+    typeof summary.learner_ready === 'boolean' &&
+    typeof summary.snapshot_token === 'string' &&
+    typeof summary.contract_version === 'string';
+}
+
+function applyCompletionEnforcementSummary(
+  summary: CompletionEnforcementSummary,
+  rollout: CompletionEnforcementRollout,
+  status: AppliedCompletionEnforcementSummary['enforced_status'],
+): AppliedCompletionEnforcementSummary {
+  return {
+    ...summary,
+    enforcement_applied: true,
+    rollout_mode: rollout.mode,
+    enforced_status: status,
+    enforced_at: new Date().toISOString(),
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+function safeStringify(value: unknown): string {
+  try {
+    if (value instanceof Error) return value.message;
+    if (typeof value === 'string') return value;
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+async function callWorker(
+  name: string,
+  payload: Record<string, unknown>,
+  timeoutMs = WORKER_TIMEOUT_MS,
+): Promise<WorkerCallResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    const text = await response.text().catch(() => '');
+
+    let data: any;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+
+    return {
+      ok: response.ok && data?.ok !== false,
+      status: response.status,
+      data,
+    };
+  } catch (fetchError) {
+    return {
+      ok: false,
+      status: 0,
+      data: {
+        error: safeStringify(fetchError),
+        timeout: true,
+        worker: name,
+      },
+      network_error: `fetch to ${name} failed: ${safeStringify(fetchError)}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function classifyWorkerResult(result: WorkerCallResult): Classification {
+  if (result.network_error) return 'retryable_error';
+
+  if (typeof result.data?.failed === 'number' && result.data.failed > 0) {
+    if ((result.data?.permanent ?? 0) > 0) return 'blocked_manual_review';
+    if ((result.data?.retryable ?? 0) > 0) return 'retryable_error';
+    return 'retryable_error';
+  }
+
+  const text = JSON.stringify(result.data ?? '').toLowerCase();
+
+  if (!result.ok) {
+    if (
+      result.status === 0 ||
+      result.status === 429 ||
+      result.status === 500 ||
+      result.status === 502 ||
+      result.status === 503 ||
+      result.status === 504 ||
+      /"status"\s*:\s*5\d\d/.test(text) ||
+      text.includes('timeout') ||
+      text.includes('temporarily') ||
+      text.includes('unavailable') ||
+      text.includes('high demand') ||
+      text.includes('wallclocktime') ||
+      text.includes('worker_resource_limit') ||
+      text.includes('earlydrop') ||
+      text.includes('resource_exhausted') ||
+      text.includes('quota')
+    ) {
+      return 'retryable_error';
+    }
+
+    return 'permanent_error';
+  }
+
+  if ((result.data?.failed ?? 0) > 0) {
+    if ((result.data?.retryable ?? 0) > 0 && (result.data?.permanent ?? 0) === 0) {
+      return 'retryable_error';
+    }
+
+    if ((result.data?.permanent ?? 0) > 0) {
+      return 'blocked_manual_review';
+    }
+
+    return 'retryable_error';
+  }
+
+  if ((result.data?.error_count ?? 0) > 0) {
+    if (
+      text.includes('503') ||
+      text.includes('429') ||
+      text.includes('unavailable') ||
+      text.includes('high demand')
+    ) {
+      return 'retryable_error';
+    }
+
+    return 'blocked_manual_review';
+  }
+
+  if ((result.data?.audit_errors ?? 0) > 0) {
+    if (
+      text.includes('502') ||
+      text.includes('503') ||
+      text.includes('429') ||
+      text.includes('bad gateway') ||
+      text.includes('unavailable') ||
+      text.includes('high demand') ||
+      text.includes('timeout')
+    ) {
+      return 'retryable_error';
+    }
+
+    return 'blocked_manual_review';
+  }
+
+  return 'success';
+}
+
+async function loadState(jobId: string): Promise<SupervisorState> {
+  const { data, error } = await supabase
+    .from('pipeline_supervisor_state')
+    .select('*')
+    .eq('job_id', jobId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('pipeline-supervisor: failed to load state', jobId, safeStringify(error));
+  }
+
+  if (data) {
+    return {
+      job_id: jobId,
+      stage: data.stage,
+      enrichment_chain_index: data.enrichment_chain_index ?? 0,
+      enrichment_offsets: data.enrichment_offsets ?? {},
+      audit_offset: data.audit_offset ?? 0,
+      last_error: data.last_error ?? null,
+    };
+  }
+
+  return {
+    job_id: jobId,
+    stage: 'orchestrator',
+    enrichment_chain_index: 0,
+    enrichment_offsets: {},
+    audit_offset: 0,
+    last_error: null,
+  };
+}
+
+async function saveState(state: SupervisorState): Promise<boolean> {
+  const { error } = await supabase.from('pipeline_supervisor_state').upsert({
+    job_id: state.job_id,
+    stage: state.stage,
+    enrichment_chain_index: state.enrichment_chain_index,
+    enrichment_offsets: state.enrichment_offsets,
+    audit_offset: state.audit_offset,
+    last_error: state.last_error,
+    updated_at: new Date().toISOString(),
+  });
+
+  if (error) {
+    console.error('pipeline-supervisor: failed to save state', state.job_id, safeStringify(error));
+    return false;
+  }
+
+  return true;
+}
+
+async function updateJobStatus(
+  jobId: string,
+  status: string,
+  summaryPatch?: Record<string, unknown>,
+): Promise<boolean> {
+  const payload: Record<string, unknown> = {
+    status,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (summaryPatch) {
+    const { data: existing } = await supabase
+      .from('lexeme_processing_jobs')
+      .select('summary')
+      .eq('id', jobId)
+      .maybeSingle();
+
+    payload.summary = {
+      ...(existing?.summary ?? {}),
+      ...summaryPatch,
+    };
+  }
+
+  const { error } = await supabase
+    .from('lexeme_processing_jobs')
+    .update(payload)
+    .eq('id', jobId);
+
+  if (error) {
+    console.error('pipeline-supervisor: failed to update job status', jobId, status, safeStringify(error));
+    return false;
+  }
+
+  // D10 26.10.2026 (agreed, variant 1): a card of the job without an accepted
+  // verification but with an Ordbøkene article of its part of speech bound
+  // (old record on the grey path) gets its verification written, before the
+  // completion check looks at the cards. Never breaks the job.
+  if (status === 'completed' || status === 'needs_manual_review') {
+    try {
+      const { data, error: verifyError } = await supabase.rpc('d10_verify_bound_gray_cards_v1', { p_job_id: jobId });
+      if (verifyError) console.warn('[bound-gray-verify] failed', jobId, safeStringify(verifyError));
+      else if (data === -1) console.warn('[bound-gray-verify] returned -1', jobId);
+    } catch (verifyThrow) {
+      console.warn('[bound-gray-verify] threw', jobId, verifyThrow instanceof Error ? verifyThrow.message : String(verifyThrow));
+    }
+  }
+
+  // D10 25.10.2026 (agreed): content versioning "after" (translations, forms,
+  // examples) when the job ends; only changed parts, change_type
+  // 'content_version'. Repeating it for the same job replaces its rows.
+  // Never breaks the job: an error is only logged.
+  if (status === 'completed' || status === 'needs_manual_review') {
+    try {
+      const { data, error: versionError } = await supabase.rpc('d10_log_job_content_changes_v1', { p_job_id: jobId });
+      if (versionError) console.warn('[content-versioning] log failed', jobId, safeStringify(versionError));
+      else if (data === -1) console.warn('[content-versioning] log returned -1', jobId);
+    } catch (versionThrow) {
+      console.warn('[content-versioning] log threw', jobId, versionThrow instanceof Error ? versionThrow.message : String(versionThrow));
+    }
+  }
+
+  return true;
+}
+
+async function checkEnrichmentPending(jobId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('lexeme_processing_jobs')
+    .select('summary')
+    .eq('id', jobId)
+    .maybeSingle();
+
+  if (error) {
+    console.error(
+      'pipeline-supervisor: checkEnrichmentPending failed to load job summary',
+      jobId,
+      safeStringify(error),
+    );
+    return false;
+  }
+
+  return Boolean(data?.summary?.enrichment_pending);
+}
+
+async function countItemsAtStage(jobId: string, stage: string): Promise<number> {
+  const { count, error } = await supabase
+    .from('lexeme_processing_items')
+    .select('id', { count: 'exact', head: true })
+    .eq('job_id', jobId)
+    .eq('current_stage', stage);
+  if (error) throw new Error(`Cannot count ${stage} items: ${safeStringify(error)}`);
+  return count ?? 0;
+}
+
+async function claimJob(jobId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('claim_pipeline_supervisor_job', {
+    p_job_id: jobId,
+    p_stale_seconds: LOCK_STALE_SECONDS,
+  });
+
+  if (error) {
+    console.error('pipeline-supervisor: claim failed', jobId, safeStringify(error));
+    return false;
+  }
+
+  return Boolean(data);
+}
+
+async function releaseJob(jobId: string): Promise<void> {
+  const { error } = await supabase.rpc('release_pipeline_supervisor_job', {
+    p_job_id: jobId,
+  });
+
+  if (error) {
+    console.error('pipeline-supervisor: release failed', jobId, safeStringify(error));
+  }
+}
+
+async function finalizeWithCompletionEnforcement(
+  jobId: string,
+  state: SupervisorState,
+  rollout: CompletionEnforcementRollout,
+  legacyAuditResult: WorkerCallResult,
+): Promise<Record<string, unknown>> {
+  // Snapshot RPC accepts only terminal jobs. During enforcement the DB job is
+  // provisionally terminal, while supervisor state deliberately stays on
+  // `audit`. Package 3A read-side still refuses to expose `completed` unless
+  // the same completion contract evaluates learner_ready=true.
+  const terminalPrepared = await updateJobStatus(jobId, 'completed');
+
+  if (!terminalPrepared) {
+    state.last_error = 'completion contract gate could not prepare terminal snapshot';
+    await saveState(state);
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: 'completion-contract-enforcement',
+      classification: 'retryable_error',
+      enforcement_applied: false,
+      reason: state.last_error,
+    };
+  }
+
+  const contractResult = await callWorker('job-completion-auditor', {
+    job_id: jobId,
+    mode: 'contract_enforce',
+  });
+  const rawSummary = contractResult.data?.summary;
+
+  if (!contractResult.ok || !isCompletionEnforcementSummary(rawSummary)) {
+    const error = safeStringify(
+      contractResult.network_error ?? contractResult.data ??
+        'INVALID_COMPLETION_ENFORCEMENT_RESPONSE',
+    );
+    const failureSummary = buildCompletionEnforcementFailureSummary(
+      error,
+      rollout.mode,
+    );
+    const statusUpdated = await updateJobStatus(jobId, 'needs_manual_review', {
+      [COMPLETION_ENFORCEMENT_SUMMARY_FIELD]: failureSummary,
+      supervisor_last_error: error,
+    });
+
+    if (statusUpdated) {
+      state.stage = 'needs_manual_review';
+      state.last_error = error;
+      await saveState(state);
+    } else {
+      state.last_error = `completion contract failed closed, but status update failed: ${error}`;
+      await saveState(state);
+    }
+
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: 'completion-contract-enforcement',
+      classification: statusUpdated
+        ? 'blocked_manual_review'
+        : 'retryable_error',
+      enforcement_applied: statusUpdated,
+      reason: 'contract_evaluation_failed',
+      detail: contractResult.data,
+    };
+  }
+
+  const allowCompleted = rawSummary.decision === 'allow_completed' &&
+    rawSummary.learner_ready === true;
+  const enforcedStatus = allowCompleted
+    ? 'completed' as const
+    : 'needs_manual_review' as const;
+  const appliedSummary = applyCompletionEnforcementSummary(
+    rawSummary,
+    rollout,
+    enforcedStatus,
+  );
+  const statusUpdated = await updateJobStatus(jobId, enforcedStatus, {
+    [COMPLETION_ENFORCEMENT_SUMMARY_FIELD]: appliedSummary,
+    ...(allowCompleted
+      ? {
+        supervisor_completed_at: new Date().toISOString(),
+        supervisor_last_error: null,
+      }
+      : {
+        supervisor_last_error:
+          `completion contract blocked completion: ${rawSummary.decision_reason}`,
+      }),
+  });
+
+  if (!statusUpdated) {
+    state.last_error =
+      `completion contract decision could not update job status: ${enforcedStatus}`;
+    await saveState(state);
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: 'completion-contract-enforcement',
+      classification: 'retryable_error',
+      enforcement_applied: false,
+      decision: rawSummary.decision,
+      reason: state.last_error,
+    };
+  }
+
+  state.stage = allowCompleted ? 'done' : 'needs_manual_review';
+  state.last_error = allowCompleted
+    ? null
+    : `completion contract blocked completion: ${rawSummary.decision_reason}`;
+  const stateSaved = await saveState(state);
+
+  return {
+    job_id: jobId,
+    stage: state.stage,
+    step: 'completion-contract-enforcement',
+    classification: allowCompleted ? 'success' : 'blocked_manual_review',
+    items_checked: legacyAuditResult.data?.items_checked,
+    items_still_incomplete_after_heal:
+      legacyAuditResult.data?.items_still_incomplete_after_heal,
+    has_more: false,
+    enforcement_applied: true,
+    rollout_mode: rollout.mode,
+    rollout_reason: rollout.reason,
+    decision: rawSummary.decision,
+    decision_reason: rawSummary.decision_reason,
+    learner_ready: rawSummary.learner_ready,
+    state_saved: stateSaved,
+    contract_enforcement: appliedSummary,
+  };
+}
+
+async function processOneStep(jobId: string): Promise<Record<string, unknown>> {
+  const state = await loadState(jobId);
+
+  if (state.stage === 'done' || state.stage === 'needs_manual_review') {
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      action: 'skipped',
+      reason: 'already terminal',
+    };
+  }
+
+  if (state.stage === 'orchestrator') {
+    const result = await callWorker('job-orchestrator', {
+      job_id: jobId,
+      ...(state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] === 1
+        ? { skip_family_injection: true } : {}),
+    });
+    const classification = classifyWorkerResult(result);
+
+    if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
+      state.stage = 'needs_manual_review';
+      state.last_error = safeStringify(result.data ?? result.network_error);
+      await saveState(state);
+      await updateJobStatus(jobId, 'needs_manual_review', {
+        supervisor_last_error: state.last_error,
+      });
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-orchestrator',
+        classification,
+        detail: result.data,
+      };
+    }
+
+    if (classification === 'retryable_error') {
+      const attempts = (state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY] ?? 0) + 1;
+      state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY] = attempts;
+      state.last_error = safeStringify(result.data ?? result.network_error);
+      await saveState(state);
+
+      if (attempts >= MAX_ORCHESTRATOR_ATTEMPTS) {
+        state.stage = 'needs_manual_review';
+        await saveState(state);
+        await updateJobStatus(jobId, 'needs_manual_review', {
+          supervisor_last_error: state.last_error,
+          supervisor_failed_step: 'job-orchestrator',
+        });
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-orchestrator',
+          classification: 'blocked_manual_review',
+        };
+      }
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-orchestrator',
+        classification,
+        detail: result.network_error ?? result.data,
+      };
+    }
+
+    delete state.enrichment_offsets[ORCHESTRATOR_RETRY_KEY];
+
+    const firstJobResult = result.data?.processed_jobs?.[0];
+
+    const orchestratorSkipped = firstJobResult?.action === 'skipped';
+
+    if (orchestratorSkipped) {
+      if (firstJobResult?.reason === 'no unpromoted items') {
+        // The orchestrator may mark the legacy job done after its last
+        // promotion page. Done items still need every enrichment chain and
+        // the job-scoped expression admission at audit offset zero.
+        // D10 27.10.2026: a waiting surface probe is unfinished work too
+        const remaining = await countItemsAtStage(jobId, 'source_checks') +
+          await countItemsAtStage(jobId, 'surface_probe');
+        if (remaining === 0) {
+          const promoted = await countItemsAtStage(jobId, 'semantic_audit');
+          const enrichmentPending = await checkEnrichmentPending(jobId);
+          state.stage = promoted > 0 || enrichmentPending ? 'enrichment' : 'audit';
+          state.last_error = null;
+          await saveState(state);
+          return {
+            job_id: jobId,
+            stage: state.stage,
+            step: 'job-orchestrator',
+            classification: 'success',
+            recovered_done_job: true,
+            promoted_items: promoted,
+          };
+        }
+      }
+      state.last_error = null;
+      await saveState(state); // In-flight lock or new source checks: retry.
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-orchestrator',
+        classification: 'success',
+        orchestrator_skipped: true,
+        reason: firstJobResult?.reason,
+        note: 'orchestrator stage will retry on the next tick',
+      };
+    }
+
+    const orchestratorIncomplete = Boolean(firstJobResult?.orchestrator_incomplete);
+
+    if (orchestratorIncomplete) {
+      if (firstJobResult?.family_injection_error) {
+        // Family injection failed: retry it; after 3 failures continue the
+        // job without new family members (listed in the final report).
+        const failures = (state.enrichment_offsets[FAMILY_INJECTION_FAILURE_KEY] ?? 0) + 1;
+        state.enrichment_offsets[FAMILY_INJECTION_FAILURE_KEY] = failures;
+        state.last_error = `family injection failed (${failures}/${MAX_FAMILY_INJECTION_FAILURES}): ${firstJobResult.family_injection_error}`;
+        const skip = failures >= MAX_FAMILY_INJECTION_FAILURES;
+        if (skip) {
+          delete state.enrichment_offsets[FAMILY_INJECTION_FAILURE_KEY];
+          state.enrichment_offsets[FAMILY_INJECTION_SKIPPED_KEY] = 1;
+        }
+        await saveState(state);
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-orchestrator/family-injection',
+          classification: skip ? 'success' : 'retryable_error',
+          family_injection_skipped: skip,
+          detail: firstJobResult.family_injection_error,
+        };
+      }
+      if (firstJobResult?.promotion_stalled !== true) {
+        delete state.enrichment_offsets[PROMOTION_STALL_KEY];
+      }
+      if (firstJobResult?.promotion_stalled === true) {
+        // Promotion made no progress. Retry on the next ticks; after 3
+        // consecutive stalls close only the page promotion keeps selecting
+        // (all its source checks are finished) and continue with the rest.
+        const stalls = (state.enrichment_offsets[PROMOTION_STALL_KEY] ?? 0) + 1;
+        state.enrichment_offsets[PROMOTION_STALL_KEY] = stalls;
+        if (stalls < MAX_PROMOTION_STALLS) {
+          state.last_error = `promotion made no progress (${stalls}/${MAX_PROMOTION_STALLS}) with ${Number(firstJobResult?.promotion_remaining ?? 0)} items remaining`;
+          await saveState(state);
+          return {
+            job_id: jobId,
+            stage: state.stage,
+            step: 'job-orchestrator',
+            classification: 'retryable_error',
+            promotion_stalls: stalls,
+            promotion_remaining: firstJobResult?.promotion_remaining,
+          };
+        }
+        const { data: closed, error: closeError } = await supabase.rpc(
+          'd10_fail_stalled_promotion_items_v1',
+          { p_job_id: jobId, p_limit: PROMOTION_PAGE_LIMIT },
+        );
+        if (!closeError && closed?.ok === true && Number.isInteger(closed?.marked)) {
+          delete state.enrichment_offsets[PROMOTION_STALL_KEY];
+          if (closed.marked > 0) {
+            state.enrichment_offsets[PROMOTION_FAILED_KEY] =
+              (state.enrichment_offsets[PROMOTION_FAILED_KEY] ?? 0) + closed.marked;
+          }
+          state.last_error = closed.marked > 0
+            ? `${closed.marked} items could not be promoted; job continues with the rest`
+            : `promotion stalled: ${safeStringify(closed.reason ?? 'nothing to close')}`;
+          await saveState(state);
+          return {
+            job_id: jobId,
+            stage: state.stage,
+            step: 'job-orchestrator/promotion-failed-items',
+            classification: 'success',
+            promotion_failed_items: closed.items,
+          };
+        }
+        // The stalled page could not be closed: keep the previous behaviour.
+        state.stage = 'needs_manual_review';
+        state.last_error = `promotion page made no progress with ${Number(firstJobResult?.promotion_remaining ?? 0)} items remaining; closing it failed: ${safeStringify(closeError ?? closed)}`;
+        await saveState(state);
+        await updateJobStatus(jobId, 'needs_manual_review', {
+          supervisor_last_error: state.last_error,
+          supervisor_failed_step: 'orchestrator/promotion',
+        });
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-orchestrator',
+          classification: 'blocked_manual_review',
+          promotion_remaining: firstJobResult?.promotion_remaining,
+        };
+      }
+      state.last_error = null;
+      await saveState(state);
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-orchestrator',
+        classification: 'success',
+        orchestrator_incomplete: true,
+        source_checks_remaining: firstJobResult?.source_checks_remaining,
+        note: 'large batch, retrying orchestrator stage on next tick',
+      };
+    }
+
+    const enrichmentPending = await checkEnrichmentPending(jobId);
+
+    state.stage = enrichmentPending ? 'enrichment' : 'audit';
+    state.last_error = null;
+    await saveState(state);
+
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: 'job-orchestrator',
+      classification: 'success',
+    };
+  }
+
+  if (state.stage === 'enrichment') {
+    // Color admission uses exact own-article evidence before any unrelated
+    // enrichment/forms failure can stop the job. The existing audit pass is
+    // retained as a final idempotent check.
+    const preAdmissionKey = '__d10_pre_enrichment_admission_page_v1';
+    const preAdmissionDone = '__d10_pre_enrichment_admission_done_v1';
+    const preAdmissionRetry = '__d10_pre_enrichment_admission_retry_v1';
+    async function failPreAdmission(step: string, detail: unknown, pageOffset: number) {
+      const attempts = (state.enrichment_offsets[preAdmissionRetry] ?? 0) + 1;
+      state.enrichment_offsets[preAdmissionRetry] = attempts;
+      state.last_error = `${step}: ${safeStringify(detail)}`;
+      if (attempts >= MAX_AUDIT_ATTEMPTS) {
+        // Skip only this admission page and continue with the next one; the
+        // skipped page is listed in the final report. The audit stage runs
+        // the same admission again as its final idempotent check.
+        delete state.enrichment_offsets[preAdmissionRetry];
+        state.enrichment_offsets[`${PRE_ADMISSION_SKIPPED_PREFIX}${pageOffset}`] = 1;
+        state.enrichment_offsets[preAdmissionKey] = pageOffset + ADMISSION_PAGE_LIMIT;
+        const total = await countJobItems(jobId);
+        if (total !== null && pageOffset + ADMISSION_PAGE_LIMIT >= total) {
+          state.enrichment_offsets[preAdmissionDone] = 1;
+        }
+      }
+      await saveState(state);
+      return {job_id:jobId,stage:state.stage,step,
+        classification: attempts >= MAX_AUDIT_ATTEMPTS
+          ? 'success' : 'retryable_error',
+        skipped_page: attempts >= MAX_AUDIT_ATTEMPTS ? pageOffset : undefined,
+        detail:state.last_error};
+    }
+
+    if (state.enrichment_offsets[preAdmissionDone] !== 1) {
+      const pageOffset = state.enrichment_offsets[preAdmissionKey] ?? 0;
+      const {data: projection,error: projectionError} = await supabase.rpc(
+        'd10_project_expression_own_article_page_v1', {
+          p_job_id: jobId, p_offset: pageOffset, p_limit: ADMISSION_PAGE_LIMIT,
+        });
+      if (projectionError || projection?.ok !== true) {
+        return await failPreAdmission('pre-enrichment-projection', projectionError ?? projection, pageOffset);
+      }
+      const {data: page,error: pageError} = await supabase.rpc(
+        'd10_admit_own_article_job_expressions_page_v2', {
+          p_job_id: jobId, p_offset: pageOffset, p_limit: ADMISSION_PAGE_LIMIT,
+        });
+      if (pageError || page?.ok !== true ||
+          !Number.isInteger(page?.next_offset) || page.next_offset < pageOffset ||
+          (page.has_more && page.next_offset === pageOffset)) {
+        return await failPreAdmission('pre-enrichment-admission', pageError ?? page, pageOffset);
+      }
+      delete state.enrichment_offsets[preAdmissionRetry];
+      state.enrichment_offsets[preAdmissionKey] = page.next_offset;
+      if (!page.has_more) state.enrichment_offsets[preAdmissionDone] = 1;
+      state.last_error = null;
+      await saveState(state);
+      return {job_id:jobId,stage:state.stage,step:'pre-enrichment-admission',
+        classification:'success',admitted:page.admitted,next_offset:page.next_offset};
+    }
+    if (state.enrichment_chain_index >= ENRICHMENT_CHAINS.length) {
+      const missing = missingOfficialForms(state.enrichment_offsets);
+      state.stage = missing.length ? 'needs_manual_review' : 'audit';
+      state.last_error = missing.length
+        ? `No official Bokmål article/forms for ${missing.length} lexemes: ${missing.slice(0, 12).join(', ')}`
+        : null;
+      await saveState(state);
+      if (missing.length) await updateJobStatus(jobId, 'needs_manual_review', {
+        ...(await jobFailureReport(jobId, state.enrichment_offsets)).summary,
+        supervisor_last_error: state.last_error,
+        supervisor_failed_step: 'enrichment[forms]',
+        forms_missing_official_article_ids: missing,
+      });
+      return { job_id: jobId, stage: state.stage, classification: missing.length ? 'blocked_manual_review' : 'success' };
+    }
+    const chain: Chain = ENRICHMENT_CHAINS[state.enrichment_chain_index];
+    const offset = state.enrichment_offsets[chain] ?? 0;
+
+    // ДОБАВЛЕНО (05.08.2026): точечно больший limit для двух AI-цепочек —
+    // см. комментарий у AI_FALLBACK_BATCH_LIMIT/AI_FALLBACK_CHAINS выше.
+    const effectiveLimit = AI_FALLBACK_CHAINS.has(chain) ? AI_FALLBACK_BATCH_LIMIT
+      : FAST_DICTIONARY_CHAINS.has(chain) ? FAST_DICTIONARY_BATCH_LIMIT : BATCH_LIMIT;
+    const pageRetryKey = networkRetryKey(chain, offset);
+
+    // A page that cannot be processed at all (worker crash, page load error,
+    // repeated timeout, a response without the residue contract) is skipped
+    // after its attempts; the next page and the next chains continue. The
+    // skipped page is listed in the final report.
+    async function skipEnrichmentPage(reason: string) {
+      state.enrichment_offsets[`${SKIPPED_PAGE_PREFIX}${chain}__${offset}`] = effectiveLimit;
+      delete state.enrichment_offsets[pageRetryKey];
+      const nextOffset = offset + effectiveLimit;
+      state.enrichment_offsets[chain] = nextOffset;
+      const total = await countJobItems(jobId);
+      if (total !== null && nextOffset >= total) state.enrichment_chain_index++;
+      // The stage stays 'enrichment': the next tick runs the end-of-chains
+      // checks (missing official forms, audit).
+      state.last_error = `enrichment[${chain}] page ${offset} skipped: ${reason}`;
+      await saveState(state);
+      return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`,
+        classification: 'success', skipped_page: offset, detail: state.last_error };
+    }
+
+    const result = await callWorker('job-enrichment-batch-worker', {
+      job_id: jobId,
+      chain,
+      offset,
+      limit: effectiveLimit,
+    });
+
+    // Strict page contract (_shared/d10-enrichment-page-contract.ts): the
+    // worker keeps this chain on the same stable page until every item is
+    // terminal (done / no_data / failed in the per-item ledger). Each call
+    // sends only the unresolved remainder of the page to the source workers;
+    // successful items are never sent again. A failed item stays failed in
+    // this chain only and still enters the next chains (decision 12.10.2026).
+    // Residue counts must be non-negative integers for this chain and offset;
+    // null / missing / foreign answers are invalid and never advance the page.
+    const verdict = evaluateEnrichmentPage(result.data, {
+      chain, offset, networkError: result.network_error ?? null,
+    });
+    if (verdict.kind === 'residue_waiting') {
+      delete state.enrichment_offsets[pageRetryKey];
+      state.last_error = null;
+      await saveState(state);
+      return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`,
+        classification: 'retryable_error', residue_waiting: verdict.waiting,
+        retry_after_cooldown: true };
+    }
+    if (verdict.kind === 'page_done' && verdict.failed > 0) {
+      state.enrichment_offsets[`${FAILED_PAGE_PREFIX}${chain}__${offset}`] = verdict.failed;
+    }
+
+    // A missing official article is an honest no-forms outcome, not a
+    // transport failure. Visit the other pages before reporting the job as
+    // incomplete; never fabricate forms or mark the job completed.
+    const formErrors = Array.isArray(result.data?.errors) ? result.data.errors : [];
+    const processedForms = Number(result.data?.processed);
+    const missingOnly = verdict.kind === 'page_done' && chain === 'forms' && !result.network_error &&
+      processedForms > 0 && Number(result.data?.failed) === formErrors.length &&
+      formErrors.length > 0 && Number(result.data?.retryable) === 0 &&
+      result.data?.permanent === formErrors.length &&
+      (result.data?.has_more === true || result.data?.has_more === false) &&
+      (result.data?.has_more === false ||
+        (Number.isSafeInteger(result.data?.next_offset) && result.data.next_offset > offset)) &&
+      formErrors.every((item: any) => item?.status === 'not_found' &&
+        item?.persisted === false &&
+        item?.articleProjection?.status === 'no_source_article' &&
+        Array.isArray(item?.articleIds) && item.articleIds.length === 0 &&
+        typeof item?.lexemeId === 'string');
+
+    if (missingOnly) {
+      delete state.enrichment_offsets[pageRetryKey];
+      state.enrichment_offsets[chain] = result.data.has_more
+        ? result.data.next_offset : offset + processedForms;
+      if (!result.data.has_more) state.enrichment_chain_index++;
+      state.stage = state.enrichment_chain_index >= ENRICHMENT_CHAINS.length ? 'audit' : 'enrichment';
+      state.last_error = null;
+      await saveState(state);
+      return { job_id: jobId, stage: state.stage, step: 'enrichment[forms]',
+        classification: 'success',
+        no_official_article: formErrors.length, next_offset: state.enrichment_offsets[chain] };
+    }
+
+    if (verdict.kind === 'invalid') {
+      // Not a valid page result: worker crash, page load error, timeout, or an
+      // answer that breaks the page contract. Retry the same page; after
+      // MAX_NETWORK_PAGE_ATTEMPTS skip only this page. Explicit exception to
+      // the per-item guarantee: when the whole page cannot be loaded or
+      // processed, no item of it can be attributed, so the page is reported
+      // as skipped. Item-level errors never reach this branch: the worker
+      // records them in the ledger (single source calls per item, aggregate
+      // calls shrink their batch on retry down to single items).
+      const prior = state.enrichment_offsets[pageRetryKey] ?? 0;
+      const attempts = prior + 1;
+      state.enrichment_offsets[pageRetryKey] = attempts;
+      const reason = `${verdict.reason}; ${safeStringify(result.data ?? result.network_error).slice(0, 1500)}`;
+      if (enrichmentPageStep(verdict, prior, MAX_NETWORK_PAGE_ATTEMPTS) === 'skip_page') {
+        return await skipEnrichmentPage(`${attempts} page attempts failed: ${reason}`);
+      }
+      state.last_error = `enrichment[${chain}] page ${offset} attempt ${attempts}/${MAX_NETWORK_PAGE_ATTEMPTS}: ${reason}`;
+      await saveState(state);
+      return { job_id: jobId, stage: state.stage, step: `enrichment[${chain}]`,
+        classification: 'retryable_error', page_attempts: attempts, detail: reason };
+    }
+
+    delete state.enrichment_offsets[pageRetryKey];
+
+    const hasMore = verdict.hasMore;
+    const nextOffset = verdict.nextOffset ?? offset;
+
+    state.enrichment_offsets[chain] = hasMore ? nextOffset : nextOffset || offset;
+    state.last_error = null;
+
+    if (!hasMore) {
+      const nextIndex = state.enrichment_chain_index + 1;
+      state.enrichment_chain_index = nextIndex;
+      if (nextIndex >= ENRICHMENT_CHAINS.length) {
+        const missing = missingOfficialForms(state.enrichment_offsets);
+        state.stage = missing.length ? 'needs_manual_review' : 'audit';
+        if (missing.length) state.last_error =
+          `No official Bokmål article/forms for ${missing.length} lexemes: ${missing.slice(0, 12).join(', ')}`;
+      }
+    }
+
+    await saveState(state);
+    if (state.stage === 'needs_manual_review') await updateJobStatus(jobId, 'needs_manual_review', {
+      ...(await jobFailureReport(jobId, state.enrichment_offsets)).summary,
+      supervisor_last_error: state.last_error,
+      supervisor_failed_step: 'enrichment[forms]',
+      forms_missing_official_article_ids: missingOfficialForms(state.enrichment_offsets),
+    });
+
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: `enrichment[${chain}]`,
+      classification: 'success',
+      processed: result.data?.processed,
+      successful: result.data?.successful,
+      failed: result.data?.failed,
+      has_more_this_chain: hasMore,
+      chain_done: !hasMore,
+    };
+  }
+
+  if (state.stage === 'audit') {
+    const previousLastError = state.last_error;
+
+    // Admission pages are stable slices of promoted expression IDs. Updating
+    // is_learning_lexeme does not change their order or page membership.
+    if (state.audit_offset === 0 &&
+        state.enrichment_offsets[ADMISSION_COMPLETE_KEY] !== 1) {
+      const admissionKey = auditRetryKey('admission', 0);
+      const pageOffset = state.enrichment_offsets[ADMISSION_PAGE_KEY] ?? 0;
+      const rootOffset = state.enrichment_offsets[ADMISSION_ROOT_KEY];
+      if (rootOffset === undefined) {
+        // Only this job's exact expression source checks may establish the
+        // article identity of an expression lexeme. Projection is idempotent
+        // and runs before the existing guarded admission page.
+        const { data: projection, error: projectionError } = await supabase.rpc(
+          'd10_project_expression_own_article_page_v1', {
+            p_job_id: jobId, p_offset: pageOffset,
+            p_limit: ADMISSION_PAGE_LIMIT,
+          },
+        );
+        if (projectionError || projection?.ok !== true) {
+          const attempts = (state.enrichment_offsets[admissionKey] ?? 0) + 1;
+          state.enrichment_offsets[admissionKey] = attempts;
+          state.last_error = `expression identity projection ${pageOffset} failed: ${safeStringify(projectionError ?? projection)}`;
+          if (attempts >= MAX_AUDIT_ATTEMPTS) {
+            state.stage = 'needs_manual_review';
+            await updateJobStatus(jobId, 'needs_manual_review', {
+              supervisor_last_error: state.last_error,
+              supervisor_failed_step: 'expression-own-article-projection',
+            });
+          }
+          await saveState(state);
+          return { job_id: jobId, stage: state.stage,
+            step: 'expression-own-article-projection',
+            classification: attempts >= MAX_AUDIT_ATTEMPTS
+              ? 'blocked_manual_review' : 'retryable_error' };
+        }
+        const { data: page, error: pageError } = await supabase.rpc(
+          'd10_admit_own_article_job_expressions_page_v2', {
+            p_job_id: jobId, p_offset: pageOffset,
+            p_limit: ADMISSION_PAGE_LIMIT,
+          },
+        );
+        if (pageError || page?.ok !== true ||
+            !Number.isInteger(page?.next_offset) ||
+            page.next_offset < pageOffset ||
+            (page.has_more && page.next_offset === pageOffset)) {
+          const attempts = (state.enrichment_offsets[admissionKey] ?? 0) + 1;
+          state.enrichment_offsets[admissionKey] = attempts;
+          state.last_error = `expression admission page ${pageOffset} failed: ${safeStringify(pageError ?? page)}`;
+          if (attempts >= MAX_AUDIT_ATTEMPTS) {
+            state.stage = 'needs_manual_review';
+            await saveState(state);
+            await updateJobStatus(jobId, 'needs_manual_review', {
+              supervisor_last_error: state.last_error,
+              supervisor_failed_step: 'expression-admission-page',
+            });
+            return { job_id: jobId, stage: state.stage, step: 'expression-admission-page',
+              classification: 'blocked_manual_review' };
+          }
+          await saveState(state);
+          return { job_id: jobId, stage: state.stage, step: 'expression-admission-page',
+            classification: 'retryable_error', detail: state.last_error };
+        }
+        delete state.enrichment_offsets[admissionKey];
+        state.enrichment_offsets[ADMISSION_PAGE_KEY] = page.next_offset;
+        if (page.has_more) {
+          state.last_error = null;
+          await saveState(state);
+          return { job_id: jobId, stage: state.stage, step: 'expression-admission-page',
+            classification: 'success', admitted: page.admitted,
+            next_offset: page.next_offset };
+        }
+        state.enrichment_offsets[ADMISSION_ROOT_KEY] = 0;
+        await saveState(state);
+      }
+
+      const nextRoot = state.enrichment_offsets[ADMISSION_ROOT_KEY] ?? 0;
+      const { data: root, error: rootError } = await supabase.rpc(
+        'refresh_verified_job_expression_root_page_v1', {
+          p_job_id: jobId, p_offset: nextRoot,
+        },
+      );
+      if (rootError || root?.ok !== true ||
+          root?.next_offset !== nextRoot + 1) {
+        const attempts = (state.enrichment_offsets[admissionKey] ?? 0) + 1;
+        state.enrichment_offsets[admissionKey] = attempts;
+        state.last_error = `expression root refresh ${nextRoot} failed: ${safeStringify(rootError ?? root)}`;
+        if (attempts >= MAX_AUDIT_ATTEMPTS) {
+          state.stage = 'needs_manual_review';
+          await saveState(state);
+          await updateJobStatus(jobId, 'needs_manual_review', {
+            supervisor_last_error: state.last_error,
+            supervisor_failed_step: 'expression-root-refresh',
+          });
+          return { job_id: jobId, stage: state.stage, step: 'expression-root-refresh',
+            classification: 'blocked_manual_review' };
+        }
+        await saveState(state);
+        return { job_id: jobId, stage: state.stage, step: 'expression-root-refresh',
+          classification: 'retryable_error', detail: state.last_error };
+      }
+      delete state.enrichment_offsets[admissionKey];
+      state.enrichment_offsets[ADMISSION_ROOT_KEY] = root.next_offset;
+      state.last_error = null;
+      if (root.has_more) {
+        await saveState(state);
+        return { job_id: jobId, stage: state.stage, step: 'expression-root-refresh',
+          classification: 'success', next_offset: root.next_offset };
+      }
+      delete state.enrichment_offsets[ADMISSION_PAGE_KEY];
+      delete state.enrichment_offsets[ADMISSION_ROOT_KEY];
+      state.enrichment_offsets[ADMISSION_COMPLETE_KEY] = 1;
+      await saveState(state);
+    }
+
+    const result = await callWorker('job-completion-auditor', {
+      job_id: jobId,
+      heal: true,
+      // D10 27.10.2026: 3 -> 10 (the auditor accepts up to 18; one heal call per page)
+      limit: AUDIT_PAGE_LIMIT,
+      offset: state.audit_offset,
+    });
+
+    const classification = classifyWorkerResult(result);
+
+    if (classification === 'permanent_error' || classification === 'blocked_manual_review') {
+      state.stage = 'needs_manual_review';
+      state.last_error = safeStringify(result.data ?? result.network_error);
+      await saveState(state);
+      await updateJobStatus(jobId, 'needs_manual_review', {
+        supervisor_last_error: state.last_error,
+        supervisor_failed_step: 'job-completion-auditor',
+      });
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-completion-auditor',
+        classification,
+        detail: result.data,
+      };
+    }
+
+    if (classification === 'retryable_error') {
+      const key = auditRetryKey('completion', state.audit_offset);
+      const attempts = (state.enrichment_offsets[key] ?? 0) + 1;
+      state.enrichment_offsets[key] = attempts;
+      state.last_error = safeStringify(result.data ?? result.network_error);
+      await saveState(state);
+
+      if (attempts >= MAX_AUDIT_ATTEMPTS) {
+        state.stage = 'needs_manual_review';
+        await saveState(state);
+        await updateJobStatus(jobId, 'needs_manual_review', {
+          supervisor_last_error: state.last_error,
+          supervisor_failed_step: 'job-completion-auditor',
+        });
+        return { job_id: jobId, stage: state.stage, step: 'job-completion-auditor', classification: 'blocked_manual_review' };
+      }
+
+      return {
+        job_id: jobId,
+        stage: state.stage,
+        step: 'job-completion-auditor',
+        classification,
+        detail: result.network_error ?? result.data,
+      };
+    }
+
+    delete state.enrichment_offsets[auditRetryKey('completion', state.audit_offset)];
+
+    const hasMore = Boolean(result.data?.has_more);
+    const nextOffset = Number(result.data?.next_offset ?? state.audit_offset);
+
+    state.audit_offset = hasMore ? nextOffset : state.audit_offset;
+    state.last_error = null;
+
+    if (!hasMore) {
+      // ДОБАВЛЕНО (07.08.2026): job-completion-auditor теперь явно
+      // сообщает, остались ли items, вообще не дошедшие до промоушена
+      // (audit их физически не видит своим обычным запросом — см.
+      // комментарий в job-completion-auditor/index.ts,
+      // countUnpromotedItems). Если такие есть, audit-цикл не может их
+      // починить сам — им нужен runLexicalWorker/
+      // promote_verification_results_for_job, то есть стадия
+      // 'orchestrator', не 'audit' и не 'done'.
+      const unpromotedRemaining = Number(result.data?.unpromoted_items_remaining ?? 0);
+
+      if (unpromotedRemaining > 0) {
+        // recalculate_job_progress can mark the job done while source-check
+        // items are still waiting for promotion. Keep it discoverable by cron.
+        const resumed = await updateJobStatus(jobId, 'processing');
+        if (!resumed) {
+          return {
+            job_id: jobId,
+            stage: state.stage,
+            step: 'job-completion-auditor',
+            classification: 'retryable_error',
+            reason: 'could not resume job with unpromoted items',
+          };
+        }
+        delete state.enrichment_offsets[ADMISSION_COMPLETE_KEY];
+        state.stage = 'orchestrator';
+        state.audit_offset = 0;
+        state.last_error = null;
+        await saveState(state);
+
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-completion-auditor',
+          classification: 'success',
+          unpromoted_items_remaining: unpromotedRemaining,
+          note: 'audit found unpromoted items invisible to its own query — routing back to orchestrator stage to finish verification/promotion',
+        };
+      }
+
+      const admissionBlocked = Number(result.data?.admission_blocked_items ?? 0);
+      // D10 25.10.2026 (point 4): only real blockers stop the job; words with a
+      // review reason are listed when the job completes.
+      const gateSplit = admissionBlocked > 0
+        ? await gateReviewSplit(jobId, admissionBlocked)
+        : { blocking: 0, review: [] as ReviewEntry[] };
+      if (admissionBlocked > 0 && gateSplit.blocking > 0) {
+        const report = await jobFailureReport(jobId, state.enrichment_offsets);
+        state.stage = 'needs_manual_review';
+        state.last_error = `${admissionBlocked} items ended at admission_gate without promotion`;
+        await saveState(state);
+        await updateJobStatus(jobId, 'needs_manual_review', {
+          ...report.summary,
+          supervisor_last_error: state.last_error,
+          admission_blocked_items: admissionBlocked,
+          admission_blocking_items: gateSplit.blocking,
+          review_items: gateSplit.review,
+          ...(gateSplit.readError ? { review_split_read_error: gateSplit.readError } : {}),
+        });
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-completion-auditor',
+          classification: 'blocked_manual_review',
+          admission_blocked_items: admissionBlocked,
+        };
+      }
+
+      const stillIncomplete = Number(result.data?.items_still_incomplete_after_heal ?? 0);
+
+      if (stillIncomplete > 0) {
+        if (previousLastError === '__second_pass_incomplete__') {
+          const report = await jobFailureReport(jobId, state.enrichment_offsets);
+          state.stage = 'needs_manual_review';
+          state.last_error = `still incomplete after 2 full heal passes: ${stillIncomplete} items`;
+          await saveState(state);
+          await updateJobStatus(jobId, 'needs_manual_review', {
+            ...report.summary,
+            supervisor_last_error: state.last_error,
+          });
+
+          return {
+            job_id: jobId,
+            stage: state.stage,
+            step: 'job-completion-auditor',
+            classification: 'blocked_manual_review',
+            items_still_incomplete_after_heal: stillIncomplete,
+          };
+        }
+
+        state.audit_offset = 0;
+        state.last_error = '__second_pass_incomplete__';
+      } else {
+        // Everything available has been processed. Any failed item, skipped
+        // page or skipped step ends the job as needs_manual_review with the
+        // complete list (enrichment, promotion, skipped pages and steps).
+        const report = await jobFailureReport(jobId, state.enrichment_offsets);
+        if (report.hasFailures) {
+          state.stage = 'needs_manual_review';
+          state.last_error = report.message;
+          await saveState(state);
+          await updateJobStatus(jobId, 'needs_manual_review', {
+            ...report.summary,
+            supervisor_last_error: state.last_error,
+          });
+          return { job_id: jobId, stage: state.stage, step: 'job-completion-auditor',
+            classification: 'blocked_manual_review', ...report.summary };
+        }
+        const enforcementRollout = resolveCompletionEnforcementRollout(
+          jobId,
+          COMPLETION_ENFORCEMENT_MODE,
+          COMPLETION_ENFORCEMENT_CANARY_JOB_IDS,
+        );
+
+        if (enforcementRollout.enforce) {
+          return await finalizeWithCompletionEnforcement(
+            jobId,
+            state,
+            enforcementRollout,
+            result,
+          );
+        }
+
+        state.stage = 'done';
+        state.last_error = null;
+
+        // D10 25.10.2026 (point 4): words "for review" are listed with the
+        // completed job (admission gate + translation marks).
+        const reviewItems = [
+          ...(admissionBlocked > 0 ? gateSplit.review : (await gateReviewSplit(jobId, 0)).review),
+          ...(await markedReviewEntries(jobId)),
+        ];
+        await updateJobStatus(jobId, 'completed', {
+          supervisor_completed_at: new Date().toISOString(),
+          review_items: reviewItems,
+          review_count: reviewItems.length,
+        });
+
+        // Package 3B shadow observation is deliberately post-terminal:
+        // get_completion_evidence_snapshot_v1 rejects non-terminal jobs.
+        // Persist the legacy terminal decision first, then ask the auditor
+        // to record completion-contract/v1 diagnostics. A shadow failure is
+        // observable but never changes the legacy status or stage.
+        await saveState(state);
+
+        const contractShadowResult = await callWorker(
+          'job-completion-auditor',
+          {
+            job_id: jobId,
+            mode: 'contract_shadow',
+          },
+        );
+
+        if (!contractShadowResult.ok) {
+          console.error(
+            'pipeline-supervisor: completion contract shadow failed',
+            jobId,
+            safeStringify(
+              contractShadowResult.network_error ?? contractShadowResult.data,
+            ),
+          );
+        }
+
+        return {
+          job_id: jobId,
+          stage: state.stage,
+          step: 'job-completion-auditor',
+          classification: 'success',
+          items_checked: result.data?.items_checked,
+          items_still_incomplete_after_heal:
+            result.data?.items_still_incomplete_after_heal,
+          has_more: false,
+          contract_shadow: {
+            attempted: true,
+            recorded: contractShadowResult.ok,
+            detail: contractShadowResult.data,
+          },
+        };
+      }
+    }
+
+    await saveState(state);
+
+    return {
+      job_id: jobId,
+      stage: state.stage,
+      step: 'job-completion-auditor',
+      classification: 'success',
+      items_checked: result.data?.items_checked,
+      items_still_incomplete_after_heal: result.data?.items_still_incomplete_after_heal,
+      has_more: hasMore,
+    };
+  }
+
+  return {
+    job_id: jobId,
+    stage: state.stage,
+    action: 'no-op',
+  };
+}
+
+async function processOneStepWithLock(jobId: string): Promise<Record<string, unknown>> {
+  const claimed = await claimJob(jobId);
+
+  if (!claimed) {
+    return {
+      job_id: jobId,
+      action: 'skipped',
+      reason: 'locked by another in-flight tick',
+    };
+  }
+
+  try {
+    return await processOneStep(jobId);
+  } finally {
+    await releaseJob(jobId);
+  }
+}
+
+type StepLogRow = {
+  job_id: string; tick_id: string; step_no: number; started_at: string; duration_ms: number;
+  stage: string | null; step: string | null; classification: string | null;
+  processed: number | null; result: Record<string, unknown>;
+};
+
+// one row per step, written once per job per tick (never breaks the tick)
+async function writeStepLog(rows: StepLogRow[]): Promise<void> {
+  if (!rows.length) return;
+  const { error } = await supabase.rpc('d10_log_pipeline_steps_v1', { p_rows: rows });
+  if (error) console.warn('pipeline-supervisor: step log failed', safeStringify(error));
+}
+
+function compactResult(result: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(result ?? {})) {
+    if (['enrichment_failed_items', 'promotion_failed_items', 'detail', 'assessments', 'report',
+      'review_items', 'results'].includes(key)) continue;
+    const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+    out[key] = text && text.length > 300 ? `${text.slice(0, 300)}…` : value;
+  }
+  return out;
+}
+
+// All steps of one job within one tick (under one lock, renewed per step).
+async function processJobForTick(jobId: string, tickId: string, tickStart: number):
+  Promise<Record<string, unknown>> {
+  const claimed = await claimJob(jobId);
+  if (!claimed) {
+    return { job_id: jobId, action: 'skipped', reason: 'locked by another in-flight tick' };
+  }
+  const steps: Record<string, unknown>[] = [];
+  const log: StepLogRow[] = [];
+  try {
+    for (let stepNo = 1; stepNo <= MAX_STEPS_PER_TICK; stepNo++) {
+      if (stepNo > 1) {
+        if (Date.now() - tickStart > STEP_START_BUDGET_MS) break;
+        // renew the lock: the next tick must not take the job while a step runs
+        const { error: renewError } = await supabase.from('pipeline_supervisor_state')
+          .update({ locked_at: new Date().toISOString() }).eq('job_id', jobId);
+        if (renewError) break;
+      }
+      const startedAt = Date.now();
+      let result: Record<string, unknown>;
+      try {
+        result = await processOneStep(jobId);
+      } catch (stepError) {
+        result = { job_id: jobId, error: safeStringify(stepError) };
+      }
+      steps.push(result);
+      log.push({
+        job_id: jobId, tick_id: tickId, step_no: stepNo,
+        started_at: new Date(startedAt).toISOString(), duration_ms: Date.now() - startedAt,
+        stage: typeof result.stage === 'string' ? result.stage : null,
+        step: typeof result.step === 'string' ? result.step : (typeof result.action === 'string' ? result.action : null),
+        classification: typeof result.classification === 'string' ? result.classification : null,
+        processed: Number.isFinite(Number(result.processed)) ? Number(result.processed)
+          : Number.isFinite(Number(result.items_checked)) ? Number(result.items_checked) : null,
+        result: compactResult(result),
+      });
+      if (!continueAfterStep(result)) break;
+    }
+  } finally {
+    await releaseJob(jobId);
+    await writeStepLog(log);
+  }
+  // the last step as before (same shape for anyone reading the tick response),
+  // plus how many steps this tick made
+  return { ...(steps[steps.length - 1] ?? { job_id: jobId }), steps_this_tick: steps.length,
+    steps: steps.length > 1 ? steps.map(compactResult) : undefined };
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const explicitJobId =
+      typeof body.job_id === 'string' && body.job_id.trim()
+        ? body.job_id.trim()
+        : null;
+
+    let jobIds: string[];
+    let debugInfo: Record<string, unknown> = {};
+
+    if (explicitJobId) {
+      jobIds = [explicitJobId];
+    } else {
+      const candidateLimit = Math.max(MAX_JOBS_PER_TICK * 20, 200);
+
+      const { data: candidateJobs, error: candidateError } = await supabase
+        .rpc('get_active_pipeline_jobs', { p_limit: candidateLimit });
+
+      if (candidateError) {
+        return jsonResponse({
+          ok: false,
+          stage: 'discover_jobs',
+          error: safeStringify(candidateError),
+        }, 500);
+      }
+
+      const candidateIds = (candidateJobs ?? []).map((j: any) => j.id as string);
+
+      jobIds = candidateIds.slice(0, MAX_JOBS_PER_TICK);
+
+      debugInfo = {
+        candidates_found: candidateIds.length,
+        selected_for_this_tick: jobIds.length,
+      };
+    }
+
+    // D10 27.10.2026 (agreed, speed): the jobs of a tick in parallel, each
+    // with several steps (processJobForTick). An explicit job_id (manual call)
+    // keeps the old single step.
+    const tickStart = Date.now();
+    const tickId = crypto.randomUUID();
+    const results: Record<string, unknown>[] = await Promise.all(jobIds.map(async (jobId) => {
+      try {
+        return explicitJobId
+          ? await processOneStepWithLock(jobId)
+          : await processJobForTick(jobId, tickId, tickStart);
+      } catch (err) {
+        return { job_id: jobId, error: safeStringify(err) };
+      }
+    }));
+
+    return jsonResponse({
+      ok: true,
+      jobs_processed: jobIds.length,
+      debug: debugInfo,
+      results,
+    });
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        stage: 'unhandled_exception',
+        error: safeStringify(err),
+        stack: err instanceof Error ? err.stack : null,
+      },
+      500,
+    );
+  }
+});

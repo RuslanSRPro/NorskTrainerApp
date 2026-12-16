@@ -66,7 +66,7 @@ test('6: pending highlights do not retroactively invalidate accepted example sem
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 test('4: language mismatch is a card review outcome, never an unknown job failure',()=>{
  assert.equal(ENRICHMENT_REVIEW_PATTERN.test('AI_EXISTING_LANGUAGE_SENSE_MISMATCH'),true);
- assert.match(read('../ai-enrichment-worker/index.ts'),/await attachRetainedLanguage\(supabase, candidate, requested\)/);
+ assert.match(read('../ai-enrichment-worker/index.ts'),/await attachRetainedLanguage\(supabase, p\.candidate, p\.missing\)/);
  assert.match(read('../ai-enrichment-worker/index.ts'),/await attachRetainedLanguage\(supabase, candidate, missing\)/);
  assert.ok(!read('../ai-enrichment-worker/index.ts').includes('translate FROM that English'));
 });

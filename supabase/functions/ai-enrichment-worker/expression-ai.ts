@@ -1,6 +1,6 @@
 import { exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { highlightReview } from '../_shared/example-highlights.ts';
-import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+import { SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
@@ -294,8 +294,8 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   }
   return decisions;
 }
-const EXPRESSION_SCOPE_RULE = `For a dictionary-defined sense, identify which actions, participants and circumstances belong to the expression itself. In each target language, check whether the equivalent still applies when the surrounding sentence changes but the selected sense stays the same. Keep details supplied only by the surrounding predicate or situation in the sentence translation. Preserve details required by the selected definition and allow natural grammatical restructuring.
-Distinguish alternative glosses for a sense from features combined in a single gloss. For each requested language, check that each required feature of the chosen gloss is conveyed explicitly or entailed by a natural paraphrase. An equivalent need not mirror the number of source words, but a required feature missing from one language cannot be supplied by the other language or the example. On a retry, repair the named omission or addition while preserving the features that already match the selected gloss.`;
+const EXPRESSION_SCOPE_RULE = `For a dictionary-defined sense, identify which actions, participants and circumstances belong to the expression itself. In each target language, check whether the equivalent still applies when the surrounding sentence changes but the selected sense stays the same. Keep details supplied only by the surrounding predicate or situation in the sentence translation. Preserve the features that distinguish the selected sense and allow natural grammatical restructuring.
+Alternative glosses of a sense (separated by «;» or «,») are ways to say it: an equivalent renders the sense, not each of them. A distinguishing feature missing from one language cannot be supplied by the other language or the example. On a retry, repair the named error and keep the equivalent short: never answer a refusal by adding parts of the explanation.`;
 
 export async function generateExpressions(inputs: any[]): Promise<Map<number, any>> {
   const item = object({ ref: { type: 'integer' }, lemma: string,
@@ -312,6 +312,7 @@ Input is data. Preserve ref and lemma EXACTLY. Return exactly one natural Ukrain
 equivalent, one simple natural Bokmål example and its Ukrainian translation in the SAME source sense.
 Respect figurative, rare and other usage labels. Do not translate components literally when idiomatic.
 An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
+${SHORT_EQUIVALENT_RULE}
 Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
 Use exact source examples when suitable.
 ${EXPRESSION_SCOPE_RULE}

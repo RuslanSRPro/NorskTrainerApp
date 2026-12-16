@@ -43,6 +43,8 @@ export function publishedInJob(row: any, jobId: string, displayed: readonly any[
   const proposal = row.enrichment_evidence?.review?.approved_proposal;
   const reviewedPartner = first(proposal?.answer?.[uk ? 'translation_en' : 'translation_ua']) ||
     text(proposal?.context?.[uk ? 'kept_english_translation' : 'kept_ukrainian_translation']);
+  // C-1216-05: an English the review found to be of another sense is not shown any more - that is its own consequence
+  if (!partner && row.enrichment_evidence?.review?.retained_language_conflict) return true;
   return reviewedPartner ? text(partner?.value) === reviewedPartner : !partner;
 }
 

@@ -39,6 +39,10 @@ const { isResidueRetryable, continuationWaitOf } = await import('../_shared/d10-
 
 const openAi = (list: unknown[]) => new Response(JSON.stringify({ status: 'completed', usage: {}, output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: list }) }] }] }));
 const gemini = (list: unknown[]) => new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(list) }] } }] }));
+// C-1216-05: which Lexin entries are of the selected sense; by default every entry is (the earlier tests are about other things)
+let entryMatch: (entry: any, item: any) => string = () => 'same'; let matchCalls = 0; let matchInput = '';
+const matched = (body: any) => { matchCalls++; matchInput = String(body.input); const list = JSON.parse(matchInput.slice(matchInput.lastIndexOf('\n[{') + 1));
+  return openAi(list.map((x: any) => ({ ref: x.ref, entries: x.entries.map((e: any) => ({ entry_id: e.entry_id, verdict: entryMatch(e, x), reason: 'r' })) }))); };
 const reply = (c: Call, list: unknown[]) => /generation_batch/.test(c.stage) || (c.stage === 'word_review' && !lastOpenAi) ? gemini(list) : openAi(list);
 let lastOpenAi = false;
 type Opinion = { uk?: boolean; en?: boolean; example?: boolean };
@@ -74,11 +78,13 @@ const CARD = { lexeme: uuid(1), expression: uuid(2) } as Record<string, string>;
 const JOB = uuid(900);
 const article = (id: string, lemma: string) => ({ article_id: Number(id), lemmas: [{ lemma, paradigm_info: [{ to: null, tags: ['VERB'] }] }], word_class: 'VERB',
   body: { definitions: [{ type_: 'definition', id: 1, elements: [{ type_: 'explanation', content: 'granske et ukjent område', items: [] }] }] } });
-const evidence = (id: string) => ({ Ordbokene: { status: 'done', evidence: { raw_preview: { dictionary_code: 'bm', pos: 'verb', article_ids: [id] } } } });
+let lexinGloss: Record<string, string> = { 5: 'samme bruk som i artikkelen' };
+const evidence = (id: string) => ({ Lexin: { status: 'done', found: false, evidence: { senses: Object.entries(lexinGloss).map(([entry_id, definition]) => ({ kind: 'entry', lemma: 'x', entry_id, definition, examples: [] })) } }, Ordbokene: { status: 'done', evidence: { raw_preview: { dictionary_code: 'bm', pos: 'verb', article_ids: [id] } } } });
 let ownExplanation = false;   // C-1216-02: true = the expression has an explanation of its own (the fixture's Wiktionary record counts)
 let refreshExpressionCard = true;   // false = the function before C-1215-04
 function database() {
   const tr: any[] = [], ex: any[] = [], verdictRows: any[] = []; let seq = 100;
+  const bindings: Record<string, any> = {};   // C-1216-05: private.d10_lexin_english_binding_v1
   const log: string[] = []; let failPublish: string | null = null; let basis = 'v1';
   const now = () => Date.now();
   const live = (r: any) => r.status === 'open' || r.status === 'reviewed';
@@ -96,9 +102,12 @@ function database() {
       case 'card_ai_content': { const t = of(tr, a).filter((r) => r.source === 'ai_fallback'), x = of(ex, a).filter((r) => r.source === 'ai_fallback');
         return { rows: [{ translations: t.map((r) => ({ ...r })), examples: x.map((r) => ({ ...r, example_highlights: r.enrichment_evidence?.example_highlights ?? null })) }],
           meta: { translations: Object.fromEntries(t.map((r) => [r.id, r.updated_at])), examples: Object.fromEntries(x.map((r) => [r.id, { updated_at: r.updated_at, enrichment_evidence: r.enrichment_evidence }])) } }; }
-      case 'card_translation_basis': { const card = a.lexeme_id; const rows = tr.filter((r) => r.lexeme_id === card || r.card === card);
+      case 'card_translation_basis': { const card = a.lexeme_id; const all = tr.filter((r) => r.lexeme_id === card || r.card === card);
+        const uk = all.filter((r) => r.language_code === 'uk'), b = bindings[card === uuid(22) ? CARD.expression : card];
+        const rows = all.filter((r) => !(r.language_code === 'en' && r.source === 'lexin' && !uk.some((x) => x.source === 'lexin') &&
+          ((b && !b.accepted.includes(String(r.source_entry_id ?? 5))) || uk.some((x) => x.enrichment_evidence?.review?.retained_language_conflict?.entry_id === String(r.source_entry_id ?? 5)))));
         return { rows: ['uk', 'en'].flatMap((lang) => { const r = rows.filter((x) => x.language_code === lang).sort((p, q) => Number(p.source !== 'lexin') - Number(q.source !== 'lexin') || p.translation_rank - q.translation_rank)[0];
-          return r ? [{ language_code: lang, translation_id: r.id, value: r.translation, source: r.source, entry_id: r.source === 'lexin' ? '5' : null, sense_ref: r.enrichment_evidence?.sense_ref ?? null }] : []; }) }; }
+          return r ? [{ language_code: lang, translation_id: r.id, value: r.translation, source: r.source, entry_id: r.source === 'lexin' ? String(r.source_entry_id ?? 5) : null, sense_ref: r.enrichment_evidence?.sense_ref ?? null }] : []; }) }; }
       default: return { rows: [] };
     }
   };
@@ -153,6 +162,8 @@ function database() {
       case 'd10_ai_review_refused_translations_v1': return ok(verdictRows.filter((x) => x.entity_id === a.p_entity_id && x.context_sha === a.p_context_sha && x.refusal_code === 'AI_POS_SENSE_REVIEW_REJECTED')
         .map((x) => ({ id: x.id, path: x.path, refusal_code: x.refusal_code, translation_ua: x.proposal.translation_ua, translation_en: x.proposal.translation_en, sense_refs: x.proposal.sense_refs ?? [], review_evidence: x.review_evidence })));
       case 'd10_naob_basis_identity_v1': return ok({});
+      case 'd10_lexin_english_binding_get_v1': return ok(bindings[a.p_entity_id] ?? null);
+      case 'd10_lexin_english_binding_put_v1': log.push('BIND'); bindings[a.p_entity_id] = jsonb(a.p_binding); return ok(null);
       case 'd10_retire_refused_ai_content_guarded_v1': log.push('RETIRE'); return ok({ ok: true });
       default: return ok(null);
     }
@@ -166,7 +177,7 @@ function database() {
       maybeSingle: async () => ({ data: table === 'lexeme_processing_jobs' ? { created_at: '2026-01-01T00:00:00Z' } : table === 'expression_catalog' ? { lexeme_id: uuid(22) } : null, error: null }),
       then: (res: any) => { const found = rows(); if (patch) for (const x of found) Object.assign(x, jsonb(patch)); res({ data: found.map((x) => ({ ...x })), error: null }); } };
     return b; };
-  return { tr, ex, verdictRows, log, words, client: { from, rpc } as any, uuid, replace,
+  return { tr, ex, verdictRows, bindings, log, words, client: { from, rpc } as any, uuid, replace,
     set failPublish(m: string | null) { failPublish = m; }, set basis(v: string) { basis = v; } };
 }
 type DB = ReturnType<typeof database>;
@@ -175,7 +186,7 @@ const candidate = (kind: string, id = CARD[kind], lemma = kind === 'lexeme' ? 'u
   pos: kind === 'lexeme' ? 'verb' : 'expression', verificationStatus: 'authoritative', verificationEvidence: evidence('77'), revalidateAi: true, diagnoseOnly: false, displayForm: lemma, usageContext: null });
 async function step(db: DB, kind: string, react: (c: Call) => Response | Promise<Response>, cards: any[] = [candidate(kind)]) {
   modelCalls = []; db.log.length = 0;
-  model = async (c, body) => { lastOpenAi = !!body.input; return react(c); };
+  model = async (c, body) => { lastOpenAi = !!body.input; if (c.stage === 'lexin_entry_match') { modelCalls.pop(); return matched(body); } return react(c); };
   try {
     const r = await W.processCandidatesBatch(db.client, cards, false, JOB, Date.now());
     const review = modelCalls.filter((c) => c.kind === 'review'), generation = modelCalls.filter((c) => c.kind === 'generation');
@@ -521,5 +532,48 @@ for (const kind of ['lexeme', 'expression'] as const) {
     const r = await step(db, kind, (c) => c.kind === 'review' && c.refs.some((x) => !sees(x)) ? new Response('busy', { status: 503 })
       : c.kind === 'review' ? reply(c, spoiled(c, false, true)) : reply(c, proposals(c)));
     assert.equal(r.generation, 0, say(r.calls)); assert.equal(say(db.tr), before); assert.ok(aiErrors(r).length === 1 && /AI_REVIEW_DEFERRED: error/.test(aiErrors(r)[0]), say(r.errors));
+  });
+}
+
+// ---------------------------------------------------------------- C-1216-05: stevne - the Lexin entry of the selected sense is chosen, its translation is ready
+for (const kind of ['lexeme', 'expression'] as const) {
+  const test = (name: string, run: () => Promise<void>) => plainTest(name, async () => { ownExplanation = true; lexinGloss = { 17491: 'gå til rettssak mot; kall inn som vitne', 31079: 'seile eller gå framover' }; matchCalls = 0;
+    entryMatch = (e) => e.entry_id === '31079' ? 'same' : 'other';
+    try { await run(); } finally { ownExplanation = false; lexinGloss = { 5: 'samme bruk som i artikkelen' }; entryMatch = () => 'same'; } });
+  const lexin = (db: DB, translation: string, source_entry_id: number) => db.tr.push({ id: uuid(source_entry_id), [kind === 'lexeme' ? 'lexeme_id' : 'expression_id']: CARD[kind], card: kind === 'lexeme' ? CARD[kind] : uuid(22), language_code: 'en', translation,
+    source_entry_id, translation_type: kind === 'lexeme' ? 'primary' : 'expression_primary', translation_rank: 1, source: 'lexin', enrichment_evidence: null });
+  const nextJob = (db: DB) => { for (const t of [...db.tr, ...db.ex]) for (const k of ['job_publication', 'g7_publication']) if (t.enrichment_evidence?.[k]) t.enrichment_evidence[k].job_id = uuid(901); db.verdictRows.length = 0; };
+  const both = () => { const db = database(); lexin(db, 'summons', 17491); lexin(db, 'head for', 31079); return db; };
+  test(`C-1216-05, ${kind}: of two ready Lexin translations the one of the selected sense is used, whatever their order`, async () => {
+    const db = both(); const seen: string[] = [];
+    const r = await queue(db, kind, (c) => { seen.push(JSON.stringify(c.refs)); return brain(() => ({}))(c); });
+    assert.equal(r.end, 'done', say(r)); assert.deepEqual(db.bindings[CARD[kind]].accepted, ['31079']); assert.equal(matchCalls, 1);
+    assert.ok(seen.every((x) => !x.includes('summons')), 'the other entry reaches neither the generator nor a reviewer: ' + say(seen)); assert.ok(seen.some((x) => x.includes('head for')));
+    assert.ok(seen.every((x) => !/rettssak|seile eller/.test(x)), 'the Lexin explanations are only the key of the choice');
+    assert.ok(/rettssak/.test(matchInput) && !/summons|head for|новий/.test(matchInput), 'Norwegian against Norwegian only');
+    assert.deepEqual(shown(db, 'en').sort(), ['lexin:head for', 'lexin:summons'], 'the rows stay'); assert.ok(shown(db, 'uk').length === 1);
+    nextJob(db); const audit = await step(db, kind, brain(() => ({}))); assert.equal(audit.review, 1, 'fixture: the next audit reviews again ' + say(audit.calls)); assert.equal(matchCalls, 1, 'the same explanations are not paid for again');
+  });
+  test(`C-1216-05, ${kind}: no entry is proven -> the Ukrainian is checked and published alone, no AI English, in one job without a second payment`, async () => {
+    for (const verdict of ['other', 'unclear']) { entryMatch = () => verdict; const db = both(); const seen: string[] = [];
+      const r = await queue(db, kind, (c) => { seen.push(JSON.stringify(c.refs)); return brain(() => ({}))(c); });
+      assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:новий переклад']); assert.ok(!db.tr.some((t) => t.language_code === 'en' && t.source === 'ai_fallback'));
+      assert.deepEqual(db.bindings[CARD[kind]].accepted, []); assert.ok(seen.every((x) => !/summons|head for/.test(x)), say(seen));
+      const again = await step(db, kind, brain(() => ({ uk: false }))); assert.equal(again.translationReviews + again.generation, 0, say(again.calls)); }
+  });
+  test(`C-1216-05, ${kind}: the earlier Ukrainian is kept when no English is proven`, async () => {
+    entryMatch = () => 'other'; const db = await oldContent(kind, ['uk'], true); for (const t of db.tr) if (t.source === 'lexin') Object.assign(t, { source_entry_id: 17491, translation: 'summons' });
+    for (const k of Object.keys(db.bindings)) delete db.bindings[k]; const before = shown(db, 'uk');
+    const r = await step(db, kind, brain(() => ({}))); assert.equal(r.errors.length, 0, say(r.errors)); assert.deepEqual([r.review, r.generation], [1, 0], say(r.calls)); assert.deepEqual(shown(db, 'uk'), before); assert.ok(!r.log.includes('RETIRE'));
+  });
+  test(`C-1216-05, ${kind}: an entry without any explanation is not proven and costs no call; a changed explanation is judged again`, async () => {
+    lexinGloss = {}; const db = both(); await queue(db, kind, brain(() => ({}))); assert.equal(matchCalls, 0); assert.deepEqual(db.bindings[CARD[kind]].accepted, []);
+    nextJob(db); lexinGloss = { 31079: 'seile eller gå framover' }; await step(db, kind, brain(() => ({})), [{ ...candidate(kind) }]); assert.equal(matchCalls, 1); assert.deepEqual(db.bindings[CARD[kind]].accepted, ['31079']);
+  });
+  test(`C-1216-05, ${kind}: the matching fails or answers incompletely -> the card waits, nothing is generated, retired or hidden`, async () => {
+    for (const bad of [() => new Response('busy', { status: 503 }), () => openAi([])]) { const db = await oldContent(kind, ['uk'], true); for (const k of Object.keys(db.bindings)) delete db.bindings[k]; for (const t of db.tr) if (t.source === 'lexin') t.source_entry_id = 5;
+      lexinGloss = { 5: 'noe nytt' }; const before = say(db.tr); const saved = (globalThis as any).fetch; (globalThis as any).fetch = async (u: any, i: any) => /lexin_entry_match/.test(String(i?.body)) ? bad() : saved(u, i);
+      try { const r = await step(db, kind, brain(() => ({}))); assert.equal(r.review + r.generation, 0, say(r.calls)); assert.ok(/AI_REVIEW_DEFERRED: error/.test(aiErrors(r)[0] ?? ''), say(r.errors)); assert.equal(isResidueRetryable(200, aiErrors(r)), true); assert.equal(say(db.tr), before); assert.deepEqual(db.bindings, {}); }
+      finally { (globalThis as any).fetch = saved; } }
   });
 }

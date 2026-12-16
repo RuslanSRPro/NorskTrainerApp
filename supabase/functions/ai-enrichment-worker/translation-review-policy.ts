@@ -1,4 +1,18 @@
 import { sameJson } from '../_shared/canonical-json.ts';
+// C-1216-05 (decided 16.12.2026): the translation of a NAOB / Ordbøkene sense is a short natural equivalent, the explanation
+// stays the explanation. The rule of 14.12 (1e67c35) asked for every feature of the gloss: «домінувати на ринку» was refused
+// and the gloss itself was translated instead (beherske markedet). One text for the generators and the reviewers.
+export const SHORT_EQUIVALENT_RULE = `SHORT EQUIVALENT: a translation is what a bilingual dictionary prints as the equivalent: short, natural, usable
+in a sentence in place of the Norwegian unit. It is not a translation of the explanation. An explanation also says how, why, by
+what means or with what typical result; the equivalent MAY leave such detail out (kaste inn håndkleet: «здатися», not
+«припинити боротьбу, бо перемогти неможливо»).
+It must keep every feature that DISTINGUISHES the sense: one without which the equivalent would rather name another sense of the
+same headword, a neighbouring meaning or the opposite. Leaving out such a feature is an error: name the feature and the meaning
+the equivalent then has instead. Leaving out a detail that only explains is NOT an error and is never a reason to refuse.
+It must not add anything: an action, posture, participant, cause, result or limitation the sense does not have is an error, also
+when the example sentence contains it.
+An equivalent that retells the explanation (joins several of its features or alternatives, reads like a definition) is an error of
+form: refuse it and say what short equivalent is expected. A short clarification in parentheses is fine where the card needs it.`;
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.
 uk_scope_supported and en_scope_supported: when own definitions are supplied (including definitions inside source records),
@@ -8,6 +22,9 @@ use a reliably known ordinary meaning of the exact lemma and requested part of s
 are not a failed scope check. Do not demand a dictionary quotation on this path. If no reliable meaning is known,
 reject that meaning honestly. Whole-unit usage-only evidence remains limited to the supplied exact contexts.
 Reject an added subtype, participant, cause, result, intensity or restriction unsupported by the applicable basis.
+${SHORT_EQUIVALENT_RULE}
+A lost distinguishing feature or an addition fails uk_scope_supported / en_scope_supported; a retold explanation fails
+uk_well_formed (English: en_scope_supported).
 A conventional equivalent may use different grammar, but it must not replace a general category with one specific member.
 The proposed other-language translation, example and previous AI notes do not establish the source meaning.
 uk_well_formed: the requested Ukrainian equivalent is idiomatic, grammatical and usable as a learner-dictionary entry.
@@ -15,7 +32,7 @@ Check Ukrainian independently of how understandable the English is. Reject an un
 For single words use the correct citation form; for expressions, an idiomatic phrase or complete speech act is valid.
 An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 same_selected_sense: the requested Ukrainian/English equivalents and any retained other-language equivalent refer to the
-same chosen sense, with the same semantic scope and participants. Natural synonymous wording is allowed.
+same chosen sense, with the same participants; one of them leaving out an explanatory detail is no difference of sense. Natural synonymous wording is allowed.
 Set criteria for unrequested translations to true. If only one language is available, same_selected_sense is true.
 Do not use a bad example or a highlight issue to reject an independently correct translation.
 quality_reason names every failed criterion and the concrete unsupported detail, grammatical issue or sense conflict.
@@ -61,7 +78,7 @@ export function translationQualityResult(input: { missing?: unknown }, verdict: 
 export const TRANSLATION_PAIRS_RULE = `translation_pairs: one entry per requested translation index i (0 = the first).
 index = i; sense_ref = answer.sense_refs[i] (or answer.sense_ref for i = 0), "" when the answer names no sense.
 Judge pair i ONLY against its own named sense (without a named sense: the selected basis):
-uk_supported - translation_ua[i] renders that sense with the same scope; uk_well_formed - translation_ua[i] is idiomatic,
+uk_supported - translation_ua[i] is an equivalent of that sense (SHORT EQUIVALENT rule: nothing added, no distinguishing feature lost); uk_well_formed - translation_ua[i] is idiomatic,
 grammatical Ukrainian usable as a learner-dictionary entry (judge it independently of the English);
 en_supported - translation_en[i] renders that sense; same_sense - translation_ua[i] and translation_en[i] are the same sense.
 A second pair must render a DIFFERENT standard sense: a repetition or shade of the first pair's meaning fails its own sense.

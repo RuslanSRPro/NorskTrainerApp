@@ -1,0 +1,69 @@
+// D10 28.10.2026: synonym verifier, pure parts (prompt, schema, parsing).
+//   node --experimental-strip-types --test supabase/functions/tests/d10-synonym-verifier/synonym_verifier_core_test.mts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPrompt, pairInput, parseDecisions, responseSchema, geminiText, DECISIONS } from '../../synonym-verifier/verifier-core.ts';
+
+const pair = (lemma: string, target: string, defs: unknown) => ({
+  id: 'p-' + target, lease_token: 't', snapshot_hash: 'h',
+  snapshot: { source: { lemma, part_of_speech: 'verb', definition_nb: 'iverksette; realisere', translations: { uk: 'впроваджувати' } },
+    target: { lemma: target, part_of_speech: 'verb', definitions_nb: defs, translations: { uk: ['впроваджувати'], en: 'implement' } } },
+});
+
+test('pair input: compact, lists normalised, refs by position', () => {
+  const x = pairInput(pair('sette i verk', 'iverksette', ['sette i gang;  realisere', '', null]) as any, 3);
+  assert.equal(x.ref, 3);
+  assert.deepEqual(x.target.definitions, ['sette i gang; realisere']);
+  assert.deepEqual(x.target.translations, { uk: ['впроваджувати'], en: ['implement'] });
+  assert.deepEqual(x.source.translations, { uk: ['впроваджувати'] });
+});
+test('prompt holds every item and all decisions', () => {
+  const p = buildPrompt([pair('sette i verk', 'iverksette', []), pair('sette i verk', 'realisere', [])] as any);
+  assert.match(p, /"ref":0/); assert.match(p, /"ref":1/);
+  for (const d of DECISIONS) assert.ok(p.includes(d), d);
+});
+test('schema: array of objects, decision enum', () => {
+  const s: any = responseSchema();
+  assert.equal(s.type, 'ARRAY');
+  assert.deepEqual(s.items.properties.decision.enum, [...DECISIONS]);
+});
+test('parse: valid rows by ref, clamps confidence, example only for synonyms', () => {
+  const m = parseDecisions(JSON.stringify([
+    { ref: 0, decision: 'verified_synonym', confidence: 1.4, reason: 'same', example_nb: 'Vi iverksetter planen.' },
+    { ref: 1, decision: 'related', confidence: -1, reason: 'broader', example_nb: 'Skal bort.' },
+  ]), 2);
+  assert.equal(m.get(0)?.confidence, 1);
+  assert.equal(m.get(0)?.example_nb, 'Vi iverksetter planen.');
+  assert.equal(m.get(1)?.confidence, 0);
+  assert.equal(m.get(1)?.example_nb, null);
+});
+test('parse: unknown ref, duplicate, invalid decision and broken JSON are dropped', () => {
+  const m = parseDecisions(JSON.stringify([
+    { ref: 5, decision: 'related', confidence: 0.5, reason: '' },
+    { ref: 0, decision: 'maybe', confidence: 0.5, reason: '' },
+    { ref: 1, decision: 'rejected', confidence: 0.8, reason: 'other sense' },
+    { ref: 1, decision: 'verified_synonym', confidence: 0.9, reason: 'dup' },
+  ]), 2);
+  assert.deepEqual([...m.keys()], [1]);
+  assert.equal(m.get(1)?.decision, 'rejected');
+  assert.equal(parseDecisions('not json', 2).size, 0);
+  assert.equal(parseDecisions('{"ref":0}', 2).size, 0);
+});
+test('parse: code fence around the JSON is accepted', () => {
+  assert.equal(parseDecisions('```json\n[{"ref":0,"decision":"near_synonym","confidence":0.6,"reason":"x","example_nb":null}]\n```', 1).size, 1);
+});
+test('gemini text: joins parts, empty on missing', () => {
+  assert.equal(geminiText({ candidates: [{ content: { parts: [{ text: '[' }, { text: ']' }] } }] }), '[]');
+  assert.equal(geminiText({}), '');
+});
+
+// D10 29.10.2026 (v2): rules and worked examples are in the prompt
+import { VERIFIER_VERSION } from '../../synonym-verifier/verifier-core.ts';
+test('v2: version and the three rules / examples', () => {
+  assert.equal(VERIFIER_VERSION, 'ai:synonym_pair_v2');
+  const p = buildPrompt([pair('se seg for', 'passe seg', ['være sømmelig'])] as any);
+  assert.match(p, /different meaning than the NAOB meaning, the answer is rejected/);
+  assert.match(p, /limited by a note in brackets/);
+  assert.match(p, /"passe seg" = be proper/);
+  assert.match(p, /contextual_synonym: the same action in that narrow use/);
+});

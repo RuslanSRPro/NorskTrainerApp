@@ -5,7 +5,7 @@ import { latestExpressionCheck } from './expression-source-check.ts';
 import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview, highlightScopeEvidence } from './example-target.ts';
 // C-1207-06 (A): a write uses only the translation pairs the review accepted
-import { acceptedTranslations } from './translation-review-policy.ts';
+import { acceptedTranslations, SHORT_EQUIVALENT_RULE } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
 import { naobArticlePage, naobSearchPage, lexinAnswer, lexinValue } from './source-page-recognition.ts';   // C-1207-19 stage B fix
@@ -27,6 +27,7 @@ import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsa
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
 import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
+import { bindingKey, bindingOf, compareEntries, lexinEntriesOf, selectedSense, verdictsByCode, type BindingQuestion, type EntryVerdict } from './lexin-entry-binding.ts';   // C-1216-05
 import { blindEvidence, blindInput, conflictOfReview, englishForExample, RETAINED_ENGLISH_CONSTRAINT, RETAINED_PAIR_CONSTRAINT, withoutConflictingEnglish } from './retained-english.ts';   // C-1216-02 (R-EN)
 // C-1215-02: one memory of verdicts per job for words and expressions; technical failures are never verdicts
 import { jobPublicationOf, withJobPublication, publishedInJob, exampleVerdictOf, technicalAiFailure } from './job-verdict.ts';
@@ -1449,6 +1450,7 @@ For Ukrainian translation:
 - Translate the selected main sense of the Norwegian own basis. English is a hint, never a replacement for that basis:
   "${input.existing_english_translation}"
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- ${SHORT_EQUIVALENT_RULE}
 - An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `
@@ -1457,6 +1459,7 @@ For Ukrainian translation:
 - No English meaning is available.
 - Translate from the selected own Norwegian basis; use the lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- ${SHORT_EQUIVALENT_RULE}
 - An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `;
@@ -1649,6 +1652,7 @@ For Ukrainian translation of each item:
 - A retained other-language translation in the context must express the same main sense. If they conflict, return an honest refusal rather than borrowing its sense - EXCEPT when only translation_ua is requested and the context has kept_english_translation: that English comes from a dictionary and may belong to ANOTHER sense. Then translate the main sense of the own basis, never choose the sense by that English and never refuse because of it.
 - Without a usable definition, use lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- ${SHORT_EQUIVALENT_RULE}
 - An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Each item has its own "max_variants" field — return AT MOST that many
   meanings for THAT item specifically, most common first. Different items
@@ -1758,7 +1762,7 @@ function maxVariantsForCandidate(candidate: { kind: EntityKind; selectedContext?
   if (candidate.kind !== 'lexeme' || !candidate.selectedContext) return maxVariantsFor(candidate.kind);
   try {
     const context = JSON.parse(candidate.selectedContext);
-    if (context.kept_english_translation || context.kept_ukrainian_translation) return 1;
+    if (context.kept_english_translation || context.kept_ukrainian_translation || context.one_translation_only) return 1;
     return secondTranslationPossible(context) ? 2 : maxVariantsFor(candidate.kind);
   }
   catch { throwIfSourceDeferred(); return maxVariantsFor(candidate.kind); }
@@ -1839,6 +1843,7 @@ type EntityCandidate = {
   diagnoseOnly?: boolean;
   // C-1207-08: the G7 review of this card was deferred (time budget / timeout / claimed): no generation in this call
   reviewDeferred?: boolean;
+  lexinEnglish?: { accepted: string[] };   // C-1216-05: the Lexin entries proven to be of the selected sense
 };
 
 function getOwnKeyColumn(candidate: EntityCandidate): 'lexeme_id' | 'expression_id' {
@@ -2733,6 +2738,7 @@ export async function processCandidatesBatch(
   const store = continuationStore((name, args) => supabase.rpc(name, args));
   const claimToken = crypto.randomUUID();
   const pending: PendingItem[] = [];
+  const prepared: PendingItem[] = [];
 
   for (const candidate of candidates) {
     candidate.jobId = jobId;
@@ -2805,10 +2811,9 @@ export async function processCandidatesBatch(
         });
         continue;
       }
-      await attachRetainedLanguage(supabase, candidate, requested);
       candidate.selectedContext = withUsageContext(candidate.selectedContext, candidate.usageContext);
       await withPreviousMainSense(supabase, candidate);
-      pending.push({ candidate, missing: requested, needsReview, existingEnglishTranslation });
+      prepared.push({ candidate, missing: requested, needsReview, existingEnglishTranslation });
     } catch (rowError) { throwIfSourceDeferred();
       errors.push({
         kind: candidate.kind,
@@ -2816,6 +2821,19 @@ export async function processCandidatesBatch(
         lemma: candidate.lemma,
         error: safeStringify(rowError),
       });
+    }
+  }
+
+  // C-1216-05: first which Lexin entries belong to the selected sense (one call for the batch), then the English the card shows
+  await bindLexinEnglish(supabase, prepared, errors);
+  for (const p of prepared) {
+    if (p.candidate.reviewDeferred) continue;
+    try {
+      await attachRetainedLanguage(supabase, p.candidate, p.missing);
+      p.existingEnglishTranslation = englishHintOf(p.candidate, p.existingEnglishTranslation);
+      pending.push(p);
+    } catch (rowError) { throwIfSourceDeferred();
+      errors.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma, error: safeStringify(rowError) });
     }
   }
 
@@ -3548,7 +3566,8 @@ export async function reviewExistingTranslations(
       let source: any = null;
       try { source = JSON.parse(c.selectedContext); } catch { throwIfSourceDeferred(); }
       const single = translationFields.length === 1;
-      if (single && !String(source[translationFields[0] === 'translation_ua'
+      // C-1216-05: no Lexin entry is proven to be of this sense - the Ukrainian is judged alone
+      if (single && source.one_translation_only !== true && !String(source[translationFields[0] === 'translation_ua'
           ? 'kept_english_translation' : 'kept_ukrainian_translation'] ?? '').trim()) {
         throw new Error('RETAINED_LANGUAGE_READ_FAILED: the displayed partner translation could not be established');
       }
@@ -3932,6 +3951,57 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
 // translation. A dictionary translation is never replaced because of an example.
 // C-1201-01: use the displayed main translation of the other language, not an arbitrary Lexin row.
 // Applies to both the batch pipeline and the single-card endpoint; no source rows are overwritten.
+// C-1216-05: a Ukrainian is asked for and the English comes from Lexin: the entries of that English are matched to the selected
+// sense and the decision is kept for the card BEFORE anything reads the translation the card shows (one rule for the card, the
+// review and the example). A kept decision about the same explanations is used again. A failed call is no verdict: the item waits.
+async function bindLexinEnglish(supabase: ReturnType<typeof createEnrichmentClient>,
+  items: Array<{ candidate: EntityCandidate; missing: string[] }>, errors: Record<string, unknown>[]): Promise<void> {
+  const open: Array<{ c: EntityCandidate; key: string; q: BindingQuestion; known: Map<string, EntryVerdict> }> = [];
+  const defer = (c: EntityCandidate, e: unknown) => { c.reviewDeferred = true;
+    errors.push(deferredItemError(c, deferredDecision('error', `the Lexin entries could not be matched: ${safeStringify(e).slice(0, 200)}`))); };
+  const keep = async (c: EntityCandidate, key: string, q: BindingQuestion, verdicts: Map<string, EntryVerdict>) => {
+    const b = bindingOf(key, q.sense, verdicts);
+    const { error } = await supabase.rpc('d10_lexin_english_binding_put_v1', { p_entity_id: c.id, p_is_expression: c.kind === 'expression',
+      p_binding: { ...b, job_id: c.jobId ?? null } });
+    if (error) throw new Error(`LEXIN_BINDING_WRITE_FAILED: ${error.message}`);
+    c.lexinEnglish = { accepted: b.accepted };
+  };
+  for (const [ref, p] of items.entries()) {
+    const c = p.candidate;
+    if (c.diagnoseOnly || !c.selectedContext || !p.missing.includes('translation_ua') || p.missing.includes('translation_en')) continue;
+    try {
+      const { data, error } = await supabase.from('entity_translations').select('language_code, translation, source, source_entry_id, translation_type, expression_id, enrichment_evidence')
+        .or(buildEntityOrFilter(c)).in('translation_type', ['primary', 'expression_primary']);
+      if (error) throw new Error(`LEXIN_BINDING_READ_FAILED: ${error.message}`);
+      const rows = (data ?? []) as any[];
+      const english = rows.filter((r) => r.language_code === 'en' && String(r.source).toLowerCase() === 'lexin');
+      const entries = lexinEntriesOf(english, c.verificationEvidence);
+      const sense = selectedSense(c.selectedContext);
+      if (!entries.length || !sense || english.length !== rows.filter((r) => r.language_code === 'en' && String(r.source).toLowerCase() !== AI_SOURCE).length) continue;
+      const key = await bindingKey(sense, entries);
+      const { data: kept, error: keptError } = await supabase.rpc('d10_lexin_english_binding_get_v1', { p_entity_id: c.id });
+      if (keptError) throw new Error(`LEXIN_BINDING_READ_FAILED: ${keptError.message}`);
+      const known = verdictsByCode(sense, entries, rows.filter((r) => r.language_code === 'uk').map((r) => r.enrichment_evidence?.review));
+      const refusedNow = [...known].some(([id, v]) => v.by === 'pair_review' && (kept as any)?.verdicts?.[id]?.verdict === 'same');
+      if ((kept as any)?.basis_key === key && !refusedNow) { c.lexinEnglish = { accepted: ((kept as any).accepted ?? []).map(String) }; continue; }
+      const q = { ref, lemma: c.lemma, pos: c.pos, sense, entries: entries.filter((e) => !known.has(e.entry_id)) };
+      if (q.entries.length) open.push({ c, key, q, known }); else await keep(c, key, q, known);
+    } catch (e) { throwIfSourceDeferred(); defer(c, e); }
+  }
+  if (!open.length) return;
+  let found: Map<number, Map<string, EntryVerdict>>;
+  try { found = await compareEntries(open.map((x) => x.q)); }
+  catch (e) { throwIfSourceDeferred(); for (const x of open) defer(x.c, e); return; }
+  for (const x of open) {
+    try { await keep(x.c, x.key, x.q, new Map([...x.known, ...found.get(x.q.ref)!])); } catch (e) { throwIfSourceDeferred(); defer(x.c, e); }
+  }
+}
+// the English the generator gets as a hint: the one of a proven entry, never the first Lexin row
+function englishHintOf(c: EntityCandidate, raw: string | null): string | null {
+  if (!c.lexinEnglish || !c.selectedContext) return raw;
+  try { return JSON.parse(c.selectedContext).kept_english_translation ?? null; } catch { return null; }
+}
+
 async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate, missing: string[]): Promise<void> {
   if (!candidate.selectedContext) return;
@@ -3942,7 +4012,11 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
     ? (await cardReader(supabase, candidate)('card_translation_basis', { lexeme_id: candidate.id }, 'RETAINED_LANGUAGE_READ_FAILED')).rows
     : await currentTranslationBasis(supabase, candidate);
   const retained = (data ?? []).find((row: any) => row.language_code === (uk ? 'en' : 'uk'));
-  if (!retained?.value?.trim()) return;
+  if (!retained?.value?.trim()) {
+    // C-1216-05: the card has Lexin English, none of it of this sense: still one Ukrainian translation, with no partner
+    if (uk && candidate.lexinEnglish) candidate.selectedContext = JSON.stringify({ ...JSON.parse(candidate.selectedContext), one_translation_only: true });
+    return;
+  }
   const context = JSON.parse(candidate.selectedContext);
   context[uk ? 'kept_english_translation' : 'kept_ukrainian_translation'] = retained.value.trim();
   context.retained_language_basis = { language: retained.language_code, source: retained.source,
@@ -4366,9 +4440,13 @@ async function processSingleCandidate(
         needs_review_fields: needsReview.length > 0 ? needsReview : undefined };
     }
   }
-  await attachRetainedLanguage(supabase, candidate, missing);
-  await attachGenderRules(supabase, [{ candidate, missing }]);
   if (candidate.kind === 'expression') await loadExpressionContext(supabase, candidate);
+  const bindingErrors: Record<string, unknown>[] = [];
+  await bindLexinEnglish(supabase, [{ candidate, missing }], bindingErrors);   // C-1216-05
+  if (candidate.reviewDeferred) throw new Error(String(bindingErrors[0]?.error ?? 'LEXIN_BINDING_DEFERRED'));
+  await attachRetainedLanguage(supabase, candidate, missing);
+  existingEnglishTranslation = englishHintOf(candidate, existingEnglishTranslation);
+  await attachGenderRules(supabase, [{ candidate, missing }]);
   await attachExampleSourceContext(supabase, [{ candidate, missing }], (c) => (c as EntityCandidate).basisManifest ? cardReader(supabase, c as EntityCandidate) : null);
   // C-1123-35: the single-card path too - an example-only card gets its example for the card's own translation
   if (missing.includes('example') && !missing.includes('translation_ua') && candidate.selectedContext && !candidate.keptTranslation) {

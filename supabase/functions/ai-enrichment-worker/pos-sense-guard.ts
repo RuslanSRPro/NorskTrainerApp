@@ -684,6 +684,10 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
     if (Array.isArray(out[other]) && out[other].length === 1 && out[other][0] === kept.trim()) continue;
     out[other] = [kept.trim()]; notes.push('retained_language_used');
   }
+  // C-1216-05: no English is proven for this card: the generator's own English is not part of what is judged and kept
+  if (source.one_translation_only === true && !missing.includes('translation_en') && Array.isArray(out.translation_en) && out.translation_en.length) {
+    out.translation_en = []; notes.push('unrequested_english_dropped');
+  }
   const uk = Array.isArray(out.translation_ua) ? out.translation_ua : null;
   const en = Array.isArray(out.translation_en) ? out.translation_en : null;
   // A single supplied sense needs no model choice. Bind only an absent reference or
@@ -775,7 +779,7 @@ export function sourceSenseError(input: ReviewInput): string | null {
     if (field === 'translation_en' || field === 'translation_ua') {
       const list = input.answer?.[field];
       // C-1116-20 (G2): an expression with two or more own senses may get TWO translations, one per named sense
-      const max = source.kept_english_translation || source.kept_ukrainian_translation
+      const max = source.kept_english_translation || source.kept_ukrainian_translation || source.one_translation_only
         ? 1 : twoTranslationsAllowed(source, input.answer) ? 2 : 1;
       // C-1130 T-3 (30.11.2026): nothing returned for a requested language is the AI not giving a meaning, not a count
       // problem - its own code, so the problem list and the journal say what happened (frisk noun, 29.11)

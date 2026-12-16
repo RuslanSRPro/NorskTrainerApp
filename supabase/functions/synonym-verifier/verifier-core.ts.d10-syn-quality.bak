@@ -1,0 +1,198 @@
+// supabase/functions/synonym-verifier/verifier-core.ts
+// D10 28.10.2026 (agreed, stage B): pure parts of the synonym verifier
+// (prompt, response schema, answer parsing). No network, no database, so it
+// is tested in node (tests/d10-synonym-verifier/synonym_verifier_core_test.mts).
+// D10 29.10.2026 v3 (agreed): step by step - the model first names WHICH
+// definition of the target matches the NAOB meaning (or none), the kind of
+// case (pattern), then the decision. The code checks that these agree; every
+// answer goes to the decision log (synonym_verifier_log_v1). The model comes
+// from synonym_verifier_config_v1.model; the verifier version names it.
+
+export const PROMPT_VERSION = 'v3';
+export const verifierVersion = (model: string) => `ai:synonym_pair_v3:${model}`;
+// kept for older imports
+export const VERIFIER_VERSION = 'ai:synonym_pair_v3';
+
+export const DECISIONS = ['verified_synonym', 'contextual_synonym', 'near_synonym', 'related', 'rejected',
+  'needs_manual_review'] as const;
+export type Decision = typeof DECISIONS[number];
+
+// kinds of cases: the log is grouped by them; repeated kinds with one clear
+// outcome are candidates for rules without AI
+export const PATTERNS = [
+  'same_meaning',            // a target definition says the same as the NAOB meaning
+  'target_other_sense',      // the target card describes another sense / homograph
+  'narrow_context',          // NAOB limits the meaning (bracket note); fits only there
+  'broader_or_narrower',     // one meaning includes the other
+  'different_construction',  // same idea, other construction / valency / register
+  'reference_only',          // the target definitions only point elsewhere ("Se: ...")
+  'insufficient_data',       // definitions and translations do not allow a decision
+] as const;
+export type Pattern = typeof PATTERNS[number];
+
+export type PairSnapshot = {
+  source?: { lemma?: string | null; part_of_speech?: string | null; definition_nb?: string | null;
+    context_label?: string | null; translations?: Record<string, unknown> | null } | null;
+  target?: { lemma?: string | null; part_of_speech?: string | null; definitions_nb?: unknown;
+    translations?: Record<string, unknown> | null; article_id?: unknown; homograph_key?: string | null } | null;
+};
+export type LeasedPair = { id: string; lease_token: string; snapshot: PairSnapshot; snapshot_hash: string | null;
+  content_key?: string | null };
+export type PairDecision = {
+  decision: Decision; confidence: number; reason: string; example_nb: string | null;
+  matched_definition: number;            // index into the target definitions, -1 = none
+  pattern: Pattern;
+};
+export type FinalDecision = PairDecision & { final: Decision; guard: string | null; matched_text: string | null };
+
+const text = (v: unknown, max = 300): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const list = (v: unknown, max = 8): string[] =>
+  (Array.isArray(v) ? v : v == null ? [] : [v]).map((x) => text(x, 300)).filter(Boolean).slice(0, max);
+const translations = (t: Record<string, unknown> | null | undefined): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const lang of ['uk', 'en']) {
+    const values = list(t?.[lang], 4);
+    if (values.length) out[lang] = values;
+  }
+  return out;
+};
+
+export const targetDefinitions = (pair: LeasedPair): string[] => list(pair.snapshot?.target?.definitions_nb, 8);
+
+// One compact input object per pair; ref = position in the batch; the
+// target definitions are numbered (n) so the model can name the one that matches.
+export function pairInput(pair: LeasedPair, ref: number) {
+  const s = pair.snapshot?.source ?? {};
+  const t = pair.snapshot?.target ?? {};
+  return {
+    ref,
+    source: { text: text(s.lemma, 120), part_of_speech: text(s.part_of_speech, 30) || null,
+      naob_meaning: text(s.definition_nb, 300) || null, context: text(s.context_label, 80) || null,
+      translations: translations(s.translations) },
+    target: { text: text(t.lemma, 120), part_of_speech: text(t.part_of_speech, 30) || null,
+      definitions: targetDefinitions(pair).map((d, n) => ({ n, text: d })), translations: translations(t.translations) },
+  };
+}
+
+export function buildPrompt(pairs: LeasedPair[]): string {
+  const items = pairs.map((p, i) => pairInput(p, i));
+  return `
+You verify Norwegian Bokmål synonym candidates for a learner's dictionary.
+Each item has a SOURCE (word or fixed expression) with ONE meaning taken from the NAOB dictionary
+("naob_meaning" lists the words NAOB gives for this meaning; the target was taken from that list),
+and a TARGET dictionary card: part of speech, the numbered definitions of ONE Ordbøkene article and translations.
+
+Work in this order for every item:
+STEP 1 - matched_definition: read ALL target definitions. Give the number n of the definition that says the
+  same as (or most nearly the same as) the NAOB meaning. A definition matches if it expresses the same idea,
+  even with other words (e.g. "gjøre åpen" matches "åpne"). If no definition fits, give -1.
+  If the target has no definitions, give -1 and judge by the translations.
+STEP 2 - pattern, one of:
+  same_meaning (a definition says the same), target_other_sense (the target card describes another sense),
+  narrow_context (NAOB limits the meaning by a note in brackets: særlig ..., om ..., and the target fits there),
+  broader_or_narrower, different_construction, reference_only (definitions only point elsewhere, "Se: ..."),
+  insufficient_data.
+STEP 3 - decision:
+  verified_synonym: same meaning; can replace the source in ordinary sentences with this meaning.
+  contextual_synonym: can replace it only in some contexts / registers, or in the narrow use NAOB notes.
+  near_synonym: close but not interchangeable (nuance, strength, construction).
+  related: related (broader, narrower, result, part), not a synonym.
+  rejected: the target card's meaning does not fit the NAOB meaning (no definition matches).
+  needs_manual_review: the data is not enough.
+  The decision must agree with steps 1-2: a synonym decision needs a matching definition (or, without
+  definitions, matching translations); rejected means no definition matches.
+STEP 4 - confidence 0..1 for THIS decision (below 0.8 when data is thin or the overlap is partial);
+  reason: one short English sentence naming the matched definition (or why none matches);
+  example_nb: for verified_synonym or contextual_synonym one short natural Bokmål sentence with the TARGET
+  in this meaning, otherwise null.
+
+Worked examples (not part of the items):
+- SOURCE "se seg for", NAOB "ta seg i vare; passe seg"; TARGET "passe seg", definitions [0 "være sømmelig"]
+  -> matched_definition -1, target_other_sense, rejected ("passe seg" = be proper, not be careful).
+- SOURCE "slå ut", NAOB "sette ut av spill; gjøre kampudyktig"; TARGET "sette ut av spill",
+  definitions [0 "overrumple, distrahere", 1 "hindre i å fungere delta"] -> matched_definition 1, same_meaning,
+  verified_synonym (definition 1 matches although definition 0 does not).
+- SOURCE "slå av", NAOB "fyre av (særlig knallhette i eldre geværtype, ved slag med geværhanen)";
+  TARGET "fyre av", definitions [0 "skyte"] -> matched_definition 0, narrow_context, contextual_synonym.
+
+Return a JSON array with exactly one object per input item, same "ref".
+
+Items:
+${JSON.stringify(items)}
+`.trim();
+}
+
+export function responseSchema() {
+  return {
+    type: 'ARRAY',
+    items: {
+      type: 'OBJECT',
+      properties: {
+        ref: { type: 'INTEGER' },
+        matched_definition: { type: 'INTEGER' },
+        pattern: { type: 'STRING', enum: [...PATTERNS] },
+        decision: { type: 'STRING', enum: [...DECISIONS] },
+        confidence: { type: 'NUMBER' },
+        reason: { type: 'STRING' },
+        example_nb: { type: 'STRING', nullable: true },
+      },
+      required: ['ref', 'matched_definition', 'pattern', 'decision', 'confidence', 'reason', 'example_nb'],
+    },
+  };
+}
+
+// Model text -> decisions by ref. Unknown refs, duplicates and invalid
+// decisions are dropped (those pairs are released and tried again later).
+export function parseDecisions(raw: string, count: number): Map<number, PairDecision> {
+  const out = new Map<number, PairDecision>();
+  let data: unknown;
+  try {
+    const cleaned = String(raw ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    data = JSON.parse(cleaned);
+  } catch {
+    return out;
+  }
+  if (!Array.isArray(data)) return out;
+  for (const row of data as any[]) {
+    const ref = Number(row?.ref);
+    if (!Number.isInteger(ref) || ref < 0 || ref >= count || out.has(ref)) continue;
+    const decision = String(row?.decision ?? '') as Decision;
+    if (!DECISIONS.includes(decision)) continue;
+    let confidence = Number(row?.confidence);
+    if (!Number.isFinite(confidence)) confidence = 0;
+    confidence = Math.min(1, Math.max(0, confidence));
+    const pattern = (PATTERNS as readonly string[]).includes(String(row?.pattern)) ? row.pattern as Pattern : 'insufficient_data';
+    const matched = Number.isInteger(Number(row?.matched_definition)) ? Number(row.matched_definition) : -1;
+    const example = text(row?.example_nb, 300);
+    out.set(ref, {
+      decision, confidence, pattern, matched_definition: matched,
+      reason: text(row?.reason, 400),
+      example_nb: (decision === 'verified_synonym' || decision === 'contextual_synonym') && example ? example : null,
+    });
+  }
+  return out;
+}
+
+const SYNONYM_DECISIONS: Decision[] = ['verified_synonym', 'contextual_synonym', 'near_synonym'];
+
+// The code checks the model's own steps. A decision that contradicts them goes
+// to manual review (the model's answer stays in the log).
+export function applyGuards(d: PairDecision, definitions: string[]): FinalDecision {
+  const matched = d.matched_definition >= 0 && d.matched_definition < definitions.length ? d.matched_definition : -1;
+  const out: FinalDecision = { ...d, matched_definition: matched, final: d.decision, guard: null,
+    matched_text: matched >= 0 ? definitions[matched] : null };
+  if (d.matched_definition >= definitions.length) out.guard = 'matched_definition_out_of_range';
+  if (SYNONYM_DECISIONS.includes(d.decision) && definitions.length > 0 && matched < 0) {
+    out.final = 'needs_manual_review'; out.guard = 'synonym_without_matching_definition';
+  } else if (d.decision === 'rejected' && matched >= 0 && d.pattern === 'same_meaning') {
+    out.final = 'needs_manual_review'; out.guard = 'rejected_but_same_meaning';
+  } else if (SYNONYM_DECISIONS.includes(d.decision) && d.pattern === 'target_other_sense') {
+    out.final = 'needs_manual_review'; out.guard = 'synonym_but_other_sense';
+  }
+  return out;
+}
+
+export function geminiText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts) ? parts.map((p: any) => String(p?.text ?? '')).join('') : '';
+}

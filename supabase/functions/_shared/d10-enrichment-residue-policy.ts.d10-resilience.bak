@@ -1,0 +1,20 @@
+export type ResidueWorkerResult={status:number;data:unknown};
+
+export function isResidueRetryable(status:number,data:unknown):boolean {
+  const text=JSON.stringify(data??'').toLowerCase();
+  return status===0||status===429||(status>=500&&status<=599)||
+    /"status"\s*:\s*5\d\d/.test(text)||text.includes('timeout')||
+    text.includes('temporarily')||text.includes('unavailable')||
+    text.includes('high demand')||text.includes('wallclocktime')||
+    text.includes('worker_resource_limit')||text.includes('resource_exhausted')||
+    text.includes('quota')||text.includes('missing_in_batch_response')||
+    /"code"\s*:\s*429/.test(text);
+}
+
+export function residueRetryDelaySeconds(result:ResidueWorkerResult):number {
+  const data=result.data as Record<string,unknown>|null;
+  const supplied=Number(data?.retry_after_seconds??data?.retry_after);
+  if(Number.isFinite(supplied)&&supplied>0)return Math.min(Math.ceil(supplied),86400);
+  return result.status===429||/(?:\b429\b|resource_exhausted|quota)/i.test(JSON.stringify(result.data??''))
+    ?120:30;
+}

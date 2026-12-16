@@ -1,0 +1,123 @@
+// supabase/functions/synonym-verifier/verifier-core.ts
+// D10 28.10.2026 (agreed, stage B): pure parts of the synonym verifier
+// (prompt, response schema, answer parsing). No network, no database, so it
+// is tested in node (tests/synonym-verifier-core.test.mjs).
+
+export const VERIFIER_VERSION = 'ai:synonym_pair_v1';
+export const DECISIONS = ['verified_synonym', 'contextual_synonym', 'near_synonym', 'related', 'rejected',
+  'needs_manual_review'] as const;
+export type Decision = typeof DECISIONS[number];
+
+export type PairSnapshot = {
+  source?: { lemma?: string | null; part_of_speech?: string | null; definition_nb?: string | null;
+    context_label?: string | null; translations?: Record<string, unknown> | null } | null;
+  target?: { lemma?: string | null; part_of_speech?: string | null; definitions_nb?: unknown;
+    translations?: Record<string, unknown> | null; article_id?: unknown; homograph_key?: string | null } | null;
+};
+export type LeasedPair = { id: string; lease_token: string; snapshot: PairSnapshot; snapshot_hash: string | null };
+export type PairDecision = { decision: Decision; confidence: number; reason: string; example_nb: string | null };
+
+const text = (v: unknown, max = 300): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const list = (v: unknown, max = 8): string[] =>
+  (Array.isArray(v) ? v : v == null ? [] : [v]).map((x) => text(x, 300)).filter(Boolean).slice(0, max);
+const translations = (t: Record<string, unknown> | null | undefined): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const lang of ['uk', 'en']) {
+    const values = list(t?.[lang], 4);
+    if (values.length) out[lang] = values;
+  }
+  return out;
+};
+
+// One compact input object per pair; ref = position in the batch.
+export function pairInput(pair: LeasedPair, ref: number) {
+  const s = pair.snapshot?.source ?? {};
+  const t = pair.snapshot?.target ?? {};
+  return {
+    ref,
+    source: { text: text(s.lemma, 120), part_of_speech: text(s.part_of_speech, 30) || null,
+      naob_meaning: text(s.definition_nb, 300) || null, context: text(s.context_label, 80) || null,
+      translations: translations(s.translations) },
+    target: { text: text(t.lemma, 120), part_of_speech: text(t.part_of_speech, 30) || null,
+      definitions: list(t.definitions_nb, 8), translations: translations(t.translations) },
+  };
+}
+
+export function buildPrompt(pairs: LeasedPair[]): string {
+  const items = pairs.map((p, i) => pairInput(p, i));
+  return `
+You verify Norwegian Bokmål synonym candidates for a learner's dictionary.
+Each item has a SOURCE (word or fixed expression) with ONE meaning taken from the NAOB dictionary
+("naob_meaning" lists the words NAOB gives for this meaning; the target was taken from that list),
+and a TARGET dictionary card: its part of speech, the definitions of ONE Ordbøkene article
+and its translations. Decide how the TARGET (in the meaning described by ITS definitions/translations)
+relates to the SOURCE in the given NAOB meaning:
+- verified_synonym: the same meaning; the target can replace the source in ordinary sentences with this meaning.
+- contextual_synonym: can replace the source only in some contexts or registers of this meaning.
+- near_synonym: close in meaning but not interchangeable (other nuance, strength or construction).
+- related: semantically related (broader, narrower, result, part), not a synonym.
+- rejected: the target card describes another meaning (another homograph or sense) that does not fit.
+- needs_manual_review: the data is not enough to decide.
+Rules: judge only by the given data and your knowledge of Bokmål; do not invent other senses of the target;
+if the definitions are empty, judge by the translations and say so in the reason.
+confidence: 0..1. reason: one short sentence in English.
+example_nb: for verified_synonym or contextual_synonym one short natural Bokmål sentence using the TARGET
+in this meaning, otherwise null.
+Return a JSON array with exactly one object per input item, same "ref".
+
+Items:
+${JSON.stringify(items)}
+`.trim();
+}
+
+export function responseSchema() {
+  return {
+    type: 'ARRAY',
+    items: {
+      type: 'OBJECT',
+      properties: {
+        ref: { type: 'INTEGER' },
+        decision: { type: 'STRING', enum: [...DECISIONS] },
+        confidence: { type: 'NUMBER' },
+        reason: { type: 'STRING' },
+        example_nb: { type: 'STRING', nullable: true },
+      },
+      required: ['ref', 'decision', 'confidence', 'reason', 'example_nb'],
+    },
+  };
+}
+
+// Model text -> decisions by ref. Unknown refs, duplicates and invalid
+// decisions are dropped (those pairs are released and tried again later).
+export function parseDecisions(raw: string, count: number): Map<number, PairDecision> {
+  const out = new Map<number, PairDecision>();
+  let data: unknown;
+  try {
+    const cleaned = String(raw ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    data = JSON.parse(cleaned);
+  } catch {
+    return out;
+  }
+  if (!Array.isArray(data)) return out;
+  for (const row of data as any[]) {
+    const ref = Number(row?.ref);
+    if (!Number.isInteger(ref) || ref < 0 || ref >= count || out.has(ref)) continue;
+    const decision = String(row?.decision ?? '') as Decision;
+    if (!DECISIONS.includes(decision)) continue;
+    let confidence = Number(row?.confidence);
+    if (!Number.isFinite(confidence)) confidence = 0;
+    confidence = Math.min(1, Math.max(0, confidence));
+    const example = text(row?.example_nb, 300);
+    out.set(ref, {
+      decision, confidence,
+      reason: text(row?.reason, 400),
+      example_nb: (decision === 'verified_synonym' || decision === 'contextual_synonym') && example ? example : null,
+    });
+  }
+  return out;
+}
+
+export function geminiText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts) ? parts.map((p: any) => String(p?.text ?? '')).join('') : '';
+}
