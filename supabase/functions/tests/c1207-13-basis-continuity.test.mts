@@ -88,7 +88,7 @@ test('content path: another wording, another label or another headword is not pr
   assert.equal(basisContinuity(before, ctx([gloss('fare_2', '58063553', TEXT)]), otherHead).reason, 'article_headword_differs');
 });
 
-test('several matching candidates -> not proven', () => {
+test('several matching candidates -> not proven, unless it is one node under two addresses (C-1216-01)', () => {
   const before = evidenceOf(old, undefined, '2026-11-20T10:00:00Z');
   const f = { ...facts1065, [currentFactKey('fare_3')]: { identity: verb(['58063553']), sha: 'w', native_anchors: ['58063553'] } };
   const today = ctx([gloss('fare_2', '58063553', TEXT), gloss('fare_3', '58063553', TEXT, 'x')]);
@@ -96,7 +96,11 @@ test('several matching candidates -> not proven', () => {
   assert.equal(basisContinuity(before, today, f).mode, 'content');
   const twice = JSON.stringify({ basis: 'expression', definitions: [TEXT], sources: [
     { provider: 'NAOB', slug: 'fare_2', anchor_id: '58063553' }, { provider: 'NAOB', slug: 'fare_3', anchor_id: '58063553' }] });
-  assert.equal(basisContinuity(before, twice, f).reason, 'ambiguous_candidates');
+  // C-1216-01: one native node, one text, the same headword and part of speech under two addresses = one candidate ...
+  assert.equal((basisContinuity(before, twice, f) as any).evidence.same_node_addresses?.length, 2);
+  // ... without a complete identity of the second address it is not proven, as before
+  const unknown = { ...f, [currentFactKey('fare_3')]: { identity: { ...verb(['58063553']), pos_bases: [] }, sha: 'w', native_anchors: ['58063553'] } };
+  assert.equal(basisContinuity(before, twice, unknown).reason, 'ambiguous_candidates');
 });
 
 test('the same article, the selected sense gone while another stays -> lost (old kept, not confirmed)', () => {

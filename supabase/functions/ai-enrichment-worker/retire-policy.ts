@@ -227,6 +227,17 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
       normalizeWord(a.headword) !== normalizeWord(b.headword)) ||
       (Array.isArray(a?.pos_bases) && a.pos_bases.length > 0 && Array.isArray(b?.pos_bases) && b.pos_bases.length > 0 && !posShared(a, b));
     let pool = verified;
+    // C-1216-01 (decided 16.12.2026; live pairs pels / pelsen #53332953, kurs_2 / kursen #57175742, igjennom /
+    // igjennom|gjennom_2 #52931607): one NAOB node published under two addresses is ONE candidate. All of it is needed: the
+    // same native node in both current publications (every record of `verified` has it), the same explanation, and
+    // complete, compatible article identities (headword and part of speech). The text alone never joins records; both
+    // addresses stay in the evidence. Records of one address are never joined here (two senses of one node).
+    const oneNode = (rs: BasisRecord[]): boolean => rs.length > 1 &&
+      new Set(rs.map((r) => String(r.address?.slug ?? ''))).size === rs.length &&
+      rs.every((r) => String(r.address?.anchor_id ?? '') === anchor && comparableExplanation(r.text) === comparableExplanation(rs[0].text) &&
+        complete(curOf(r).identity) && normalizeWord(curOf(r).identity.headword) === normalizeWord(curOf(rs[0]).identity.headword) &&
+        rs.every((x) => posShared(curOf(r).identity, curOf(x).identity)));
+    const addresses = (rs: BasisRecord[]) => (rs.length > 1 ? { same_node_addresses: rs.map((r) => ({ ...show(r), identity_sha: curOf(r).sha })) } : {});
     // C-1207-21: an identity "at the approval" that does not contain the approved node is not the snapshot the review saw
     // (a re-fetch of the same snapshot moved its time forward and an older snapshot was taken - som et tent lys, lys_3):
     // it is no evidence at all - neither for article_conflict nor for the headword check of the content path
@@ -245,7 +256,8 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
       if (proven.length) {
         const pick = proven.length === 1 ? proven : proven.filter(same);
         const senses = new Set(pick.map((r) => r.sense));
-        if (pick.length && senses.size === 1) return keep('identity', { provider: 'NAOB', old, old_identity_sha: oldFact!.sha,
+        const joined = oneNode([...new Map(pick.map((r) => [r.sense, r])).values()]);
+        if (pick.length && (senses.size === 1 || joined)) return keep('identity', { ...(joined ? addresses([...new Map(pick.map((r) => [r.sense, r])).values()]) : {}), provider: 'NAOB', old, old_identity_sha: oldFact!.sha,
           today: { ...show(pick[0]), identity_sha: curOf(pick[0]).sha, identity_source: curOf(pick[0]).identity_source ?? 'recorded' },
           checks: ['headword', 'part_of_speech', 'node_in_both_identities', 'native_node'] });
         return lose('ambiguous_candidates', { old, today: proven.map(show) });
@@ -261,7 +273,7 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
     if (!pool.length) return lose('article_headword_differs', { old, today: verified.map((r) => ({ ...show(r), headword: curOf(r).identity?.headword ?? null })) });
     const matched = pool.filter(same);
     const matches = [...new Map(matched.map((r) => [r.sense, r])).values()];   // technical repeats of one record once
-    if (matches.length === 1) return keep('content', { provider: 'NAOB', old,
+    if (matches.length === 1 || oneNode(matches)) return keep('content', { provider: 'NAOB', old, ...addresses(matches),
       old_identity: oldIdWithoutNode ? 'not_the_approved_snapshot' : oldFact?.identity ? 'undetermined' : 'not_recorded',
       today: { ...show(matches[0]), identity_sha: curOf(matches[0]).sha, identity_source: curOf(matches[0]).identity_source ?? 'recorded' } });
     return matches.length > 1 ? lose('ambiguous_candidates', { old, today: matches.map(show) })

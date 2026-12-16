@@ -434,3 +434,11 @@ for (const kind of ['lexeme', 'expression'] as const) for (const asked of ['uk',
     assert.equal(r.end, 'done', say(r)); assert.ok(reviews <= 2, 'the pair with its example and the translation alone, once: ' + reviews);
   });
 }
+
+for (const kind of ['lexeme', 'expression'] as const) test(`C-1216-01, ${kind}: a Cyrillic "Norwegian" example is refused without a paid review of it, the card is finished`, async () => {
+  const db = database(); let k = 0; const paidFor: string[] = [];
+  const r = await queue(db, kind, (c) => { if (c.kind === 'review') for (const x of c.refs) if (x.missing.includes('example')) paidFor.push(String(x.answer.example_nb));
+    if (c.kind === 'generation') { k++; generated = () => k === 1 ? { example_nb: 'Економіка пішла не за планом.', example_highlights_nb: ['Економіка'] } : {}; } return brain(() => ({}))(c); });
+  generated = () => ({});
+  assert.equal(r.end, 'done', say(r)); assert.ok(paidFor.every((e) => !/\p{Script=Cyrillic}/u.test(e)), say(paidFor)); assert.equal(db.ex.length, 1); assert.ok(r.paid <= 5, say(r));
+});

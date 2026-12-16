@@ -129,7 +129,7 @@ import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } 
 import { QUALITY_VERSION, REVIEW_POLICY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
-  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, basisSenses,
+  blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, singleAddressedExplanation, basisSenses,
   noTranslationReturned } from './pos-sense-guard.ts';
 import { planKeptPairs, mainSenseRecord, selectOldPairs, singleReviewCandidate } from './main-sense-plan.ts';
 import { exampleNeed, cardSenseCheck, isVerdict, oldAiExamplePair, type ExampleNeed } from './card-example-need.ts';
@@ -3551,6 +3551,13 @@ export async function reviewExistingTranslations(
         translation_en: plan.en,
         ...(example ? { kept_example: true, example_nb: example.example_nb, example_translation_ua: example.example_translation_ua,
           example_highlights_nb: example.example_highlights_nb, example_highlights_uk: example.example_highlights_uk } : {}) } });
+      // C-1216-01: the card has ONE explanation with nothing to choose, the old row names a sense of the earlier shape of the
+      // same explanation («fra forstanden» + «tullete, forstyrret» -> one): the main old pair is judged by the review, not
+      // refused by code for the old address or for the second variant
+      if (c.kind === 'expression' && source && singleAddressedExplanation(source)) {
+        const x = eligible[eligible.length - 1];
+        x.answer = normalizeSenseAnswer(c.selectedContext, translationFields, x.answer);
+      }
     } catch (e) { throwIfSourceDeferred();
       c.reviewDeferred = true;
       errors.push(deferredItemError(c, deferredDecision('error', `G7 preparation failed: ${safeStringify(e)}`)));

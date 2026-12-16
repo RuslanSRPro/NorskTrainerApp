@@ -700,13 +700,6 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
   // the answer then goes to the ordinary review) ONLY when nothing can be chosen: exactly one own explanation, addressed
   // to one source (one NAOB node / Ordbøkene article / Lexin or Wiktionary entry), no senses offered, no
   // no_definition / unconfirmed / usage-only basis, one translation per language. Anything else: the refusal as before.
-  const unknownRefs = suppliedUnknownSenseRefs(source, out);
-  if (unknownRefs.length && singleAddressedExplanation(source) &&
-      (uk?.length ?? 0) <= 1 && (en?.length ?? 0) <= 1) {
-    out.ignored_sense_refs = unknownRefs;
-    delete out.sense_refs; delete out.sense_ref;
-    notes.push('unknown_sense_ref_dropped_single_explanation');
-  }
   const refs = answerSenseRefs(out);
   const many = (uk?.length ?? 0) > 1 || (en?.length ?? 0) > 1;
   if (many) {
@@ -718,6 +711,15 @@ export function normalizeSenseAnswer(context: string, missing: string[], answer:
       if (refs.length > 1) { out.sense_refs = refs.slice(0, 1); if (typeof out.sense_ref === 'string') out.sense_ref = refs[0]; }
       notes.push('second_translation_dropped');
     }
+  }
+  // C-1216-01: AFTER the second translation is dropped. Before, an answer with two variants kept its unknown reference, was
+  // cut to one variant and then refused for the reference (kunne styre sin begeistring x2, beherske seg, job c908cebb).
+  const unknownRefs = suppliedUnknownSenseRefs(source, out);
+  if (unknownRefs.length && singleAddressedExplanation(source) &&
+      (out.translation_ua?.length ?? 0) <= 1 && (out.translation_en?.length ?? 0) <= 1) {
+    out.ignored_sense_refs = unknownRefs;
+    delete out.sense_refs; delete out.sense_ref;
+    notes.push('unknown_sense_ref_dropped_single_explanation');
   }
   const hasTranslation = (Array.isArray(out.translation_ua) && out.translation_ua.length > 0) ||
     (Array.isArray(out.translation_en) && out.translation_en.length > 0);
@@ -791,6 +793,15 @@ export function sourceSenseError(input: ReviewInput): string | null {
         (typeof input.answer?.example_translation_ua !== 'string' || !input.answer.example_translation_ua.trim())) {
       return 'AI_REQUESTED_EXAMPLE_MISSING';
     }
+  }
+  // C-1216-01: an answer in the wrong alphabet is recognised by code, not by a paid review (job c908cebb / 8c226662:
+  // «dominate the market» as Ukrainian, «Екстесплетінг холде на гьоу овер стір.» as a Norwegian example)
+  // (Ukrainian: only a phrase without one Cyrillic letter - «HTML», «Windows» are right as they are)
+  const cyrillic = (v: unknown) => /\p{Script=Cyrillic}/u.test(String(v ?? ''));
+  if (input.missing.includes('translation_ua') && input.answer.translation_ua.some((x: string) => /\p{Ll}{2,}\s+\p{Ll}{2,}/u.test(x) && !cyrillic(x))) return 'AI_NO_TRANSLATION_RETURNED';
+  if (input.missing.includes('translation_en') && input.answer.translation_en.some(cyrillic)) return 'AI_NO_TRANSLATION_RETURNED';
+  if (input.missing.includes('example') && cyrillic(input.answer.example_nb)) {
+    return input.missing.length > 1 ? 'AI_EXAMPLE_REVIEW_REJECTED' : 'AI_REQUESTED_EXAMPLE_MISSING';
   }
   // C-1201-05: a word without its own explanation whose example reuses an expression of the article got the
   // expression's meaning (frisk noun <- på ny frisk); the prompts forbid it, this is the code check behind them

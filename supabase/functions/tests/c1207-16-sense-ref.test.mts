@@ -45,9 +45,10 @@ test('every other case keeps the refusal', () => {
     const out = normalizeSenseAnswer(JSON.stringify(ctx), M, a);
     assert.equal(out.ignored_sense_refs, undefined, name);
   }
-  // two translations named for one explanation: not dropped either
+  // C-1216-01: two translations named for ONE explanation: cut to the main one, then its unknown reference is dropped too
   const two = { ...answer, translation_ua: ['a', 'b'], translation_en: ['c', 'd'], sense_refs: ['x', 'y'] };
-  assert.equal(normalizeSenseAnswer(JSON.stringify(base), M, two).ignored_sense_refs, undefined);
+  const cut = normalizeSenseAnswer(JSON.stringify(base), M, two);
+  assert.deepEqual([cut.translation_ua, cut.translation_en, cut.ignored_sense_refs, cut.sense_refs], [['a'], ['c'], ['x'], undefined]);
   // the same source named twice (one node under two records) is still one address
   assert.equal(singleAddressedExplanation({ ...base, sources: [base.sources[0], { ...base.sources[0], via: 'reference' }] }), true);
 });
