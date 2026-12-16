@@ -33,7 +33,9 @@ test('single path: the final refusal throws the full entry; the HTTP catch retur
   assert.equal(/throw new Error\(\(decisions\.get\(0\)/.test(single), false, 'the old bare-code throw is gone');
   assert.ok(src.includes('...(err instanceof AiRefusalError ? { errors: [err.entry] } : {})'));
   // the batch path uses the same builder
-  assert.ok(src.includes("errors.push(refusalEntry(p.candidate, reviews.get(idx) ?? 'AI_IDENTITY_MISSING',"));
+  // C-1216-18: the batch refusal is one function; its verdict is the review of this very item
+  assert.ok(src.includes("errors.push(refusalEntry(p.candidate, verdict ?? 'AI_IDENTITY_MISSING',"));
+  assert.ok(src.includes('const rejection = reviews.get(idx);') && src.includes('await recordRefused(p, rejection, attempt + 1);'));
 });
 
 test('single path builders: requests as sent (provider, model, attempt) and an entry identical in shape to the batch one', () => {

@@ -1830,6 +1830,8 @@ type EntityCandidate = {
   retryReason?: string;
   // C-1206-07: every generation request of this card in this call, as sent (one per attempt)
   generationRequests?: GenerationRequestRecord[];
+  // C-1216-18: the job gives this item no further attempt after this call
+  finalAttempt?: boolean;
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
   g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string; updated_at?: string | null;
     translation_rank?: number | null }>; reason: string; code?: string; retoldOnly?: boolean };
@@ -2763,6 +2765,8 @@ export async function processCandidatesBatch(
     existingEnglishTranslation: string | null;
     acceptedExample?: ReturnType<typeof acceptedExampleFields>;
     acceptedExampleReleaseRetried?: boolean;
+    // C-1216-18: the last review verdict of a new proposal that waits for its second attempt (with its diagnostic)
+    refused?: { verdict: string; diagnostic: unknown };
   };
 
   // C-1123-13: start of this call, for the time budget of the in-call retry (see runChunk)
@@ -2773,6 +2777,56 @@ export async function processCandidatesBatch(
   const claimToken = crypto.randomUUID();
   const pending: PendingItem[] = [];
   const prepared: PendingItem[] = [];
+
+  // C-1216-18: the final refusal of an item - one place for the in-call second attempt and for the last attempt of the job.
+  async function recordRefused(p: PendingItem, verdict: string | null | undefined, generations: number): Promise<void> {
+    // C-1201-06/07 (decided 01.12.2026): an earlier AI translation / example is kept only when it passes today's
+    // review (G7 above). It is retired with a backup (never kept as "≈") when
+    //  - the AI refuses with a confirmation that the card has nothing to enrich (words: NO_OWN_MEANING_FOR_POS /
+    //    ONLY_OTHER_POS_KNOWN; expressions: NOT_A_FIXED_EXPRESSION)
+    //  (the card then has no AI content and is a final case; every later analysis processes it again in full).
+    // C-1216-13: the old content failed today's review AND the new generation failed too -> the old one stays, marked.
+    // C-1216-18: only while a translation is still refused: with the example alone left, the translation was accepted or
+    // replaced in this call and says nothing about the old one
+    const reason = retireReasonOf(p.candidate, verdict);
+    const translationOpen = p.missing.some((f) => f === 'translation_ua' || f === 'translation_en');
+    const retireReason = reason === G7_DOUBLE_REFUSAL && !translationOpen ? null : reason;
+    const keepMarked = retireReason === G7_DOUBLE_REFUSAL;
+    if (keepMarked) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
+    else if (retireReason) await retireRefusedAiContent(supabase, p.candidate, retireReason, errors);
+    processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
+      needs_review: true, needs_review_fields: p.missing,
+      ...(keepMarked ? { old_translation_unconfirmed: true } : retireReason ? { ai_content_retired: retireReason } : {}),
+      quality_version: QUALITY_VERSION, quality_reason: verdict ?? 'AI_IDENTITY_MISSING',
+      ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts: generations} : {}),
+      translations_written: 0, example_written: false });
+    // C-1116-04: for an expression the reviewer's reason and the rejected proposal were lost (only the code reached
+    // the job journal); they are kept in the error entry now, so the job shows WHY the new translation was refused
+    // C-1116-05: words too (their rejection mark keeps it as well, but the job journal shows it now)
+    const qd: any = p.candidate.qualityDiagnostic ?? null;
+    // C-1117-08: which unknown / unclassified Ordbokene label stood in the way of the main sense (problem list)
+    const labelBlock = labelBlockOf(p.candidate, verdict);
+    // C-1206-07b: one refusal entry for the batch and the single-card path (refusalEntry)
+    errors.push(refusalEntry(p.candidate, verdict ?? 'AI_IDENTITY_MISSING',
+      { labelBlock, approvedExample: p.acceptedExample ?? null }));
+    // D10 15.10.2026: rejected after the retry -> the word is marked
+    // "for review" (it does not stop the job; see migration 20261015150000).
+    if (p.candidate.kind === 'lexeme' && typeof verdict === 'string' && REVIEW_RETRY_REASONS.has(verdict)) {
+      const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
+        p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: verdict,
+        p_detail: { review: p.candidate.qualityDiagnostic ?? null, attempts: generations,
+          // C-1207-19 stage B: the history entry names the basis the refused proposal was reviewed on
+          basis_sha: p.candidate.basisSha ?? null,
+          // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
+          proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
+            example_nb: qd?.approved_proposal?.answer?.example_nb ?? null, example_uk: qd?.approved_proposal?.answer?.example_translation_ua ?? null },
+          ...(labelBlock ? { label_block: labelBlock } : {}),
+          // C-1206-07: the requests really sent to the generator
+          generation_requests: p.candidate.generationRequests ?? [] },
+      });
+      if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
+    }
+  }
 
   for (const candidate of candidates) {
     candidate.jobId = jobId;
@@ -3131,6 +3185,8 @@ export async function processCandidatesBatch(
         // gets ONE more generation (in one batch with the other rejected
         // words of this chunk) before it is recorded as rejected.
         const rejection = reviews.get(idx);
+        p.refused = typeof rejection === 'string' && typeof ai.lemma === 'string' && ai.lemma === p.candidate.lemma
+          ? { verdict: rejection, diagnostic: p.candidate.qualityDiagnostic } : undefined;
         // A later joint rejection releases the pair; at most one extra repair, never another loop.
         if(claimReleasedExampleRetry(p,attempt,releasedPairs.has(idx))) {
           p.candidate.qualityReview=undefined;
@@ -3200,48 +3256,7 @@ export async function processCandidatesBatch(
           retry.push(p);
           continue;
         }
-        // C-1201-06/07 (decided 01.12.2026): an earlier AI translation / example is kept only when it passes today's
-        // review (G7 above). It is retired with a backup (never kept as "≈") when
-        //  - the AI refuses with a confirmation that the card has nothing to enrich (words: NO_OWN_MEANING_FOR_POS /
-        //    ONLY_OTHER_POS_KNOWN; expressions: NOT_A_FIXED_EXPRESSION)
-        //  (the card then has no AI content and is a final case; every later analysis processes it again in full).
-        // C-1216-13: the old content failed today's review AND the new generation failed too -> the old one stays, marked.
-        const retireReason = retireReasonOf(p.candidate, reviews.get(idx));
-        const keepMarked = retireReason === G7_DOUBLE_REFUSAL;
-        if (keepMarked) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
-        else if (retireReason) await retireRefusedAiContent(supabase, p.candidate, retireReason, errors);
-        processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
-          needs_review: true, needs_review_fields: p.missing,
-          ...(keepMarked ? { old_translation_unconfirmed: true } : retireReason ? { ai_content_retired: retireReason } : {}),
-          quality_version: QUALITY_VERSION, quality_reason: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
-          ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts:attempt+1} : {}),
-          translations_written: 0, example_written: false });
-        // C-1116-04: for an expression the reviewer's reason and the rejected proposal were lost (only the code reached
-        // the job journal); they are kept in the error entry now, so the job shows WHY the new translation was refused
-        // C-1116-05: words too (their rejection mark keeps it as well, but the job journal shows it now)
-        const qd: any = p.candidate.qualityDiagnostic ?? null;
-        // C-1117-08: which unknown / unclassified Ordbokene label stood in the way of the main sense (problem list)
-        const labelBlock = labelBlockOf(p.candidate, rejection);
-        // C-1206-07b: one refusal entry for the batch and the single-card path (refusalEntry)
-        errors.push(refusalEntry(p.candidate, reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
-          { labelBlock, approvedExample: p.acceptedExample ?? null }));
-        // D10 15.10.2026: rejected after the retry -> the word is marked
-        // "for review" (it does not stop the job; see migration 20261015150000).
-        if (p.candidate.kind === 'lexeme' && typeof rejection === 'string' && REVIEW_RETRY_REASONS.has(rejection)) {
-          const { error: markError } = await supabase.rpc('d10_record_ai_review_rejection_v1', {
-            p_job_id: p.candidate.jobId ?? null, p_lexeme_id: p.candidate.id, p_reason: rejection,
-            p_detail: { review: p.candidate.qualityDiagnostic ?? null, attempts: attempt + 1,
-              // C-1207-19 stage B: the history entry names the basis the refused proposal was reviewed on
-              basis_sha: p.candidate.basisSha ?? null,
-              // C-1123-34: what the AI proposed (the refused sentence was not kept before - 729, bry)
-              proposed: { uk: qd?.approved_proposal?.answer?.translation_ua ?? null, en: qd?.approved_proposal?.answer?.translation_en ?? null,
-                example_nb: qd?.approved_proposal?.answer?.example_nb ?? null, example_uk: qd?.approved_proposal?.answer?.example_translation_ua ?? null },
-              ...(labelBlock ? { label_block: labelBlock } : {}),
-              // C-1206-07: the requests really sent to the generator
-              generation_requests: p.candidate.generationRequests ?? [] },
-          });
-          if (markError) errors.push({ id: p.candidate.id, error: `review_mark_failed: ${safeStringify(markError)}` });
-        }
+        await recordRefused(p, rejection, attempt + 1);
         continue;
       }
 
@@ -3256,6 +3271,7 @@ export async function processCandidatesBatch(
           p.candidate.retryReason = homographRetryFeedback(clash);
           p.candidate.qualityReview = undefined;
           p.candidate.qualityDiagnostic = undefined;
+          p.refused = undefined;   // C-1216-18: not a review verdict
           retry.push(p);
           continue;
         }
@@ -3346,6 +3362,14 @@ export async function processCandidatesBatch(
     if (retry.length > 0) {
       if (Date.now() - callStartedAt > IN_CALL_RETRY_START_LIMIT_MS) {
         for (const p of retry) {
+          // C-1216-18: the job gives this item no next call - its verdict is final, however many calls it took. Before, the
+          // mark of D108 was set only when the second attempt fitted into the same call (stå elg, 06862b39: three refused
+          // proposals, no mark). Without a verdict (homograph clash) it stays a technical retry, the old status is kept.
+          if (p.candidate.finalAttempt && p.refused) {
+            p.candidate.qualityDiagnostic = p.refused.diagnostic as typeof p.candidate.qualityDiagnostic;
+            await recordRefused(p, p.refused.verdict, attempt + 1);
+            continue;
+          }
           errors.push({
             kind: p.candidate.kind,
             id: p.candidate.id,
@@ -4738,6 +4762,9 @@ async function handleRequest(req: Request): Promise<Response> {
       // C-1117-04: the usage context of each card, sent by the job (absent: an older caller, recorded as unknown)
       const usageContexts = body.usage_contexts && typeof body.usage_contexts === 'object' ? body.usage_contexts : {};
       for (const c of candidates) c.usageContext = (usageContexts as any)[c.id] ?? null;
+      // C-1216-18: the items whose last counted attempt of the job this call is (job-enrichment-batch-worker)
+      const finalIds = new Set<string>(Array.isArray(body.final_attempt_ids) ? body.final_attempt_ids.map(String) : []);
+      for (const c of candidates) c.finalAttempt = finalIds.has(c.id);
       const { processed, errors } = await processCandidatesBatch(supabase, candidates, dryRun, jobId, requestStartedAt);
 
       return jsonResponse({

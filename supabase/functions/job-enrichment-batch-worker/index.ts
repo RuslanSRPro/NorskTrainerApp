@@ -631,11 +631,14 @@ function aiItemOutcomeCode(data: any, identity: string, itemId: string): string 
 
 // C-1117-28: the most items d10_claim_enrichment_residue_v1 accepts in one claim
 const RESIDUE_CLAIM_MAX = 30;
+// the counted attempts of an item (d10_claim_enrichment_residue_v1 / d10_record_enrichment_outcome_v1: 3)
+const ITEM_MAX_ATTEMPTS = 3;
+export const isLastAttempt = (earlier: number | undefined): boolean => Number(earlier ?? 0) >= ITEM_MAX_ATTEMPTS - 1;
 
 async function runAggregateResidue<T extends { id: string }>(params: {
   jobId: string; chain: Chain; items: T[];
   identity: (item: T) => string;
-  invoke: (items: T[]) => Promise<WorkerResult>;
+  invoke: (items: T[], lastAttempt: string[]) => Promise<WorkerResult>;
 }): Promise<{
   successful: number; failed: number; retryable: number; permanent: number;
   errors: Record<string, unknown>[]; residueWaiting: number; residueFailed: number;
@@ -654,7 +657,9 @@ async function runAggregateResidue<T extends { id: string }>(params: {
     const residue=await residueCounts(params.jobId,params.chain,params.items.map((i)=>i.id));
     return {successful:0,failed:0,retryable:0,permanent:0,errors:[],residueWaiting:residue.waiting,residueFailed:residue.failed};
   }
-  const result=await params.invoke(claimed);
+  // C-1216-18: the items (by identity) that get no attempt after this one: their refusal is final in this call
+  const lastAttempt=claimed.filter((item)=>isLastAttempt(ledger.get(item.id)?.attempts)).map((item)=>params.identity(item));
+  const result=await params.invoke(claimed,lastAttempt);
   const rawErrors=Array.isArray(result.data?.errors) ? result.data.errors
     : Array.isArray(result.data?.results) ? result.data.results.filter((r:any)=>
       r?.action==='failed'||r?.ok===false||r?.persisted===false) : [];
@@ -1196,13 +1201,15 @@ export async function enqueueExpressionAiFallbackEnrichment(jobId: string, offse
   const partStats = await Promise.all([...parts.map((part) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:part,
     identity:(item)=>item.expression_id,
     // C-1201-15: job_id as for the words - the AI content retire history (C-1201-07) and review marks name the job
-    invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
+    invoke:(selected,lastAttempt)=>callWorkerJson('ai-enrichment-worker',{
       expression_ids:selected.map((item)=>item.expression_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
+      final_attempt_ids:lastAttempt,
       usage_contexts:usageContextsOf(selected,'expression_id')}, 40000)})),
     ...longItems.map((item) => runAggregateResidue({jobId,chain:'expression_ai_fallback',items:[item],
       identity:(x)=>x.expression_id,
-      invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
+      invoke:(selected,lastAttempt)=>callWorkerJson('ai-enrichment-worker',{
         expression_ids:selected.map((x)=>x.expression_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
+        final_attempt_ids:lastAttempt,
         continuation_window_ms:continuationWindowMs,
         usage_contexts:usageContextsOf(selected,'expression_id')}, LONG_CONTINUATION_CALL_TIMEOUT_MS)}))]);
   const stats = partStats.reduce((sum, s) => ({
@@ -1348,7 +1355,8 @@ export async function enqueueAiFallbackEnrichment(jobId: string, offset: number,
   // lexeme_ids, ai-enrichment-worker сам батчит вызовы к Gemini внутри.
   const stats = await runAggregateResidue({jobId,chain:'authoritative_ai_fallback',items:aiItems,
     identity:(item)=>item.lexeme_id as string,
-    invoke:(selected)=>callWorkerJson('ai-enrichment-worker',{
+    invoke:(selected,lastAttempt)=>callWorkerJson('ai-enrichment-worker',{
+      final_attempt_ids:lastAttempt,
       // D10 26.10.2026 (agreed): audit rewrites earlier AI translations/examples
       lexeme_ids:selected.map((item)=>item.lexeme_id),job_id:jobId,dry_run:false,audit_rewrite_ai:true,
       // C-1201-05: the same 40 s budget as expressions; word calls had p95 17-19 s against the old 20 s default, and a

@@ -603,3 +603,56 @@ for (const kind of ['lexeme', 'expression'] as const) for (const [fault, kept] o
       assert.equal(shown(next, 'uk')[0], uk ? before[0] : 'ai_fallback:новий переклад'); }
   });
 }
+
+// C-1216-18 / D108: the mark «not confirmed» follows the FINAL verdict of the item in the job, not the number of calls.
+// `slow` = the second attempt does not fit into the call (> 18 s), as stå elg in the audit 06862b39.
+const realNow = Date.now;
+async function slowStep(db: DB, kind: string, final: boolean, react: (c: Call) => Response | Promise<Response>) {
+  let shift = 0, made = false; Date.now = () => realNow() + shift;
+  try {
+    return await step(db, kind, async (c) => { const out = await react(c); if (c.kind === 'generation') { made = true; if (kind === 'lexeme') shift = 19000; } else if (made && c.kind === 'review') shift = 19000; return out; },
+      [{ ...candidate(kind), finalAttempt: final }]);
+  } finally { Date.now = realNow; }
+}
+const refusedAll = brain(() => ({ uk: false, en: false }));
+const marks = (db: DB) => db.tr.filter((t) => t.source === 'ai_fallback' && t.enrichment_evidence?.g7_unconfirmed).length;
+for (const { kind, langs, name } of CLASSES) {
+  test(`D108 ${name}: refused in separate calls -> no mark before the last attempt, the mark with it, nothing removed`, async () => {
+    const db = await oldContent(kind, langs, false);
+    for (const n of [1, 2]) {
+      const r = await slowStep(db, kind, false, refusedAll);
+      assert.ok(aiErrors(r).some((e: string) => e.startsWith('AI_RETRY_NEXT_CALL')), say(r.errors));
+      assert.equal(marks(db), 0, 'attempt ' + n + ' is not final');
+    }
+    const last = await slowStep(db, kind, true, refusedAll);
+    assert.equal(marks(db), langs.length, say(last.errors));
+    assert.ok(last.processed.some((p: any) => p.old_translation_unconfirmed === true), say(last.processed));
+    assert.ok(aiErrors(last).every((e: string) => !e.startsWith('AI_RETRY_NEXT_CALL')), 'the real verdict is recorded: ' + say(last.errors));
+    assert.equal(isResidueRetryable(200, aiErrors(last)), false);
+    assert.ok(!last.log.includes('RETIRE'));
+    for (const l of langs) assert.ok(shown(db, l).some((t) => /старий|old/.test(t)), say(shown(db, l)));
+  });
+  test(`D108 ${name}: the last attempt ends technically -> the old status stays, a technical error is recorded`, async () => {
+    const db = await oldContent(kind, langs, false);
+    await slowStep(db, kind, false, refusedAll);
+    const before = JSON.stringify(db.tr);
+    const last = await slowStep(db, kind, true, (c) => c.kind === 'generation' ? new Response('busy', { status: 503 }) : refusedAll(c));
+    assert.equal(marks(db), 0); assert.equal(JSON.stringify(db.tr), before); assert.ok(last.errors.length > 0);
+  });
+  test(`D108 ${name}: a marked translation replaced by an accepted one loses the mark`, async () => {
+    const db = await oldContent(kind, langs, false);
+    await slowStep(db, kind, true, refusedAll);
+    assert.equal(marks(db), langs.length);
+    db.verdictRows.length = 0;
+    generated = () => ({ translation_ua: ['інший переклад'], translation_en: ['another one'], example_translation_ua: 'Вони хотіли інший переклад.', example_highlights_uk: ['інший переклад'] });
+    const r = await step(db, kind, brain((x) => /старий|old/.test(JSON.stringify(x.answer)) ? { uk: false, en: false } : {}));
+    generated = () => ({});
+    assert.equal(marks(db), 0, say(r.errors));
+    for (const l of langs) assert.ok(shown(db, l).some((t) => /інший|another/.test(t)), say(shown(db, l)));
+  });
+}
+test('D108: which attempt is the last one of the job (3 counted attempts)', async () => {
+  (globalThis as any).__fakeSupabase ??= { from: () => ({}), rpc: async () => ({ data: null, error: null }) };
+  const B = await import('../job-enrichment-batch-worker/index.ts');
+  assert.deepEqual([undefined, 0, 1, 2, 3].map((n) => B.isLastAttempt(n)), [false, false, false, true, true]);
+});

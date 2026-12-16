@@ -12,7 +12,7 @@ function branch() {
   const strip = (s: string) => s.replace(/\(\n  supabase: [^)]*\): Promise<void> \{/, '(supabase, candidate, REST) {').replace(/ as any/g, '');
   const mark = strip(between(index, 'async function markOldTranslationUnconfirmed(', '\n}\n') + '\n}').replace('REST', 'errors');
   const retire = strip(between(index, 'async function retireRefusedAiContent(', '\n}\n') + '\n}').replace('REST', 'reason, errors');
-  const step = between(index, '        const keepMarked =', '        processed.push({ kind: p.candidate.kind');
+  const step = between(index, '    const keepMarked =', '    processed.push({ kind: p.candidate.kind');
   return new Function('guardFailureOf', 'applyRefreshed', 'G7_DOUBLE_REFUSAL',
     `${mark}\n${retire}\nreturn async (supabase, p, retireReason, errors) => { ${step} };`)(
     (e: unknown) => /AI_BASIS_CHANGED/.exec(String(e))?.[0] ?? null, () => {}, 'G7_OLD_AND_NEW_REFUSED');
