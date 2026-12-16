@@ -106,11 +106,25 @@ test('C-1216-06: the reviewer names its expected equivalents first and compares 
   } finally { (globalThis as any).fetch = saved; }
   assert.ok(bodies.length >= 1);
   const b = bodies[0]; const keys = Object.keys(b.text.format.schema.properties.items.items.properties);
-  assert.deepEqual(keys.slice(0, 3), ['ref', 'lemma', 'expected_equivalents'], 'written before any verdict'); assert.ok(b.text.format.schema.properties.items.items.required.includes('expected_equivalents'));
+  assert.deepEqual(keys.slice(0, 4), ['ref', 'lemma', 'expected_equivalents', 'added_content'], 'written before any verdict'); assert.ok(b.text.format.schema.properties.items.items.required.includes('expected_equivalents'));
   assert.ok(b.input.includes(P.LOST_FEATURE_TEST) && b.input.endsWith('EDITED'), 'the edit is for the experiment only');
 });
 test('C-1216-06: the word reviewer (both providers) declares the field before its verdicts', async () => {
   const { readFileSync } = await import('node:fs'); const src = readFileSync(new URL('../ai-enrichment-worker/pos-sense-guard.ts', import.meta.url), 'utf8');
   for (const provider of ['openai', 'gemini']) { const at = src.indexOf(`...expectedEquivalentsProperty('${provider}')`); assert.ok(at > 0); assert.ok(at < src.indexOf('translation_supported: {', at)); }
   assert.ok(P.TRANSLATION_QUALITY_RULE.includes(P.LOST_FEATURE_TEST)); assert.ok(!/beherske|домінувати|tent lys|berserk|helgen/.test(P.LOST_FEATURE_TEST), 'the check cases are not given away');
+});
+
+test('C-1216-07: retold_only needs a right meaning; an entry covering several senses is asked for as same', async () => {
+  const v = { uk_scope_supported: true, uk_well_formed: false, en_scope_supported: false, same_selected_sense: true, quality_reason: 'long', refusal_kind: 'retold', added_content: '' };
+  const both = { missing: ['translation_ua', 'translation_en'] }; const only = (x: any, m: any = both) => (P.translationQualityResult(m, x) as any).retold_only === true;
+  assert.equal(only(v), true); assert.equal(only({ ...v, uk_scope_supported: false }), true, 'C-1216-08: the flag does not decide');
+  for (const added_content of ['сидіти', undefined, null]) assert.equal(only({ ...v, added_content }), false, 'something is added or it was not answered');
+  assert.equal(only({ ...v, added_content: ' «» ' }), true);
+  assert.equal(only({ ...v, same_selected_sense: false }), false);
+  assert.equal(only({ ...v, refusal_kind: 'language' }), false); assert.equal(only({ ...v, uk_well_formed: true, en_scope_supported: true }), false, 'nothing is refused');
+  assert.equal((P.translationQualityResult(both, v) as any).uk, false, 'a retold translation is still not published');
+  prompts.length = 0; items = [{ ref: 0, entries: [{ entry_id: '17491', verdict: 'other', reason: '' }, { entry_id: '31079', verdict: 'same', reason: '' }] }];
+  await L.compareEntries([{ ref: 0, lemma: 'stevne', pos: 'verb', sense: L.selectedSense(stevne)!, entries: L.lexinEntriesOf(rows, evidence) }]);
+  assert.ok(flat(prompts[0]).includes('One entry may cover several senses at once')); assert.notEqual(L.LEXIN_BINDING_VERSION, 'd10_lexin_english_binding_v1', 'the kept decisions are judged again');
 });

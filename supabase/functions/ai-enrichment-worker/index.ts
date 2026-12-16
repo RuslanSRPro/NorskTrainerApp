@@ -1826,7 +1826,7 @@ type EntityCandidate = {
   generationRequests?: GenerationRequestRecord[];
   // C-1116-09 (G7): the translation that was there before this rewrite and the review that refused it
   g7Old?: { rows: Array<{ id: string; language_code: string; evidence: any; translation?: string; updated_at?: string | null;
-    translation_rank?: number | null }>; reason: string; code?: string };
+    translation_rank?: number | null }>; reason: string; code?: string; retoldOnly?: boolean };
   // C-1207-13: the NAOB article identities used for the basis comparison, and the proven continuity of the old basis
   basisFacts?: NaobBasisFacts;
   basisContinuity?: BasisContinuity;
@@ -3905,6 +3905,9 @@ export async function reviewExistingTranslations(
           translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null,
           translation_rank: r.translation_rank ?? null })),
         reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
+        // C-1216-07: right in meaning, only too long - it stays until a better translation is accepted
+        retoldOnly: (c.qualityDiagnostic as any)?.translation_quality?.retold_only === true ||
+          (c.qualityDiagnostic as any)?.checks?.translation_quality?.retold_only === true,
         // C-1201-07: the verdict code - only a real review verdict (not a missing review) may later retire the old content
         code: String(decisions.get(ref) ?? '') };
     }

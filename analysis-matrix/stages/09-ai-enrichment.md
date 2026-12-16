@@ -176,3 +176,7 @@ C-1212-03 · M296 (12.12.2026) — обязательное продолжени
 16.12.2026 · C-1216-05 · M320 — английский Lexin выбирается по связи записи со значением карточки (private.d10_lexin_english_binding_v1), перевод по NAOB / Ordbøkene это короткий эквивалент. См. decisions/C-1216-05-lexin-entry-and-short-equivalent.md.
 
 16.12.2026 · C-1216-06 · M321 — проверяющий сначала называет ожидаемые эквиваленты, затем сравнивает перевод с норвежской единицей. См. decisions/C-1216-06-reviewer-expected-equivalents.md.
+
+16.12.2026 · C-1216-07 · M322 — старый перевод, отклонённый только как пересказ толкования (retold_only), не снимается без принятой замены. См. decisions/C-1216-07-right-old-translation-stays.md.
+
+16.12.2026 · C-1216-08 · M323 — retold_only решают вид отказа и пустой added_content. См. decisions/C-1216-08-added-content-decides.md.

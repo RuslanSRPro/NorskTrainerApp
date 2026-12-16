@@ -94,7 +94,7 @@ serve(async (req) => {
       batch.forEach((c: any, ref: number) => {
         const e = evidence.get(ref);
         results.push({ id: c.id, group: c.group ?? null, repeat: firstRepeat + r, decision: error ? `CALL_FAILED: ${error}` : decisions.get(ref) ?? null,
-          reason: e?.reason ?? null, expected: e?.checks?.expected_equivalents ?? null, checks: e?.checks ? {
+          reason: e?.reason ?? null, expected: e?.checks?.expected_equivalents ?? null, refusal_kind: e?.checks?.refusal_kind ?? null, added_content: e?.checks?.added_content ?? null, retold_only: e?.checks?.translation_quality?.retold_only === true, checks: e?.checks ? {
             meaning_uk: e.checks.meaning_uk, meaning_en: e.checks.meaning_en, natural_uk: e.checks.natural_uk,
             uk_scope_supported: e.checks.uk_scope_supported, uk_well_formed: e.checks.uk_well_formed,
             en_scope_supported: e.checks.en_scope_supported, same_selected_sense: e.checks.same_selected_sense,

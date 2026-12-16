@@ -1161,7 +1161,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
                 highlights_nb: { type: 'BOOLEAN' }, highlights_uk: { type: 'BOOLEAN' },
                 ...translationQualityProperties('gemini'), ...translationPairsProperties('gemini'),
-              }, required: ['ref', 'lemma', 'pos', 'expected_equivalents', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'highlights_nb', 'highlights_uk', 'language_pair_supported', 'supported', 'reason',
+              }, required: ['ref', 'lemma', 'pos', ...Object.keys(expectedEquivalentsProperty('gemini')), 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'highlights_nb', 'highlights_uk', 'language_pair_supported', 'supported', 'reason',
                 ...Object.keys(translationQualityProperties('gemini')), ...Object.keys(translationPairsProperties('gemini'))],
             },
           },

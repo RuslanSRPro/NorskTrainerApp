@@ -577,3 +577,18 @@ for (const kind of ['lexeme', 'expression'] as const) {
       finally { (globalThis as any).fetch = saved; } }
   });
 }
+
+// ---------------------------------------------------------------- C-1216-07: audit 288a07b6, sette pels - a right but long old translation and no good new one
+for (const kind of ['lexeme', 'expression'] as const) for (const [fault, kept] of [['retold', true], ['meaning', false], ['added', false]] as const) {
+  plainTest(`C-1216-07, ${kind}: the old translation is refused (${fault}), the new one too -> the old one ${kept ? 'stays' : 'is retired as before'}`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); const before = shown(db, 'uk'); let retired = 0;
+    const own = (c: Call) => verdicts(c, () => ({})).map((v: any, i: number) => {
+      const old = c.refs[i].answer?.translation_ua?.[0] === 'старий переклад';
+      const scope = false, form = true;   // C-1216-08: as the live reviewer answers - the flags are the same for a long and for a wrong translation
+      return { ...v, translation_supported: false, supported: false, meaning_uk: scope, natural_uk: form, uk_scope_supported: scope, uk_well_formed: form, en_scope_supported: false, meaning_en: false,
+        refusal_kind: old ? (fault === 'added' ? 'retold' : fault) : 'meaning', added_content: old && fault === 'added' ? 'сидіти' : '', quality_reason: 'q', reason: 'r', translation_reason: 't',
+        translation_pairs: v.translation_pairs.map((p: any) => ({ ...p, uk_supported: scope, uk_well_formed: form, en_supported: false, reason: 'p' })) }; });
+    for (let n = 0; n < 4; n++) { const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, own(c)) : reply(c, proposals(c))); if (r.log.includes('RETIRE')) retired++; }
+    assert.equal(retired > 0, !kept, 'retired ' + retired); assert.deepEqual(shown(db, 'uk'), before);
+  });
+}

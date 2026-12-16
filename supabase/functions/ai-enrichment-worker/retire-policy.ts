@@ -350,6 +350,9 @@ export function retireReasonOf(candidate: { kind: string; diagnoseOnly?: boolean
   const mismatch = 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH', rows = (candidate.g7Old as any)?.rows;
   if ((oldCode === mismatch || finalVerdict === mismatch) && Array.isArray(rows) && rows.length &&
       rows.every((r: any) => r?.language_code === 'uk')) return null;
+  // C-1216-07 (audit 288a07b6, sette pels): the old translation was right and only retold the explanation, the new attempts
+  // failed - the card kept nothing. A right old translation is replaced by an accepted one, never by an empty card.
+  if ((candidate.g7Old as any)?.retoldOnly === true) return null;
   return candidate.g7Old && REVIEW_VERDICT_CODES.has(oldCode) && REVIEW_VERDICT_CODES.has(String(finalVerdict ?? ''))
     ? G7_DOUBLE_REFUSAL : null;
 }

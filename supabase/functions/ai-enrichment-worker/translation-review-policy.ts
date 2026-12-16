@@ -27,7 +27,11 @@ A feature is lost only when the proposal normally names something ELSE than the 
 class (a kind of tree rendered as «дерево»). Then quality_reason names that other meaning. «Too general», «omits the detail» or
 «does not state» something of the explanation, with no other meaning named, is not a reason.
 A proposal that is one of expected_equivalents or a synonym of it passes uk_scope_supported / en_scope_supported, and
-translation_pairs says the same. An addition stays an error whatever the expected equivalents are.`;
+translation_pairs says the same. An addition stays an error whatever the expected equivalents are.
+added_content (second, also before the verdicts): quote every word of the requested translations that says something neither the
+Norwegian unit nor the explanation of the selected sense says - an action, posture, participant, cause, result, time or
+limitation. "" when there is none. Check it against the explanation word by word and also against your own
+expected_equivalents: they may add something too. Length, wordiness and repeating the explanation are not added content.`;
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.
 uk_scope_supported and en_scope_supported: when own definitions are supplied (including definitions inside source records),
@@ -52,10 +56,16 @@ same chosen sense, with the same participants; one of them leaving out an explan
 Set criteria for unrequested translations to true. If only one language is available, same_selected_sense is true.
 Do not use a bad example or a highlight issue to reject an independently correct translation.
 quality_reason names every failed criterion and the concrete unsupported detail, grammatical issue or sense conflict.
-Leave quality_reason empty when these criteria pass. These checks supplement the existing semantic checks.`;
+Leave quality_reason empty when these criteria pass.
+refusal_kind: none - the requested translations pass; meaning - something is added, a distinguishing feature is lost or
+another sense is named, in any requested language; language - the meaning is right, the wording is ungrammatical, a calque or
+not the citation form; retold - the ONLY fault is that a translation retells the explanation: its meaning is right,
+added_content is "" and nothing is lost. With two faults name the first that applies in the order meaning, language, retold. These checks supplement the existing semantic checks.`;
 
 // C-1216-06: the first thing a reviewer writes (right after the item's identity), so the verdict is made against it
-export const expectedEquivalentsProperty = (provider: 'openai' | 'gemini') => ({ expected_equivalents: { type: provider === 'gemini' ? 'STRING' : 'string' } });
+export const expectedEquivalentsProperty = (provider: 'openai' | 'gemini') => ({ expected_equivalents: { type: provider === 'gemini' ? 'STRING' : 'string' },
+  // C-1216-08: named before the verdicts; with refusal_kind it tells «too long» from «wrong» (the flags alone do not)
+  added_content: { type: provider === 'gemini' ? 'STRING' : 'string' } });
 export function translationQualityProperties(provider: 'openai' | 'gemini') {
   const boolean = { type: provider === 'gemini' ? 'BOOLEAN' : 'boolean' };
   return {
@@ -64,6 +74,8 @@ export function translationQualityProperties(provider: 'openai' | 'gemini') {
     uk_well_formed: boolean,
     same_selected_sense: boolean,
     quality_reason: { type: provider === 'gemini' ? 'STRING' : 'string' },
+    // C-1216-07: a true but too long translation is not a wrong one (see refusal_kind below)
+    refusal_kind: { type: provider === 'gemini' ? 'STRING' : 'string', enum: ['none', 'meaning', 'language', 'retold'] },
   };
 }
 
@@ -77,7 +89,13 @@ export function translationQualityResult(input: { missing?: unknown }, verdict: 
   if (wantsEn && verdict?.en_scope_supported !== true) failed.push('en_scope_supported');
   const pairOk = !(wantsUk || wantsEn) || verdict?.same_selected_sense === true;
   if (!pairOk) failed.push('same_selected_sense');
+  // C-1216-07: refused only because it retells the explanation - its meaning is right
+  // C-1216-08: the live reviewer names the kind reliably, but puts a retold translation under uk_scope_supported 3 times of 4, and
+  // once called «сидіти …» (an addition) retold. So the kind AND an empty added_content decide, not the flag.
+  const retoldOnly = failed.length > 0 && verdict?.refusal_kind === 'retold' && pairOk &&
+    typeof verdict?.added_content === 'string' && /^[\s"'«»“”-]*$/.test(verdict.added_content);
   return {
+    ...(retoldOnly ? { retold_only: true } : {}),
     uk: !wantsUk || (verdict?.uk_scope_supported === true && verdict?.uk_well_formed === true && pairOk),
     en: !wantsEn || (verdict?.en_scope_supported === true && pairOk),
     pair: pairOk,
