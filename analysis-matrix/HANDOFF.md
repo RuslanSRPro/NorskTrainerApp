@@ -2,9 +2,11 @@
 
 Выложено: C-1216-13, 14, 16, 17. Последний коммит до пакета fe124af, SQL до 20261216230000 включительно применены. Функции: ai-enrichment-worker v288, lexical-worker v174, ai-review-experiment v26, lexin-example-translation-worker v53. `eas update` для C-1216-13 не подтверждён.
 
-C-1216-18: SQL 20261217100000 применён, функции ещё не подтверждены; SQL примеров заменён (C-1216-19, 20261217120000). Порядок: нет активных задач, коммиты a–e, SQL 20261217100000 и 20261217120000, сразу шесть функций: lexin-enrichment-worker, translation-aspect-reorder-worker, translation-canonicalization-worker, ai-enrichment-worker, job-enrichment-batch-worker, pipeline-supervisor. Приёмка в decisions/C-1216-18-order-and-final-verdict.md.
+C-1216-18 и C-1216-19 выложены 16.12 в 20:46 (ai-enrichment-worker v289, job-enrichment-batch-worker v155, lexin-enrichment-worker v139, pipeline-supervisor v181), SQL применены. Первый контрольный запуск 05bbbb0a без ухудшений, второй нужен до выкладки C-1216-22.
 
-После него: контроль (stå elg, 7 карточек с изменённым примером, повтор без изменений), пакет C (исход отказа Lexin, остаток AI_BASIS_LOST), этапы C и D из C-1207-19, полнота больших задач, волна 50, волна 200. Волна 50 отложена.
+Не применены: C-1216-21 (две карточки, SQL 20261217130000), C-1216-22 (D115, только функции ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker). После C-1216-22: henger, kalles, rangle, verdsette, foreta, gøy, umedgjørlig, selvtillit, tiltro, likefram, kosthold; затем остальные из 29 слов C-1216-20 и 88 карточек с перечислениями.
+
+Затем пакет C (исход отказа Lexin записывается как «не понадобился»), этапы C и D из C-1207-19, полнота больших задач, волна 50, волна 200. Журнал миграций Supabase неполон (676 файлов, 378 записей): `db push` не запускать, сверка отдельно.
 
 ## 16.12.2026 · C-1216-11 · M325 · «jf. X» ведёт к статье с толкованием
 

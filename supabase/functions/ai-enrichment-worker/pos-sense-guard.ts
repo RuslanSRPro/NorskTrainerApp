@@ -1,3 +1,4 @@
+import { listedEquivalentsReason } from './translation-form.ts';   // C-1216-22
 import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemini word review
 import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
@@ -769,6 +770,12 @@ export function noTranslationReturned(list: unknown): boolean {
   return list == null || (Array.isArray(list) && list.every((x) => typeof x === 'string' && !x.trim()));
 }
 
+// C-1216-22: the rule in words for a refused list (retry prompt, G7 feedback, problem list); nothing for other reasons
+export function listedDetail(reason: string | null, input: ReviewInput): { detail?: string } {
+  const detail = reason === 'AI_SINGLE_TRANSLATION_REQUIRED' ? listedEquivalentsReason(input.answer, input.missing, input.lemma, input.pos) : null;
+  return detail ? { detail } : {};
+}
+
 export function sourceSenseError(input: ReviewInput): string | null {
   let source: any;
   try { source = JSON.parse(input.context); } catch { return 'AI_SOURCE_CONTEXT_INVALID'; }
@@ -790,6 +797,8 @@ export function sourceSenseError(input: ReviewInput): string | null {
           list.some((x: any) => typeof x !== 'string' || !x.trim() || x.includes(';'))) {
         return 'AI_SINGLE_TRANSLATION_REQUIRED';
       }
+      // C-1216-22 (D115): several equivalents in one line («вішалка, причіп»)
+      if (listedEquivalentsReason(input.answer, [field], input.lemma, input.pos)) return 'AI_SINGLE_TRANSLATION_REQUIRED';
     }
     if (field === 'example' && (typeof input.answer?.example_nb !== 'string' || !input.answer.example_nb.trim())) {
       return 'AI_REQUESTED_EXAMPLE_MISSING';
@@ -987,6 +996,7 @@ export async function reviewGenerated(inputs: ReviewInput[],
       // C-1201-05: the retry prompt gets the rule in words, and the record names the reused expression
       ...(reason === EXPRESSION_MEANING_AS_WORD ? { detail: EXPRESSION_MEANING_AS_WORD_REASON,
         reused_expression: (() => { try { return reusedExpression(JSON.parse(input.context), input.answer, input.lemma); } catch { return null; } })() } : {}),
+      ...listedDetail(reason, input),   // C-1216-22
       // C-1117-25: what the AI named, the previous choice and the allowed senses (with the card's refusal)
       ...(SENSE_DIAGNOSTIC_REASONS.has(reason) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}),
       ...(input.missing.includes('example') ? { proposed_example: {

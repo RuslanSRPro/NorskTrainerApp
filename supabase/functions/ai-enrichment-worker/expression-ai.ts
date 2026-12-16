@@ -5,7 +5,7 @@ import { expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
-import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense-guard.ts';
+import { QUALITY_VERSION, sourceSenseError, listedDetail, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
@@ -134,7 +134,7 @@ export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: 
   const decisions = new Map<number, string | null>();
   const eligible = inputs.filter(input => {
     const error = sourceSenseError(input);
-    if (error) { decisions.set(input.ref, error); rejected?.(input.ref, { status: 'rejected', reason: error,
+    if (error) { decisions.set(input.ref, error); rejected?.(input.ref, { status: 'rejected', reason: error, ...listedDetail(error, input),   // C-1216-22
       ...(SENSE_DIAGNOSTIC_REASONS.has(error) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}) }); }
     return !error;
   }).map(input => ({...input,example_target:exampleTargetEvidence(input),highlight_scope:highlightScopeEvidence(input)}));

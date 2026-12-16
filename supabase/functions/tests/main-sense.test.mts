@@ -92,7 +92,9 @@ import { normalizeSenseAnswer } from '../ai-enrichment-worker/pos-sense-guard.ts
 test('(a) one line with several meanings separated by ";" is not one translation (also a kept old one)', () => {
   const kept = { kept_translation: true, translation_ua: ['встановити; збудувати; підняти (ціни)'], translation_en: ['set up'], sense_refs: [] };
   assert.equal(ask(lyse(), kept), 'AI_SINGLE_TRANSLATION_REQUIRED');
-  assert.equal(ask(lyse(), { kept_translation: true, translation_ua: ['тримати під наглядом, пильнувати'], translation_en: ['watch'], sense_refs: [] }), null);
+  // C-1216-22 (D115, decided 16.12.2026): a comma list is several translations too; was null (only ";" was counted)
+  assert.equal(ask(lyse(), { kept_translation: true, translation_ua: ['тримати під наглядом, пильнувати'], translation_en: ['watch'], sense_refs: [] }), 'AI_SINGLE_TRANSLATION_REQUIRED');
+  assert.equal(ask(lyse(), { kept_translation: true, translation_ua: ['місце, звідки видно'], translation_en: ['watch'], sense_refs: [] }), null);
 });
 test('(b) two translations that may not stay: the first one with the main sense is kept', () => {
   const m = ['translation_ua', 'translation_en'];

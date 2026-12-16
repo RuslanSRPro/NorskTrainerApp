@@ -3964,7 +3964,8 @@ export async function reviewExistingTranslations(
       c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {},
           translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null,
           translation_rank: r.translation_rank ?? null })),
-        reason: String((c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
+        // C-1216-22: the rule in words of a code check, then the reviewer's reason
+        reason: String((c.qualityDiagnostic as any)?.detail ?? (c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
         // C-1216-07: right in meaning, only too long - it stays until a better translation is accepted
         retoldOnly: (c.qualityDiagnostic as any)?.translation_quality?.retold_only === true ||
           (c.qualityDiagnostic as any)?.checks?.translation_quality?.retold_only === true,

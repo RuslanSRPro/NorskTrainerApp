@@ -21,7 +21,7 @@ export function refusalEntry(candidate: RefusalCandidate, code: string,
   return { id: candidate.id, error: code,
     ...(opts.labelBlock ? { label_block: opts.labelBlock } : {}),
     ...(qd ? { review_reason: (candidate.kind === 'expression' && qd.sense_diagnostic
-        ? senseDiagnosticLine(String(qd.reason ?? ''), qd.sense_diagnostic) : String(qd.reason ?? '')).slice(0, 500),
+        ? senseDiagnosticLine(String(qd.reason ?? ''), qd.sense_diagnostic) : [qd.reason, qd.detail].filter(Boolean).join(': ')).slice(0, 500),
       ...(qd.sense_diagnostic ? { sense_diagnostic: qd.sense_diagnostic } : {}), review_checks: qd.checks ?? null,
       approved_example: opts.approvedExample ?? null,
       proposed: { uk: qd.approved_proposal?.answer?.translation_ua ?? null, en: qd.approved_proposal?.answer?.translation_en ?? null,
