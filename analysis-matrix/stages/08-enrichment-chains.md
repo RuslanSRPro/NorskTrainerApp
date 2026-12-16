@@ -44,10 +44,10 @@ attempt_count, next_retry_at, outcome_code, last_error). Страница не �
 | 4 | lexeme_translation | слова на `semantic_audit` (один вызов на карточку) | `lexin-enrichment-worker` | Lexin: переводы uk / en | — | entity_translations (source lexin) |
 | 5 | expression_translation | выражения (продвинутые + серые семейства) | `lexin-enrichment-worker` | Lexin: перевод выражения | — | entity_translations |
 | 6 | authoritative | слова на `semantic_audit` | `authoritative-enrichment-pipeline-worker` | Ordbøkene / NAOB: подтверждение слова (статья по номеру из проверки, часть речи) | **`force_refresh: true`** | доказательства проверки (не переводы) |
-| 7 | expression_ai_fallback | выражения (продвинутые + серые семейства), пакет до 20 | `ai-enrichment-worker` (`audit_rewrite_ai: true`, 40 с) | ИИ: перевод, пример, «≈» — по контексту статьи [этап 09] | — | entity_translations, entity_examples |
-| 8 | authoritative_ai_fallback | слова на `semantic_audit`, пакет до 20 | `ai-enrichment-worker` (`audit_rewrite_ai: true`) | ИИ для слов без перевода / примера | — | то же |
-| 9 | translation_reorder | все слова задачи за один шаг | `translation-aspect-reorder-worker` (60 с) | ИИ: порядок видовых пар внутри смысла | — | translation_rank |
-| 10 | translation_canonicalization | слова, пакет до 20 | `translation-canonicalization-worker` (`force_recanonicalize`, 40 с) | дедуп; ИИ только если после дедупа ≥ 2 кандидата | — | canonical_translation |
+| 7 | translation_reorder | все слова задачи за один шаг | `translation-aspect-reorder-worker` (60 с) | ИИ: порядок видовых пар внутри смысла | — | translation_rank |
+| 8 | translation_canonicalization | слова, пакет до 20 | `translation-canonicalization-worker` (`force_recanonicalize`, 40 с) | дедуп; ИИ только если после дедупа ≥ 2 кандидата | — | canonical_translation |
+| 9 | expression_ai_fallback | выражения (продвинутые + серые семейства), пакет до 20 | `ai-enrichment-worker` (`audit_rewrite_ai: true`, 40 с) | ИИ: перевод, пример, «≈» — по контексту статьи [этап 09] | — | entity_translations, entity_examples |
+| 10 | authoritative_ai_fallback | слова на `semantic_audit`, пакет до 20 | `ai-enrichment-worker` (`audit_rewrite_ai: true`) | ИИ для слов без перевода / примера | — | то же |
 | 11 | forms | слова verb / noun / adjective / determiner | `forms-enrichment-v2-worker` + сложные слова (`compound-candidate-promoter`, `compound-head-forms-worker`, `naob-forms-worker`) + `d10_rebind_job_expression_roots_v1` | Ordbøkene: парадигма; без статьи — по голове сложного слова / NAOB | — | формы V2, привязки 360 |
 | — | neighborhood | — | (есть в воркере, **не подключена** в supervisor) | — | — | — |
 
@@ -194,3 +194,5 @@ batch → extractor на каждый вариант страницы до 9 →
 
 
 12.12.2026: C-1211-03 (98ea90c) выложен: lexin-enrichment-worker ACTIVE v138, verify_jwt=true. Миграций и запуска анализа нет. План причин, эффекта и критериев приёмки: quality-control-plan-2026-12-12.md. Живой сценарий ошибки не воспроизводился; доказательство исправления — тест обработчика.
+
+16.12.2026 · C-1216-18 · M332 — translation_reorder и translation_canonicalization перенесены до цепочек ИИ (D113), работают только со строками Lexin; версия порядка `__d10_chain_order` = 2 в состоянии задачи.
