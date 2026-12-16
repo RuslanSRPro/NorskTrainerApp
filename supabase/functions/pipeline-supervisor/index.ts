@@ -154,6 +154,7 @@ const LEXIN_EXAMPLE_BATCH_LIMIT = 4;
 // комментарием enqueueTranslationReorderEnrichment в
 // job-enrichment-batch-worker (все варианты перевода уже на месте к этому
 // моменту, а canonicalization должна видеть УЖЕ переставленный порядок).
+// C-1216-18: с 16.12.2026 обе цепочки идут ДО цепочек ИИ, см. ниже.
 // Отдельный глобальный cron (id=3 в cron.job) предлагается отключить —
 // `SELECT cron.unschedule(3)` — ПОСЛЕ деплоя этой правки, не раньше.
 const ENRICHMENT_CHAINS = [
@@ -163,10 +164,12 @@ const ENRICHMENT_CHAINS = [
   'lexeme_translation',
   'expression_translation',
   'authoritative',
-  'expression_ai_fallback',
-  'authoritative_ai_fallback',
+  // C-1216-18 (D113): the Lexin order and canonical text BEFORE the AI chains - the main translation of a card is final when
+  // its example is chosen, made and reviewed. Before, the example was made for the raw Lexin order and hidden after it.
   'translation_reorder',
   'translation_canonicalization',
+  'expression_ai_fallback',
+  'authoritative_ai_fallback',
   'forms',
   // D10 13.11.2026 (C-1113-23, agreed): AI translation of Norwegian Lexin examples without a Ukrainian pair.
   // Appended at the END: the indexes of the chains above (and the state of running jobs) do not move.
@@ -174,6 +177,18 @@ const ENRICHMENT_CHAINS = [
 ] as const;
 
 type Chain = (typeof ENRICHMENT_CHAINS)[number];
+
+// C-1216-18: the saved state holds the INDEX of the chain; a job started under the old order (6 AI expressions, 7 AI words,
+// 8 reorder, 9 canonicalization) goes on from the reorder step: none of the four is skipped, finished items are skipped by
+// the per-item journal and the AI chains go on from their saved offsets. The order version is kept next to the offsets.
+const CHAIN_ORDER_KEY = '__d10_chain_order';
+const CHAIN_ORDER = 2;
+export function withCurrentChainOrder<T extends { stage: string; enrichment_chain_index: number; enrichment_offsets: Record<string, number> }>(state: T): T {
+  if (state.enrichment_offsets[CHAIN_ORDER_KEY] === CHAIN_ORDER) return state;
+  const i = state.enrichment_chain_index;
+  return { ...state, enrichment_chain_index: i >= 7 && i <= 9 ? 6 : i,
+    enrichment_offsets: { ...state.enrichment_offsets, [CHAIN_ORDER_KEY]: CHAIN_ORDER } };
+}
 
 // Enrichment state keys. The previous deferred-page / single-item isolation
 // keys were removed (plan §2.5); the live snapshot showed no unfinished job
@@ -838,21 +853,21 @@ async function loadState(jobId: string): Promise<SupervisorState> {
   }
 
   if (data) {
-    return {
+    return withCurrentChainOrder({
       job_id: jobId,
       stage: data.stage,
       enrichment_chain_index: data.enrichment_chain_index ?? 0,
       enrichment_offsets: data.enrichment_offsets ?? {},
       audit_offset: data.audit_offset ?? 0,
       last_error: data.last_error ?? null,
-    };
+    });
   }
 
   return {
     job_id: jobId,
     stage: 'orchestrator',
     enrichment_chain_index: 0,
-    enrichment_offsets: {},
+    enrichment_offsets: { [CHAIN_ORDER_KEY]: CHAIN_ORDER },
     audit_offset: 0,
     last_error: null,
   };

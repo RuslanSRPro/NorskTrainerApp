@@ -66,8 +66,8 @@ const realNow = Date.now;
 
 function reset(open: string[]) {
   tokenNo = 0; calls = []; db.open = open; db.saves = []; db.releases = []; db.renews = []; db.now = realNow();
-  db.row = { job_id: JOB, stage: 'enrichment', enrichment_chain_index: 6,   // expression_ai_fallback
-    enrichment_offsets: { '__d10_pre_enrichment_admission_done_v1': 1 }, audit_offset: 0, last_error: null, locked_at: null, lock_token: null };
+  db.row = { job_id: JOB, stage: 'enrichment', enrichment_chain_index: 8,   // expression_ai_fallback
+    enrichment_offsets: { '__d10_pre_enrichment_admission_done_v1': 1, '__d10_chain_order': 2 }, audit_offset: 0, last_error: null, locked_at: null, lock_token: null };
 }
 const page = (extra: Record<string, unknown>) => ({ processed: 3, successful: 0, failed: 0, retryable: 0, permanent: 0,
   has_more: false, next_offset: null, total: 3, residue_failed: 0, ...extra });

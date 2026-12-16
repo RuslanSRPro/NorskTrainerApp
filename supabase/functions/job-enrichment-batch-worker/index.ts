@@ -1413,8 +1413,8 @@ async function enqueueLexinExampleTranslation(jobId: string, offset: number, lim
 // базову форму первой через Gemini — одиночные варианты помечает без
 // AI-вызова, дорого не выходит даже в маленьком батче.
 //
-// ВАЖНО: должна идти ПОСЛЕ authoritative_ai_fallback (все варианты
-// перевода — и Lexin, и AI-fallback — уже на месте) и ДО
+// C-1216-18 (D113): идёт ДО цепочек ИИ (только строки Lexin): основной перевод
+// карточки должен быть окончательным до выбора и проверки примера. По-прежнему ДО
 // translation_canonicalization и read-модель (они читают translation_rank
 // для выбора основного перевода — если запустить
 // её раньше, canonicalization зафиксирует ещё неправильный порядок).
@@ -1479,7 +1479,7 @@ async function enqueueTranslationReorderEnrichment(jobId: string, offset: number
 // ----------------------------------------------------------------------------
 // Translation canonicalization (entity_translations)
 //
-// Эта цепочка запускается ПОСЛЕ authoritative и authoritative_ai_fallback.
+// C-1216-18 (D113): запускается ПОСЛЕ translation_reorder и ДО цепочек ИИ.
 // Она не ходит в Lexin повторно. На вход получает только lexeme_id текущего
 // job и канонизирует уже записанные Lexin primary-переводы. Результат остаётся
 // в entity_translations — единственном контуре хранения переводов.
@@ -1547,7 +1547,7 @@ async function enqueueTranslationCanonicalization(
       // AI is used only when two or more candidates remain after dedup.
       // The precheck now only skips words with no Lexin/AI primary row at all.
       const {data:candidates,error:checkError}=await supabase.from('entity_translations')
-        .select('lexeme_id').in('lexeme_id',lexemeIds).in('source',['lexin','ai_fallback'])
+        .select('lexeme_id').in('lexeme_id',lexemeIds).eq('source','lexin')   // C-1216-18: AI rows keep their approved text
         .in('translation_type',['primary','expression_primary']).eq('translation_rank',1)
         .limit(1);
       if(checkError)return {ok:false,status:0,data:{error:safeStringify(checkError),stage:'canonicalization_precheck'}};

@@ -2,6 +2,7 @@ import { completeHomonymAnswer } from './homonym-answer.ts';
 import { linguisticText, pairLexinExample, lexinExampleEvidence } from '../_shared/example-evidence.ts';
 // C-1123-47: an unchanged sentence keeps its AI translation when the examples are rewritten
 import { carryLexinAiTranslations } from '../_shared/lexin-ai-translation-carry.ts';
+import { carryLexinOrder } from '../_shared/lexin-order.ts';   // C-1216-18
 import { basePosAnyToken } from '../_shared/part-of-speech.ts';
 import { lexinLemmaKey } from '../_shared/lexin-lemma.ts';
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
@@ -930,7 +931,7 @@ serve(async (req) => {
       t.translation_rank = rank;
     }
 
-    const dedupedTranslations = translations
+    let dedupedTranslations = translations
       .filter((t) => t.translation_rank !== -1)
       .map((t) => ({
         ...t,
@@ -939,6 +940,7 @@ serve(async (req) => {
         source_polysemy: entryLabels.get(Number(t.source_entry_id))?.pol ?? null,
         // Every Lexin refresh establishes a new raw ordering. Clear derived
         // state so reorder and canonicalization run again on that ordering.
+        // C-1216-18: unless the variants of the sense are the same as stored - see carryLexinOrder below.
         aspect_reorder_run: null,
         aspect_reorder_note: null,
         canonical_translation: null,
@@ -987,6 +989,22 @@ serve(async (req) => {
 
     const {error:exampleSchemaError}=await supabase.from('entity_examples').select('enrichment_evidence').limit(0);
     if(exampleSchemaError) return jsonResponse({ok:false,error:'EXAMPLE_EVIDENCE_SCHEMA_REQUIRED',stage:'preflight'},500);
+
+    // C-1216-18 (D113): the same variants of a sense keep their decided order and canonical text
+    let keptOrderGroups = 0;
+    if (dedupedTranslations.length) {
+      let prevTr = supabase.from('entity_translations').select('lexeme_id,expression_id,language_code,translation_type,source_entry_id,sense_rank,translation,translation_rank,aspect_reorder_run,aspect_reorder_note,canonical_translation,canonicalization_metadata')
+        .eq('source', LEXIN_SOURCE);
+      prevTr = lexemeId ? prevTr.eq('lexeme_id', lexemeId) : prevTr.is('lexeme_id', null);
+      prevTr = expressionId ? prevTr.eq('expression_id', expressionId) : prevTr.is('expression_id', null);
+      const { data: prevTranslations, error: prevTrError } = await prevTr;
+      // a failed read is not "no stored order": nothing of the card is overwritten (as C-1211-03)
+      if (prevTrError) return jsonResponse({ ok: false, stage: 'load_previous_translation_order',
+        error: 'SOURCE_CHECK_INCOMPLETE', detail: safeStringify(prevTrError) }, 503);
+      const carriedOrder = carryLexinOrder(dedupedTranslations, (prevTranslations ?? []) as any[]);
+      dedupedTranslations = carriedOrder.rows as typeof dedupedTranslations;
+      keptOrderGroups = carriedOrder.kept;
+    }
 
     // C-1123-47: the AI translation of an unchanged Lexin sentence is carried over (was erased by the rewrite and
     // translated again in every analysis); Lexin's own Ukrainian pair always wins
@@ -1050,6 +1068,7 @@ serve(async (req) => {
       exampleRows,
       'lexeme_id,expression_id,language_code,source,example_text',
     );
+    if (results['entity_translations']) (results['entity_translations'] as any).kept_order_groups = keptOrderGroups;   // C-1216-18
     if (results['entity_examples']) Object.assign(results['entity_examples'] as any, { carried_ai_translations: carriedAiTranslations, recheck_ai_translations: recheckAiTranslations });
 
     await upsertBatch(

@@ -14,7 +14,7 @@ test('reroute: only the AI chains start again; the audit and its heal pass are r
       '__d10_coverage_sweep__expression_ai_fallback': 1, '__d10_coverage_sweep__forms': 1, '__d10_audit_heal_pass': 1 } };
   S.rerouteAiChains(state);
   assert.equal(state.stage, 'enrichment');
-  assert.equal(state.enrichment_chain_index, 6);   // expression_ai_fallback
+  assert.equal(state.enrichment_chain_index, 8);   // expression_ai_fallback
   assert.equal(state.audit_offset, 0);
   assert.equal(state.enrichment_offsets.expression_ai_fallback, undefined);
   assert.equal(state.enrichment_offsets.authoritative_ai_fallback, undefined);

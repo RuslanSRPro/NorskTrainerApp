@@ -4,9 +4,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { groupRanks, hasRankTies } from './ranks.ts';
 // C-1206-06: complete reads
 import { readAllIn } from '../_shared/paged-read.ts';
+// C-1216-18: the version of the order decision, shared with the Lexin refresh that keeps it
+import { REORDER_RUN_ID } from '../_shared/lexin-order.ts';
 
 const WORKER_NAME = 'translation-aspect-reorder-worker';
-const RUN_ID = 'aspect-reorder-v2-batched-2026-08-20';
+const RUN_ID = REORDER_RUN_ID;
 
 // ФИКС (20.08.2026): было — ОДИН Gemini-вызов НА КАЖДУЮ multi-variant
 // группу, последовательно (for-цикл, до ~200 групп за один запуск крона,
@@ -87,6 +89,8 @@ serve(async (req) => {
     .in('language_code', ['uk', 'en'])
     .in('translation_type', ['primary', 'expression_primary'])
     .not('translation_rank', 'is', null)
+    // C-1216-18 (D113): the order of AI rows is their main sense, approved by the review - never changed here
+    .neq('source', 'ai_fallback')
     .is('aspect_reorder_run', null); // ещё не обработано этим воркером
 
   // C-1206-06: rows of the given cards / expressions read completely - one card can have dozens of Lexin variants
@@ -103,6 +107,7 @@ serve(async (req) => {
           .in('language_code', ['uk', 'en'])
           .in('translation_type', ['primary', 'expression_primary'])
           .not('translation_rank', 'is', null)
+          .neq('source', 'ai_fallback')
           .is('aspect_reorder_run', null)
           .in(column, chunk).order('id').limit(size);
         if (after) q = q.gt('id', after);
@@ -255,20 +260,10 @@ serve(async (req) => {
         results.push({ key, lemma: info.lemma, action: 'left_as_is', reason: decision.reasoning });
 
         if (!dryRun) {
-          await supabase
-            .from('entity_translations')
-            .update({ aspect_reorder_run: RUN_ID, aspect_reorder_note: 'synonym_cluster: ' + decision.reasoning })
-            .in('id', group.map((r) => r.id));
           // C-1117-22: the order stays, but two rows with the same rank get distinct ranks (old order, then id)
-          if (hasRankTies(group)) {
-            const fixed = groupRanks(group, []);
-            for (const row of group) {
-              const rank = fixed.get(row.id);
-              if (rank != null && rank !== row.translation_rank) {
-                await supabase.from('entity_translations').update({ translation_rank: rank }).eq('id', row.id);
-              }
-            }
-          }
+          const fixed = hasRankTies(group) ? groupRanks(group, []) : new Map<string, number>();
+          const writeError = await writeGroup(supabase, group, fixed, 'synonym_cluster: ' + decision.reasoning);
+          if (writeError) { leftAsIs--; failed++; results.pop(); results.push({ key, lemma: info.lemma, action: 'failed', error: writeError }); }
 
         }
         continue;
@@ -282,17 +277,12 @@ serve(async (req) => {
       for (const row of group) {
         const newRank = newRanks.get(row.id) ?? row.translation_rank;
         if (newRank !== row.translation_rank) anyChanged = true;
-
-        if (!dryRun) {
-          await supabase
-            .from('entity_translations')
-            .update({
-              translation_rank: newRank,
-              aspect_reorder_run: RUN_ID,
-              aspect_reorder_note: decision.reasoning,
-            })
-            .eq('id', row.id);
-        }
+      }
+      const writeError = dryRun ? null : await writeGroup(supabase, group, newRanks, decision.reasoning);
+      if (writeError) {
+        failed++;
+        results.push({ key, lemma: info.lemma, action: 'failed', error: writeError });
+        continue;
       }
 
       if (anyChanged) reordered++;
@@ -320,6 +310,25 @@ serve(async (req) => {
 // вместо одной группы за раз — тот же паттерн ref-сопоставления, что и в
 // ai-enrichment-worker/callGeminiBatch. Каждая группа получает свой "ref"
 // в промпте; модель обязана вернуть его же в ответе.
+// C-1216-18: the ranks first, the mark of the whole group last and only when every rank is written: a failed write leaves the
+// group open for the next attempt and is reported (before, the errors of these updates were not read). When a rank write
+// fails, the ranks already changed go back - a half-written order would be a new main translation.
+async function writeGroup(supabase: any, group: TranslationRow[], ranks: Map<string, number>, note: string): Promise<string | null> {
+  const changed = group.filter((r) => ranks.has(r.id) && ranks.get(r.id) !== r.translation_rank);
+  const done: TranslationRow[] = [];
+  for (const row of changed) {
+    const { error } = await supabase.from('entity_translations').update({ translation_rank: ranks.get(row.id) }).eq('id', row.id);
+    if (error) {
+      for (const d of done) await supabase.from('entity_translations').update({ translation_rank: d.translation_rank }).eq('id', d.id);
+      return `rank_write_failed (temporarily unavailable): ${error.message}`;
+    }
+    done.push(row);
+  }
+  const { error } = await supabase.from('entity_translations').update({ aspect_reorder_run: RUN_ID, aspect_reorder_note: note })
+    .in('id', group.map((r) => r.id));
+  return error ? `mark_write_failed (temporarily unavailable): ${error.message}` : null;
+}
+
 // C-1117-22: all rows of the groups the candidates belong to (also the rows processed before), same filters
 async function loadCompleteGroups(supabase: any, candidates: TranslationRow[]): Promise<TranslationRow[]> {
   const select = 'id, lexeme_id, expression_id, language_code, translation, translation_type, translation_rank, source_entry_id, sense_rank';
@@ -332,6 +341,7 @@ async function loadCompleteGroups(supabase: any, candidates: TranslationRow[]): 
         .in('language_code', ['uk', 'en'])
         .in('translation_type', ['primary', 'expression_primary'])
         .not('translation_rank', 'is', null)
+        .neq('source', 'ai_fallback')
         .limit(5000);
       if (error) throw new Error(`complete groups: ${error.message}`);
       for (const r of (data ?? []) as TranslationRow[]) {

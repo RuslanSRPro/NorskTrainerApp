@@ -204,6 +204,14 @@ function splitAndDedupeCandidates(rawTranslation: string): { original: string[];
   return { original, deduped };
 }
 
+// C-1216-18: the version of the decision (the prompt); kept in canonicalization_metadata.version
+const CANON_VERSION = 'canon-v5-2026-12-16';
+function decidedOnSameCandidates(r: any): boolean {
+  const m = r.canonicalization_metadata;
+  return r.canonical_translation != null && m?.version === CANON_VERSION && m.selected === r.canonical_translation &&
+    JSON.stringify(m.original) === JSON.stringify(splitAndDedupeCandidates(r.translation).original);
+}
+
 // ----------------------------------------------------------------------------
 // Кандидаты на канонизацию.
 // ----------------------------------------------------------------------------
@@ -233,12 +241,17 @@ async function findCanonCandidates(
       'id, lexeme_id, source_entry_id, language_code, translation, translation_type, source, canonical_translation, canonicalization_metadata',
     )
     .in('lexeme_id', lexemeIds)
-    .in('source', ['lexin', 'ai_fallback'])
+    // C-1216-18 (D113): the text of an AI row is the one its review approved; a part of it chosen here without a review broke
+    // the tie of its example and sometimes the meaning («місце, звідки видно» -> «звідки видно»)
+    .eq('source', 'lexin')
     .in('language_code', ['uk', 'en'])
     .in('translation_type', ['primary', 'expression_primary'])
     .eq('translation_rank', 1);
 
   const rows = (allRows ?? []).filter((r: any) => {
+    // C-1216-18: a decision of this version about the same candidates is not asked again - the forced pass of every audit
+    // could get another answer of the model for an unchanged row
+    if (decidedOnSameCandidates(r)) return false;
     if (forceRecanonicalize) return true;
 
     const reviewStatus =
@@ -589,7 +602,7 @@ async function writeCanonicalResult(
     .from('entity_translations')
     .update({
       canonical_translation: selected,
-      canonicalization_metadata: metadata,
+      canonicalization_metadata: { ...metadata, version: CANON_VERSION },
       updated_at: new Date().toISOString(),
     })
     .eq('id', translationId);
