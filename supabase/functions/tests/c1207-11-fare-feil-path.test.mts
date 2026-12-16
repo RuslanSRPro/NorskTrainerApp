@@ -29,7 +29,7 @@ test('before the lift: no explanation reaches the context (the empty basis of 08
 test('after the lift: NAOB\'s own explanation of the expression is the basis again', () => {
   const ctx = expressionContext(row([lifted]));
   const parsed = JSON.parse(ctx);
-  assert.deepEqual(parsed.definitions, [lifted.gloss_text]);
+  assert.deepEqual(parsed.definitions, ['komme på avveie (i religiøs henseende); avvike fra den rette tro']);   // C-1216-10: without «jf. fare vill»
   assert.equal(contextHasBasis(ctx), true);
   assert.equal(basisLostOf({ selectedContext: ctx }, oldRows, facts), false);
 });

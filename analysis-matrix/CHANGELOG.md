@@ -1,4 +1,8 @@
 # Журнал изменений анализа текста
+## 16.12.2026 · C-1216-10 · M324 · Своё толкование без отсылок, полный список форм
+
+Толкование NAOB передаётся без «jf. …» (1153 из 10640, 97 состояли только из отсылки). Формы NAOB дополняются парадигмой корневой карточки: проверяющий больше не отклоняет behersker, sitter за отсутствие в списке. Модели и формулировки не менялись, SQL нет. Порядок: ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker. Контроль: один аудит beherske markedet, styre kurs, trekke frem i lyset, sette pels, beherske. Далее: решение о снятии старых переводов, контроль C-1216-09, волны по 801 непроверенному и 184 старым. См. decisions/C-1216-10-own-explanation-and-forms.md.
+
 ## 16.12.2026 · C-1216-08 · M323 · «Слишком длинно» и «неверно» различает названное добавление
 
 Живая проверка C-1216-07: 32 из 36, вид отказа верен, но флаги проверяющего его не подтверждают. Старый перевод теперь сохраняется при виде retold и пустом added_content. Не выложено: сначала ai-review-experiment и скрипт C-1216-08_reviewer_check.ps1 (22 случая по 2 раза), затем ai-enrichment-worker, lexical-worker, lexin-example-translation-worker и возврат sette pels. Далее: stevne (сущ.) и слабая первая проверка слов, остальные AI_BASIS_LOST. См. decisions/C-1216-08-added-content-decides.md.

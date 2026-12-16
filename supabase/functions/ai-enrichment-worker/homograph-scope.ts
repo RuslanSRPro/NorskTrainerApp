@@ -2,6 +2,7 @@
 // different lexeme_id. A Lexin entry becomes a source of a card only when it is bound to THAT lexeme_id: the Lexin
 // worker writes a card's own rows only for the entries whose forms fit the card (R9); an entry it could not bind to one
 // card (same forms) is bound to none. Kept apart from index.ts so it can be tested without Deno.
+import { naobOwnText } from '../_shared/naob-own-text.ts';
 
 // own = the Lexin entry ids of the card's own rows; null = the card has no homograph card (no filter, as before)
 export function ownLexinEntries<T extends { entry_id?: unknown }>(entries: T[], own: Set<string> | null): T[] {
@@ -14,8 +15,9 @@ export function ownLexinEntries<T extends { entry_id?: unknown }>(entries: T[], 
 export function boundNaobSource(binding: { slug: string; definition: string | null } | null | undefined,
   lemma: string, pos: string | null): string | null {
   if (!binding?.slug) return null;
-  if (!binding.definition?.trim()) throw new Error(`NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION ${binding.slug}`);
-  return `NAOB ${binding.slug} (${lemma}, ${pos}): ${binding.definition}`;
+  const own = naobOwnText(binding.definition);   // C-1216-10: «jf. X» alone is no explanation
+  if (!own) throw new Error(`NAOB_BOUND_ARTICLE_WITHOUT_DEFINITION ${binding.slug}`);
+  return `NAOB ${binding.slug} (${lemma}, ${pos}): ${own}`;
 }
 
 // C-1119-11 (agreed 20.11.2026, synthetic check W25): a FAILED read of the card's NAOB binding is not "no binding".

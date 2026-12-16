@@ -29,6 +29,18 @@ export function componentMorphology(lemma: string, rows: any[]): SourceMorpholog
     url: `https://ord.uib.no/bm/article/${list[0].article_id}.json`, forms,
     complete: required.length > 0 && required.every(k => keys.has(k)), via: list[0].root_lexeme_id === null ? 'expression_v2_component' : 'expression_root' } as SourceMorphology;
 }
+/** The component's paradigm with the NAOB forms added - only for the same word: the same lemma and part of speech, and an
+ *  inflected form in common when NAOB gives one (a homonym with another inflection is never merged). */
+export function completedMorphology(naob: SourceMorphology, component: SourceMorphology | null): SourceMorphology {
+  const c: any = component, n: any = naob;
+  if (!c || c.status !== 'available' || lower(c.lemma) !== lower(n.lemma) || c.pos !== n.pos) return naob;
+  const base = new Set(['infinitive', 'noun_singular_indefinite', 'positive', 'base']);
+  const have = new Set((c.forms ?? []).map((f: any) => lower(f.value)));
+  const inflected = (n.forms ?? []).filter((f: any) => !base.has(f.form_key) && lower(f.value) !== lower(n.lemma));
+  if (inflected.length && !inflected.some((f: any) => have.has(lower(f.value)))) return naob;
+  const extra = (n.forms ?? []).filter((f: any) => !have.has(lower(f.value)));
+  return { ...c, forms: [...(c.forms ?? []), ...extra], completed_from: { source: 'NAOB', url: n.url ?? null } } as SourceMorphology;
+}
 // Batched reads of source caches only. A lexeme_id, a saved card form or old AI approval is never required.
 // C-1207-19 stage B: with readerOf every read of a card goes through d10_basis_read_v1 of that card (its manifest), so the
 // forms the example review sees are part of the checked basis (stage A read them outside the manifest). NAOB pages are
@@ -134,6 +146,12 @@ function attachOne(item: any, bm: { data: any[] | null; error: any }, naob: { da
       const own = (componentForms.data ?? []).filter((r: any) => String(r.expression_id) === item.candidate.id);
       const component = componentMorphology(item.candidate.lemma, own);
       if (component) morphology = component;
+    }
+    // C-1216-10: a NAOB article lists only its irregular forms (no present tense: 224 of 229 verb expressions), and the reviewer
+    // refused «behersker», «sitter» as unsupported. The same word's full paradigm of the confirmed root card completes it.
+    else if (item.candidate.pos === 'expression' && morphology.source === 'NAOB' && !componentForms.error) {
+      const own = (componentForms.data ?? []).filter((r: any) => String(r.expression_id) === item.candidate.id);
+      morphology = completedMorphology(morphology, componentMorphology(item.candidate.lemma, own));
     }
     item.candidate.selectedContext = JSON.stringify({ ...item.context, example_pattern: examplePattern(item.candidate.lemma,item.candidate.pos==='expression'),
       example_morphology: morphology });

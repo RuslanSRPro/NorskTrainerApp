@@ -23,6 +23,7 @@ import {
   type NaobArticle,
 } from '../_shared/d10-naob-forms.ts';
 import { basePos, NORWEGIAN_POS_NAME } from '../_shared/part-of-speech.ts';
+import { naobOwnText } from '../_shared/naob-own-text.ts';
 
 // card POS -> NAOB / Lexin / Wiktionary (Norwegian) name of the part of speech
 // C-1116-14 (step 3b): every part of speech (was noun / verb / adjective / adverb only, so a pronoun or a
@@ -93,10 +94,10 @@ export function selectNaobSenses(
       definitions: senses.map((s) => s.definition).filter(Boolean) } };
   });
   const same = scoped.filter((p) => p.article.status === 'ok' && p.article.headword === want &&
-    basePos(p.article.pos) === basePos(pos) && p.article.definitions.length > 0);
+    basePos(p.article.pos) === basePos(pos) && p.article.definitions.some((d) => naobOwnText(d)));
   if (!same.length) return { status: 'none' };
   const text = (list: typeof same) => list
-    .map((p) => `NAOB ${p.slug} (${want}, ${label}): ${p.article.definitions.join('; ')}`).join('\n');
+    .map((p) => `NAOB ${p.slug} (${want}, ${label}): ${p.article.definitions.map(naobOwnText).filter(Boolean).join('; ')}`).join('\n');
   if (same.length === 1) return { status: 'one', text: text(same), slugs: [same[0].slug] };
   // several articles of one part of speech: one card only when their forms
   // are the same (R8); without forms there is nothing to compare

@@ -7,6 +7,8 @@ import { unitSpellings } from '../_shared/expression-variants.ts';
 import { UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';
 // C-1211-01: the approved context compared by content (a verdict read back from jsonb has its keys in another order)
 import { sameJson } from '../_shared/canonical-json.ts';
+// C-1216-10: an explanation without the cross-references NAOB keeps in its text («…; jf. X»)
+import { naobOwnText } from '../_shared/naob-own-text.ts';
 
 const norm = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase()
   .replace(/[\[\]]/g, '').replace(/\|/g, '/').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
@@ -105,7 +107,7 @@ export function needsNaobReferenceGlosses(row: any): boolean {
   if (typeof raw.definition_preview === 'string' && raw.definition_preview.trim()) return false;
   const glosses = Array.isArray(raw.glosses) ? raw.glosses : [];
   return !glosses.some((g: any) => g?.type === 'direct' && sameNaobExpression(g.naob_form, row?.lemma) &&
-    typeof g.gloss === 'string' && g.gloss.trim() && !/^\s*se\s/i.test(g.gloss));
+    typeof g.gloss === 'string' && naobOwnText(g.gloss) && !/^\s*se\s/i.test(g.gloss));
 }
 
 // C-1119-03: the usable explanations among row.naob_reference_glosses (rows of naob_expression_glosses:
@@ -125,12 +127,13 @@ export function naobExpressionReferences(row: any): Array<{ source_form: string;
   return out.slice(0, 4);
 }
 
-export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> {
+export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null; source_text?: string }> {
   const list = Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [];
   const seen = new Set<string>();
-  const out: Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null }> = [];
+  const out: Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null; source_text?: string }> = [];
   for (const g of list) {
-    const gloss = typeof g?.gloss_text === 'string' ? g.gloss_text.trim() : '';
+    const source_text = typeof g?.gloss_text === 'string' ? g.gloss_text.trim() : '';
+    const gloss = naobOwnText(source_text);
     const exact = sameNaobExpression(g.expression_lemma, row?.lemma);
     const viaReference = naobExpressionReferences(row).some(ref =>
       g.resolved_reference?.target_form === ref.target_form &&
@@ -139,7 +142,7 @@ export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor
     if (g?.gloss_type !== 'direct' || !gloss || /^se\s/i.test(gloss) || (!exact && !viaReference) ||
         typeof g.naob_slug !== 'string' || !g.naob_slug.trim() || seen.has(norm(gloss))) continue;
     seen.add(norm(gloss));
-    out.push({ slug: g.naob_slug, anchor_id: g.anchor_id ?? null, gloss,
+    out.push({ slug: g.naob_slug, anchor_id: g.anchor_id ?? null, gloss, ...(gloss !== source_text ? { source_text } : {}),
       context: typeof g.context_label === 'string' && g.context_label.trim() ? g.context_label.trim() : null });
   }
   return out.sort((a, b) => Number(!!a.context) - Number(!!b.context)).slice(0, 4);
@@ -148,7 +151,7 @@ export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor
 // R4: the sense records of the explanations, the same text once (first place kept). The reference is stable while the
 // text is: provider + its own key (Ordbokene article, NAOB slug) + a code of the explanation text; the address says
 // where it is (article position / candidate record / NAOB anchor). An edited explanation is a new sense.
-export function definitionSenses(records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null }>) {
+export function definitionSenses(records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null; source_text?: string }>) {
   const seen = new Set<string>();
   const out: Array<{ ref: string; source: string; definition: string; examples: string[]; address: Record<string, unknown>; usage?: string }> = [];
   for (const r of records) {
@@ -156,14 +159,17 @@ export function definitionSenses(records: Array<{ definition: string; provider: 
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const owner = r.provider === 'NAOB' ? String(r.address.slug ?? 'x') : String(r.address.article_id ?? 'x');
-    out.push({ ref: `${r.provider === 'NAOB' ? 'naob' : 'ordbokene'}:${owner}:${addressCode(key)}`, source: r.provider,
+    out.push({ ref: `${r.provider === 'NAOB' ? 'naob' : 'ordbokene'}:${owner}:${addressCode(r.source_text ? norm(r.source_text) : key)}`, source: r.provider,   // C-1216-10: the address stays that of the stored text
       definition: r.definition, examples: [], address: r.address, ...(r.usage ? { usage: r.usage } : {}) });
   }
   return out.slice(0, EXPRESSION_SENSES_MAX);
 }
 
 // Only definitions belonging to this catalog entry; never the parent word's preview.
-export function expressionContext(row: any): string {
+export function expressionContext(input: any): string {
+  // C-1216-10: the synonym hints are NAOB texts as well
+  const row = Array.isArray(input?.naob_synonym_roots) ? { ...input, naob_synonym_roots: input.naob_synonym_roots.map((r: any) =>
+    typeof r?.gloss === 'string' ? { ...r, gloss: naobOwnText(r.gloss) || null } : r) } : input;
   const raw = row.ordbokene_snapshot && !(row.ordbokene_snapshot.groups?.length && row.raw_sources?.source === 'NAOB')
     ? {} : row.raw_sources ?? {};
   const evidence = row.verification_evidence ?? {};
@@ -174,9 +180,9 @@ export function expressionContext(row: any): string {
   // sources (Ordbokene article order first, then NAOB in its page order). Two or more distinct explanations -> the
   // expression has senses: the main sense is the first ordinary one (a restrictive NAOB label is skipped), each
   // translation names the sense it renders, and G7 checks an old translation against it. One explanation: unchanged.
-  const records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null }> = [];
-  const define = (definition: string, provider: string, address: Record<string, unknown>, usage: string | null = null) => {
-    definitions.push(definition); records.push({ definition, provider, address, usage });
+  const records: Array<{ definition: string; provider: string; address: Record<string, unknown>; usage: string | null; source_text?: string }> = [];
+  const define = (definition: string, provider: string, address: Record<string, unknown>, usage: string | null = null, source_text = definition) => {
+    definitions.push(definition); records.push({ definition, provider, address, usage, ...(source_text !== definition ? { source_text } : {}) });
   };
   let groups: DefinitionGroup[] = [];
   const ob = evidence.Ordbokene;
@@ -233,16 +239,19 @@ export function expressionContext(row: any): string {
       if (g?.type !== 'direct' || !sameNaobExpression(g.naob_form, row.lemma) ||
           typeof g.gloss !== 'string' || !g.gloss.trim() || typeof g.slug !== 'string' || !g.slug.trim() ||
           /^\s*se\s/i.test(g.gloss)) continue;   // C-1119-03: «se …» is a reference, not an explanation
-      define((g.context ? `[${g.context}] ` : '') + g.gloss.trim(), 'NAOB',
-        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null }, g.context ?? null);
+      const label = g.context ? `[${g.context}] ` : '', own = naobOwnText(g.gloss);
+      if (!own) continue;   // C-1216-10: «jf. X» alone is a reference too
+      define(label + own, 'NAOB',
+        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null }, g.context ?? null, label + g.gloss.trim());
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id ?? null, context: g.context ?? null });
     }
   }
   if (naob?.status==='done' && naob?.whole_unit_match===true && naob?.registered_entry===true) {
     for(const record of naob?.evidence?.raw_preview?.records??[]) {
       if(record?.registration_kind!=='meaning_headword'||!sameNaobExpression(record.expression_lemma,row.lemma)||
-        !record.anchor_id||!record.source_html_sha256||!record.source_fetched_at||!record.definition?.trim()) continue;
-      define(record.definition.trim(), 'NAOB', { provider: 'NAOB', slug: record.slug, anchor_id: record.anchor_id, kind: 'meaning_headword' });
+        !record.anchor_id||!record.source_html_sha256||!record.source_fetched_at||!naobOwnText(record.definition)) continue;
+      define(naobOwnText(record.definition), 'NAOB', { provider: 'NAOB', slug: record.slug, anchor_id: record.anchor_id, kind: 'meaning_headword' },
+        null, record.definition.trim());
       sources.push({provider:'NAOB',slug:record.slug,anchor_id:record.anchor_id,
         source_fetched_at:record.source_fetched_at,source_html_sha256:record.source_html_sha256});
     }
@@ -253,7 +262,8 @@ export function expressionContext(row: any): string {
   if (!definitions.length && unitConfirmed) {
     for (const g of naobReferenceDefinitions(row)) {
       define((g.context ? `[${g.context}] ` : '') + g.gloss, 'NAOB',
-        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' }, g.context);
+        { provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' }, g.context,
+        (g.context ? `[${g.context}] ` : '') + (g.source_text ?? g.gloss));
       sources.push({ provider: 'NAOB', slug: g.slug, anchor_id: g.anchor_id, context: g.context, via: 'reference' });
     }
   }

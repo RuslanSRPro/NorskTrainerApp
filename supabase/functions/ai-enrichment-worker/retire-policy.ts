@@ -7,6 +7,7 @@
 import { ENRICHMENT_REVIEW_CODES } from '../_shared/d10-review-decisions.ts';
 import { normalizeWord } from '../_shared/d10-naob-forms.ts';
 import { decodeHtmlEntities } from '../_shared/html-entities.ts';
+import { naobOwnText } from '../_shared/naob-own-text.ts';
 
 // C-1201-06: the refusal codes that say the word has no meaning of its own in this part of speech
 export const OWN_MEANING_REFUSALS = new Set(['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN']);
@@ -57,7 +58,9 @@ const normText = (v: unknown) => String(v ?? '').normalize('NFC').toLowerCase().
 /** An explanation for the comparison: spacing, case and edge punctuation normalized; bracketed labels KEPT. C-1215-04:
  *  HTML entities decoded (old contexts keep «&eacute;n», today's text is «én» since C-1118-08: the same letters). */
 export function comparableExplanation(v: unknown): string {
-  return normText(decodeHtmlEntities(String(v ?? ''))).replace(/^[\s;,.:|]+|[\s;,.:|]+$/g, '').trim();
+  // C-1216-10: an approval made with «…; jf. X» and today's text without the reference have the same explanation
+  const text = decodeHtmlEntities(String(v ?? ''));
+  return normText(naobOwnText(text) || text).replace(/^[\s;,.:|]+|[\s;,.:|]+$/g, '').trim();
 }
 /** The identity of one source record (an address of an explanation / sense / source): null = not identifiable. */
 export function basisIdentityKey(address: unknown): string | null {

@@ -39,6 +39,7 @@ import { refusalEntry, AiRefusalError, recordGeneration } from './refusal-entry.
 // D10 10.11.2026 (agreed): the retry of a WORD goes to OpenAI (generation + review), as expressions
 import { generateWordsOpenAI } from './openai-json.ts';
 // C-1117-26: a Lexin entry is a source of a card only when it is bound to that card (R8/R9)
+import { naobOwnText } from '../_shared/naob-own-text.ts';
 import { boundNaobSource, naobBindingFromRpc, ownLexinEntries } from './homograph-scope.ts';
 import type { ReviewInput, SubArticleUsage } from './pos-sense-guard.ts';
 import { cardTranslationFromBasis, fallbackTranslationBasis, withCardTranslation } from './card-translation-anchor.ts';
@@ -392,7 +393,7 @@ function extractNaobRawPreview(verificationEvidence: unknown): string | null {
           let slug = String(a.slug ?? '');
           try { slug = decodeURIComponent(slug); } catch { throwIfSourceDeferred(); /* as is */ }
           // C-1116-12: senses with their examples when stored, else the joined definitions
-          return `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${naobSensesText(a.senses) ?? a.definitions.map(String).join('; ')}`;
+          return `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${naobSensesText(a.senses) ?? naobDefinitionsText(a.definitions)}`;
         });
       if (articles.some((a: any) => Array.isArray(a?.senses) && a.senses.length)) maxChars = NAOB_SENSES_MAX_CHARS;
       raw = parts.length ? parts.join(' | ') : (typeof raw.preview === 'string' ? raw.preview : null);
@@ -826,7 +827,7 @@ function posScopedSources(candidate: EntityCandidate): Record<string, string | n
         const senses = naobSensesText(a.senses);
         return senses
           ? `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${senses}`
-          : `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${a.definitions.map(String).join('; ')}`;
+          : `NAOB ${slug}${a.pos ? ` (${a.pos})` : ''}: ${naobDefinitionsText(a.definitions)}`;
       });
       if (parts.length) {
         out.NAOB = parts.join(' || ').slice(0, articles.length > 1 ? NAOB_SENSES_MAX_CHARS * 2 : NAOB_SENSES_MAX_CHARS);
@@ -896,13 +897,17 @@ function sourceSensesText(candidate: EntityCandidate, source: 'Lexin' | 'Wiktion
 
 // C-1116-12: "sense 52978891 [muntlig, især gjentatt og forsterkende]: lyst; helt; quotes: «en lyse lyse blond pusling»"
 // (NAOB's own sense id; examples are the editorial ones, quotes only when a sense has none)
+// C-1216-10: the explanations of a NAOB article without its cross-references («| jf. X»)
+function naobDefinitionsText(definitions: unknown[]): string {
+  return definitions.map(naobOwnText).filter(Boolean).join('; ');
+}
 function naobSensesText(senses: unknown): string | null {
   if (!Array.isArray(senses) || !senses.length) return null;
   const parts = senses.map((s: any) => {
     const head = `sense ${s?.sense_id ?? '?'}${s?.sense_no ? ` (${s.sense_no})` : ''}${s?.usage ? ` [${s.usage}]` : ''}`;
     const ex = Array.isArray(s?.examples) && s.examples.length ? `; examples: ${s.examples.map((e: string) => `«${e}»`).join(' ')}`
       : Array.isArray(s?.quotes) && s.quotes.length ? `; quotes: ${s.quotes.map((e: string) => `«${e}»`).join(' ')}` : '';
-    return `${head}: ${String(s?.definition ?? '')}${ex}`;
+    return `${head}: ${naobOwnText(s?.definition)}${ex}`;
   });
   return parts.length ? parts.join(' | ') : null;
 }
