@@ -114,6 +114,16 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+// C-1216-23: when a source was downloaded is not what the review saw. An audit downloads the article again, so with the
+// time inside the context no unchanged translation was ever "same_context" (control runs 16.12: 98 re-checks, 98 had it).
+const DOWNLOAD_TIME_KEYS = new Set(['fetched_at', 'source_fetched_at']);
+export function withoutDownloadTimes(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDownloadTimes);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([k]) => !DOWNLOAD_TIME_KEYS.has(k)).map(([k, v]) => [k, withoutDownloadTimes(v)]));
+}
+
 export type CarryState = 'not_carried' | 'same_context' | 'context_changed';
 export function carriedTranslationState(evidence: any, currentContext: string,
   currentVersion: string = LEXIN_AI_TRANSLATION_VERSION): CarryState {
@@ -121,7 +131,8 @@ export function carriedTranslationState(evidence: any, currentContext: string,
   if (!ai || typeof ai !== 'object' || !ai.carried_over_at || ai.version !== currentVersion) return 'not_carried';
   const stored = ai?.review?.approved_proposal?.context;
   if (!stored || typeof stored !== 'object') return 'context_changed';
-  try { return canonicalJson(stored) === canonicalJson(JSON.parse(currentContext)) ? 'same_context' : 'context_changed'; }
+  const seen = (context: unknown) => canonicalJson(withoutDownloadTimes(context));
+  try { return seen(stored) === seen(JSON.parse(currentContext)) ? 'same_context' : 'context_changed'; }
   catch { return 'context_changed'; }
 }
 
