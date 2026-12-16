@@ -27,6 +27,6 @@ SQL с многострочной опорой для замены внутри 
 
 ## Открыто
 
-- 34 карточки с принятым переводом ИИ показывают его часть (synsvinkel: «звідки видно» вместо «місце, звідки видно»); у 19 из них из-за этого скрыт принятый пример. Новых таких случаев не будет, старые строки не изменены.
+- 34 карточки с обрезанным переводом ИИ разобраны в C-1216-20: 2 восстановлены, у 3 показан Lexin, 29 на повторную проверку: anstrenge, artikulere, avta, bøss, fatt, føre, forefinnes, forekomme, foreta, forlise, framstille, fremstille, gøy, henger, kalles, kosthold, likefram, motmæle, oppgangstid, overta, rangle, selvtillit, skylle, tiltro, tok, ty, umedgjørlig, uskjemt, verdsette.
 - holde stille: keep still допускает чтение без объекта. dele av: естественность примера.
 - Пакет C, этапы C и D.
