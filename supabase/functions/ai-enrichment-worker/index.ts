@@ -14,7 +14,7 @@ import { generateHighlightRepairs, applyModelHighlightRepair, literalHighlightRe
 import { ownExpressionSnapshot, unpinnedExpressionSnapshot } from './ordbokene-expression-context.ts';
 import { publicationProofs, PUBLISHED_WITHOUT_EXPLANATION } from '../_shared/ai-review-binding.ts';
 import { currentNaobRawSources } from './naob-current-raw.ts';
-import { needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
+import { comparedArticleSlugs, needsNaobReferenceGlosses, naobExpressionReferences, sameNaobExpression, expressionContext, expressionEvidence, currentExpressionEvidence, expressionTranslationsPayload,
   expressionOneLanguagePayload, currentJobG7Translation } from './expression-quality.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } from './expression-ai.ts';
@@ -1948,6 +1948,9 @@ export async function loadExpressionContext(supabase: ReturnType<typeof createEn
       .map((g: any) => String(g.gloss ?? '').match(/^se\s+([\p{L}\p{N}_-]+)\s*$/u)?.[1])
       .filter(Boolean))].slice(0, 4) as string[];
     if (slugs.length) naobReferenceGlosses.push(...await currentGlosses(null, slugs, 'direct', false, 100));
+    const compared = comparedArticleSlugs({ ...data, naob_reference_glosses: naobReferenceGlosses });   // C-1216-11
+    if (compared.length) naobReferenceGlosses.push(...(await currentGlosses(null, compared, 'direct', false, 300))
+      .filter((g: any) => sameNaobExpression(g.expression_lemma, data.lemma)));
     // C-1207-01 (decided 07.12.2026): a «se X» reference names its target only by its link - the text «se blå» has no
     // homograph number (query 1013: 0 of 4281 reference texts), so the address above ("blå") does not exist for a word
     // with homographs. The extractor keeps the link (reference_slug = the numbered article, reference_anchor_id = the

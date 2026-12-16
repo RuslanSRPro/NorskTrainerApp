@@ -1,3 +1,7 @@
+## 16.12.2026 · C-1216-11 · M325 · «jf. X» ведёт к статье с толкованием
+
+Аудит 86a635c5: sette pels → «давати шкурку» (ничего не потеряно), beherske снова с английским “be master of”, остальные сохранены. styre kurs упала с AI_BASIS_LOST: старое одобрение считало «jf. kurs» толкованием. Теперь отсылка не основа и в старых записях, а по «jf. X» читается статья слова, если в ней объяснено точно это выражение (kurs_2). SQL нет. Порядок: ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker. Контроль: styre kurs. Далее: решение о снятии старых переводов, контроль C-1216-09, волны по 801 непроверенному и 184 старым. См. decisions/C-1216-11-compared-article.md.
+
 ## 16.12.2026 · C-1216-10 · M324 · Своё толкование без отсылок, полный список форм
 
 Толкование NAOB передаётся без «jf. …» (1153 из 10640, 97 состояли только из отсылки). Формы NAOB дополняются парадигмой корневой карточки: проверяющий больше не отклоняет behersker, sitter за отсутствие в списке. Модели и формулировки не менялись, SQL нет. Порядок: ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker. Контроль: один аудит beherske markedet, styre kurs, trekke frem i lyset, sette pels, beherske. Далее: решение о снятии старых переводов, контроль C-1216-09, волны по 801 непроверенному и 184 старым. См. decisions/C-1216-10-own-explanation-and-forms.md.

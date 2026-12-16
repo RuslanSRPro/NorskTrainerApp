@@ -22,7 +22,10 @@ export const AI_BASIS_LOST = 'AI_BASIS_LOST';
 export function contextHasBasis(context: unknown): boolean {
   let c: any = context;
   if (typeof c === 'string') { try { c = JSON.parse(c); } catch { return false; } }
-  const filled = (v: unknown) => Array.isArray(v) && v.some((x) => (typeof x === 'string' ? x.trim() : x != null));
+  // C-1216-11 (audit 86a635c5, styre kurs): «jf. kurs» was stored as an explanation and is none - an approval made with it had
+  // no basis to lose, the card follows the ordinary rules instead of AI_BASIS_LOST
+  const text = (x: any) => typeof x === 'string' ? x : typeof x?.definition === 'string' ? x.definition : null;
+  const filled = (v: unknown) => Array.isArray(v) && v.some((x) => { const t = text(x); return t === null ? x != null && typeof x !== 'string' : !!naobOwnText(t); });
   return !!c && typeof c === 'object' && (filled(c.definitions) || filled(c.senses));
 }
 /** Old AI content (its enrichment evidence) that was approved with a meaning basis in its context. */

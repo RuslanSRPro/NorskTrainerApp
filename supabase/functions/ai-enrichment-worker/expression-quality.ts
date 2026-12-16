@@ -127,6 +127,24 @@ export function naobExpressionReferences(row: any): Array<{ source_form: string;
   return out.slice(0, 4);
 }
 
+// C-1216-11: an article that only compares («styre kurs»: «jf. kurs») names the word whose article explains this expression
+// («styre/ligge kurs» in kurs_2). The text has no homograph number, so the numbered addresses are read too. Only single
+// words; naobReferenceDefinitions still takes nothing but exactly this expression.
+export function comparedArticleSlugs(row: any): string[] {
+  const list = [...(Array.isArray(row?.raw_sources?.glosses) ? row.raw_sources.glosses : []),
+    ...(Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [])];
+  const words = new Set<string>();
+  for (const g of list) {
+    const text = String(g?.gloss ?? g?.gloss_text ?? '').trim();
+    if (!text || naobOwnText(text) || !sameNaobExpression(g.naob_form ?? g.expression_lemma, row?.lemma)) continue;
+    for (const part of text.replace(/^(?:jf\.?|jamfør|se)\s+(?:også\s+)?/iu, '').split(/[,;]/)) {
+      const word = part.trim().toLowerCase();
+      if (/^[\p{L}-]+$/u.test(word)) words.add(word);
+    }
+  }
+  return [...words].slice(0, 3).flatMap((w) => [w, `${w}_1`, `${w}_2`, `${w}_3`, `${w}_4`]);
+}
+
 export function naobReferenceDefinitions(row: any): Array<{ slug: string; anchor_id: string | null; gloss: string; context: string | null; source_text?: string }> {
   const list = Array.isArray(row?.naob_reference_glosses) ? row.naob_reference_glosses : [];
   const seen = new Set<string>();

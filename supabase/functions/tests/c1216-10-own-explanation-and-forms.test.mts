@@ -75,3 +75,32 @@ test('the whole path: the context given to the generator and the reviewer has th
   await S.attachExampleSourceContext(client, [{ candidate, missing: ['example'] }]);
   assert.ok(JSON.parse(candidate.selectedContext).example_morphology.forms.some((f: any) => f.value === 'behersker'));
 });
+
+// ---------------------------------------------------------------- C-1216-11: audit 86a635c5, styre kurs («jf. kurs» -> AI_BASIS_LOST)
+(globalThis as any).Deno.serve = () => ({}); const env = (globalThis as any).Deno.env; env.get = ((g) => (k: string) => g?.(k) ?? 'x')(env.get);
+const W = await import('../ai-enrichment-worker/index.ts');
+const styre = { id: 'e1', lemma: 'styre kurs', pos: 'expression', verification_evidence: { NAOB: { status: 'done', whole_unit_match: true, registered_entry: true, found: true } },
+  raw_sources: { source: 'NAOB', source_type: 'uttrykk', glosses: [{ slug: 'styre_2', type: 'direct', anchor_id: '1', naob_form: 'styre kurs', context: null, gloss: 'jf. kurs' }] } };
+const cached = [{ naob_slug: 'styre_2', anchor_id: '1', expression_lemma: 'styre kurs', gloss_type: 'direct', gloss_text: 'jf. kurs' },
+  { naob_slug: 'kurs_2', anchor_id: '2', expression_lemma: 'styre/ligge kurs', gloss_type: 'direct', gloss_text: 'styre, ligge an den ønskede retning; seile i ønsket retning' },
+  { naob_slug: 'kurs_1', anchor_id: '3', expression_lemma: 'ta kurs', gloss_type: 'direct', gloss_text: 'delta i undervisning' }];
+const load = async (rows: any[]) => { const c: any = { kind: 'expression', id: 'e1', lemma: 'styre kurs', pos: 'expression' };
+  await W.loadExpressionContext({ rpc: async (_n: string, a: any) => ({ data: { fp: 'f', rows: a.p_kind === 'expression_row' ? [structuredClone(styre)] : a.p_kind === 'naob_glosses'
+    ? rows.filter((r) => (!a.p_args.slugs || a.p_args.slugs.includes(r.naob_slug)) && (!a.p_args.lemmas || a.p_args.lemmas.includes(r.expression_lemma)) && (!a.p_args.gloss_type || a.p_args.gloss_type === r.gloss_type)) : [] }, error: null }) } as any, c);
+  return JSON.parse(c.selectedContext); };
+
+test('C-1216-11: «jf. kurs» leads to the article that explains this expression, and to no other expression of it', async () => {
+  assert.deepEqual(Q.comparedArticleSlugs(styre), ['kurs', 'kurs_1', 'kurs_2', 'kurs_3', 'kurs_4']);
+  const c = await load(cached);
+  assert.deepEqual(c.definitions, ['styre, ligge an den ønskede retning; seile i ønsket retning']); assert.equal(c.sources[0].slug, 'kurs_2');
+  const none = await load(cached.filter((r) => r.naob_slug !== 'kurs_2')); assert.deepEqual(none.definitions, []); assert.equal(none.no_definition, true);
+  assert.deepEqual(Q.comparedArticleSlugs({ ...styre, raw_sources: { glosses: [{ ...styre.raw_sources.glosses[0], gloss: 'styre båten; jf. kurs' }] } }), [], 'an own explanation needs no other article');
+});
+
+test('C-1216-11: an approval whose only «explanation» was a reference had no basis to lose; a real one still has', () => {
+  const ev = (definitions: string[]) => ({ review: { approved_proposal: { context: { basis: 'expression', definitions, sources: [{ provider: 'NAOB', slug: 'styre_2', anchor_id: '1' }] } } } });
+  const today = { basis: 'expression', definitions: [], sources: [] };
+  assert.equal(R.evidenceHadBasis(ev(['jf. kurs'])), false); assert.equal(R.basisContinuity(ev(['jf. kurs']), today).lost, false);
+  assert.equal(R.evidenceHadBasis(ev(['seile; jf. kurs'])), true); assert.equal(R.basisContinuity(ev(['seile; jf. kurs']), today).reason, 'no_basis_today');
+  assert.equal(R.contextHasBasis({ senses: [{ definition: 'jf. kurs' }] }), false); assert.equal(R.contextHasBasis({ senses: [{ definition: 'seile' }] }), true); assert.equal(R.contextHasBasis({ senses: [{ ref: 'x' }] }), true);
+});
