@@ -2,7 +2,8 @@
 // is retired with a backup (SQL d10_retire_refused_ai_content_v2) instead of being kept:
 //  - a confirmed refusal: words NO_OWN_MEANING_FOR_POS / ONLY_OTHER_POS_KNOWN, expressions NOT_A_FIXED_EXPRESSION;
 //  - G7: the old content failed today's review AND the new generation failed too - both real review verdicts (D12 list),
-//    never a failure (exception, missing review, identity problem).
+//    never a failure (exception, missing review, identity problem). C-1216-13 (decided 16.12.2026): this one is NOT
+//    retired any more - the worker keeps the old translation and marks it unconfirmed.
 // MEANING_UNKNOWN alone retires nothing (the AI does not know; old content that passes today's review stays).
 import { ENRICHMENT_REVIEW_CODES } from '../_shared/d10-review-decisions.ts';
 import { normalizeWord } from '../_shared/d10-naob-forms.ts';

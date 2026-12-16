@@ -78,6 +78,8 @@ function harness(referenceFixtures=false){
       const ids=args.p_lexeme_ids||args.p_ids||[];
       if(name==='get_canonical_lexeme_translations_v1')return {data:ids.filter(id=>!state.noReferenceTranslation||id!=='reference').map(id=>({lexeme_id:id,language_code:'uk',translation:'переклад '+id})),error:null};
       if(name==='get_canonical_lexeme_examples_v1')return {data:ids.map(id=>({lexeme_id:id,example_text:'Eksempel '+id})),error:null};
+      if(name==='get_lexeme_translation_unconfirmed_v1')return state.unconfirmedFails?{data:null,error:{message:'no such function'}}:
+        {data:(state.unconfirmed||[]).filter(id=>ids.includes(id)).map(id=>({lexeme_id:id,language_code:'uk'})),error:null};
       if(name==='get_homonym_cards_v1')return {data:ids.map(id=>({id,lemma:id,pos:'noun',translation_ua:'омонім'})),error:null};
       return {data:[],error:null};
     }};
@@ -168,4 +170,17 @@ test('failed load clears the in-flight entry and permits retry',async()=>{
   await assert.rejects(api.getLearningWordsFromSupabase({daily_limit:4}),/simulated load failure/);
   const result=await api.getLearningWordsFromSupabase({daily_limit:4});
   assert.equal(result.length,4);
+});
+
+test('C-1216-13: a card with an unconfirmed old translation is not trained in any set; by id it is loaded with its mark',async()=>{
+  for(const study_set of ['new','due','weak','all']){
+    const {api,state}=harness();
+    const before=(await api.getLearningWordsFromSupabase({study_set,daily_limit:50})).map(w=>w.id);
+    state.unconfirmed=[before[0]];
+    const after=await api.getLearningWordsFromSupabase({study_set,daily_limit:50});
+    assert.deepEqual(after.map(w=>w.id),before.slice(1),study_set);
+    assert.ok(after.every(w=>w.translation_unconfirmed===false));
+    state.unconfirmedFails=true;
+    assert.deepEqual((await api.getLearningWordsFromSupabase({study_set,daily_limit:50})).map(w=>w.id),before,'a failed read hides nothing');
+  }
 });

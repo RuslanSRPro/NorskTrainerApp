@@ -395,6 +395,12 @@ function previewSourceLabel(word: any, lang: AppLanguage): string {
 function approxMark(item: any, code: "ua"|"en") {
   return item?.[`${code}_approx`]===true?"≈ ":"";
 }
+// C-1216-13: the review did not confirm this old translation; the card is not trained until it is checked again
+function unconfirmedNote(lang: AppLanguage) {
+  if(lang==="ua")return "Переклад не підтверджено. У навчанні не показується — запустіть перевірку в «Проблемні слова».";
+  if(lang==="no")return "Oversettelsen er ikke bekreftet og brukes ikke i treningen. Kjør kontrollen på nytt under problemord.";
+  return "Translation not confirmed. Not used in training — run the check again in the problem words.";
+}
 function pickTranslation(item: any, lang: AppLanguage) {
   if (!item) return "";
   const ua=item.ua||item.meaning_ua||"";
@@ -1659,6 +1665,7 @@ export default function ReadingScreen() {
           <>
             <CompoundWordText value={formatDisplayLemma(cardLemma,cardWord)} word={cardWord} style={[s.modalWord,{fontSize:searchCardFonts.word,lineHeight:Math.ceil(searchCardFonts.word*1.15)}]} mainColor={cardWord?.isCompound||cardWord?.is_compound||isIrregularMorphology(cardWord)?T.danger:T.textPrimary} componentColor={T.textPrimary} separatorColor={T.danger} plainColor={T.textPrimary} />
             <Text style={[s.modalTrans,{color:T.accent,fontSize:searchCardFonts.translation,lineHeight:Math.ceil(searchCardFonts.translation*1.25)}]}>{bothTranslations(cardWord,lang)}</Text>
+            {cardWord?.translation_unconfirmed===true?<Text style={[s.exText,{color:T.danger,fontSize:searchCardFonts.meta}]}>{unconfirmedNote(lang)}</Text>:null}
             <View style={s.modalMetaRow}>
               <View style={{flexDirection:"row",alignItems:"center",gap:6,flexShrink:1,flexWrap:"wrap",minWidth:0}}>
                 <Text style={[s.modalCat,{color:T.textMuted,fontSize:searchCardFonts.meta}]}>{categoryLabel(cardWord?.category||cardWord?.type||"",cardWord,lang)}{previewWord?.gender ? ` · ${previewWord.gender}` : ""}</Text>

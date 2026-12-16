@@ -13,9 +13,8 @@ test('only the two confirmed refusals retire a word card (not MEANING_UNKNOWN, n
   assert.match(policy, /export const OWN_MEANING_REFUSALS = new Set\(\['NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN'\]\)/);
   assert.match(sql, /p_reason NOT IN \('NO_OWN_MEANING_FOR_POS', 'ONLY_OTHER_POS_KNOWN'\)/);
 });
-test('the retire step replaces the G7 "≈" mark (C-1201-07: G7 no longer keeps a doubly refused old row)', () => {
-  assert.match(index, /const retireReason = retireReasonOf\(p\.candidate, reviews\.get\(idx\)\);\s+if \(retireReason\) await retireRefusedAiContent\(/);
-  assert.doesNotMatch(index, /await markOldTranslationUnconfirmed\(/);
+test('a confirmed refusal retires; C-1216-13: a doubly refused old row is marked, never retired', () => {
+  assert.match(index, /const retireReason = retireReasonOf\(p\.candidate, reviews\.get\(idx\)\);\s+const keepMarked = retireReason === G7_DOUBLE_REFUSAL;\s+if \(keepMarked\) await markOldTranslationUnconfirmed\([^\n]+\n\s+else if \(retireReason\) await retireRefusedAiContent\(/);
 });
 test('SQL retires only AI rows of the card and keeps them in the backup', () => {
   assert.match(sql, /DELETE FROM public\.entity_translations t\s+WHERE t\.lexeme_id = p_lexeme_id AND lower\(coalesce\(t\.source, ''\)\) = 'ai_fallback'/);

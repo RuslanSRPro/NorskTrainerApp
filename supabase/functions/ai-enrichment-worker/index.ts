@@ -175,7 +175,7 @@ import { HOMOGRAPH_SAME_TRANSLATION, homographConstraint, mergeSiblings, sameAsS
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
-import { retireReasonOf, basisContinuityOf, basisFactRequests, basisLossText, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
+import { retireReasonOf, G7_DOUBLE_REFUSAL, basisContinuityOf, basisFactRequests, basisLossText, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
 import { naobIdentityOf } from '../_shared/naob-article-identity.ts';   // C-1207-14
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -3177,14 +3177,16 @@ export async function processCandidatesBatch(
         // C-1201-06/07 (decided 01.12.2026): an earlier AI translation / example is kept only when it passes today's
         // review (G7 above). It is retired with a backup (never kept as "≈") when
         //  - the AI refuses with a confirmation that the card has nothing to enrich (words: NO_OWN_MEANING_FOR_POS /
-        //    ONLY_OTHER_POS_KNOWN; expressions: NOT_A_FIXED_EXPRESSION), or
-        //  - the old content failed today's review (G7) AND the new generation failed too (was C-1116-09: kept as "≈").
-        // The card then has no AI content and is a final case; every later analysis processes it again in full.
+        //    ONLY_OTHER_POS_KNOWN; expressions: NOT_A_FIXED_EXPRESSION)
+        //  (the card then has no AI content and is a final case; every later analysis processes it again in full).
+        // C-1216-13: the old content failed today's review AND the new generation failed too -> the old one stays, marked.
         const retireReason = retireReasonOf(p.candidate, reviews.get(idx));
-        if (retireReason) await retireRefusedAiContent(supabase, p.candidate, retireReason, errors);
+        const keepMarked = retireReason === G7_DOUBLE_REFUSAL;
+        if (keepMarked) await markOldTranslationUnconfirmed(supabase, p.candidate, errors);
+        else if (retireReason) await retireRefusedAiContent(supabase, p.candidate, retireReason, errors);
         processed.push({ kind: p.candidate.kind, id: p.candidate.id, lemma: p.candidate.lemma,
           needs_review: true, needs_review_fields: p.missing,
-          ...(retireReason ? { ai_content_retired: retireReason } : {}),
+          ...(keepMarked ? { old_translation_unconfirmed: true } : retireReason ? { ai_content_retired: retireReason } : {}),
           quality_version: QUALITY_VERSION, quality_reason: reviews.get(idx) ?? 'AI_IDENTITY_MISSING',
           ...(p.candidate.kind === 'expression' ? {quality_detail:p.candidate.qualityDiagnostic ?? null, generation_attempts:attempt+1} : {}),
           translations_written: 0, example_written: false });
@@ -4347,21 +4349,30 @@ async function retireRefusedAiContent(
   applyRefreshed(candidate.basisManifest, (data as any)?.refreshed);
 }
 
-// C-1201-07: no longer called - an old translation that fails today's review and whose replacement fails too is
-// retired (retireReasonOf), not kept as "≈". Kept for reference only.
+// C-1216-13 (decided 16.12.2026): the old translation was refused and the new one too - the model no longer removes the old
+// one. It stays marked g7_unconfirmed (listed in the problem words, not trained) until an accepted one replaces or
+// confirms it. The same guard as the retirement; only the rows the review refused are marked.
 async function markOldTranslationUnconfirmed(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
   errors: Record<string, unknown>[],
 ): Promise<void> {
   const old = candidate.g7Old;
-  if (!old) return;
-  for (const row of old.rows) {
-    const evidence = { ...(row.evidence ?? {}), g7_unconfirmed: { reason: old.reason, at: new Date().toISOString() } };
-    const { error } = await supabase.from('entity_translations')
-      .update({ enrichment_evidence: evidence, confidence: 'low' }).eq('id', row.id);
-    if (error) errors.push({ id: candidate.id, lemma: candidate.lemma, error: `G7_MARK_FAILED: ${error.message}` });
+  if (!old?.rows.length) return;
+  const isExpression = candidate.kind === 'expression';
+  const { data, error } = await supabase.rpc('d10_mark_old_translation_unconfirmed_guarded_v1', {
+    p_lexeme_id: isExpression ? (candidate.lexemeId ?? null) : candidate.id,
+    p_expression_id: isExpression ? candidate.id : null,
+    p_job_id: candidate.jobId ?? null, p_ids: old.rows.map((r) => r.id), p_reason: old.reason,
+    p_manifest: candidate.basisManifest ?? [],
+  });
+  if (error) {
+    const guard = guardFailureOf(error.message ?? error);
+    errors.push({ id: candidate.id, lemma: candidate.lemma,
+      error: guard ? `G7_MARK_DEFERRED: ${guard} - nothing marked` : `G7_MARK_FAILED: ${error.message}` });
+    return;
   }
+  applyRefreshed(candidate.basisManifest, (data as any)?.refreshed);
 }
 
 // D10 15.10.2026: review outcomes worth one more generation (the answer was

@@ -164,6 +164,9 @@ function database() {
       case 'd10_naob_basis_identity_v1': return ok({});
       case 'd10_lexin_english_binding_get_v1': return ok(bindings[a.p_entity_id] ?? null);
       case 'd10_lexin_english_binding_put_v1': log.push('BIND'); bindings[a.p_entity_id] = jsonb(a.p_binding); return ok(null);
+      case 'd10_mark_old_translation_unconfirmed_guarded_v1': { log.push('MARK');   // C-1216-13: as the SQL does - the evidence only
+        for (const t of tr) if (a.p_ids.includes(t.id)) t.enrichment_evidence = { ...t.enrichment_evidence, g7_unconfirmed: { reason: a.p_reason, at: new Date().toISOString(), job_id: a.p_job_id } };
+        return ok({ ok: true, marked: a.p_ids.length, refreshed: [] }); }
       case 'd10_retire_refused_ai_content_guarded_v1': log.push('RETIRE'); return ok({ ok: true });
       default: return ok(null);
     }
@@ -458,6 +461,7 @@ for (const kind of ['lexeme', 'expression'] as const) test(`C-1216-01, ${kind}: 
 // ---------------------------------------------------------------- C-1216-02 (R-EN): gå over styr c908cebb, stevne / beherske 8c226662
 // the card keeps a Lexin English of ANOTHER sense: the Ukrainian is judged by its own basis, published and never retired for it
 const plainTest = test;
+const paidUnmarked: Record<string, number> = {};
 const otherSense = (c: Call, ukOk: (x: any) => boolean, exampleOk: (x: any) => boolean = () => true) => verdicts(c, (x) => ({ example: exampleOk(x) })).map((v, i) => {
   const asked = c.refs[i].missing.includes('translation_ua'); if (!asked) return v; const uk = ukOk(c.refs[i]);
   return { ...v, language_pair_supported: false, same_selected_sense: false, en_scope_supported: false, meaning_en: false, uk_scope_supported: uk, meaning_uk: uk, translation_supported: uk, supported: false,
@@ -580,15 +584,22 @@ for (const kind of ['lexeme', 'expression'] as const) {
 
 // ---------------------------------------------------------------- C-1216-07: audit 288a07b6, sette pels - a right but long old translation and no good new one
 for (const kind of ['lexeme', 'expression'] as const) for (const [fault, kept] of [['retold', true], ['meaning', false], ['added', false]] as const) {
-  plainTest(`C-1216-07, ${kind}: the old translation is refused (${fault}), the new one too -> the old one ${kept ? 'stays' : 'is retired as before'}`, async () => {
-    const db = await oldContent(kind, ['uk', 'en'], true); const before = shown(db, 'uk'); let retired = 0;
+  plainTest(`C-1216-07, ${kind}: the old translation is refused (${fault}), the new one too -> the old one stays${kept ? '' : ', marked unconfirmed (C-1216-13)'}`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); const before = shown(db, 'uk'); let marked = 0, paid = 0;
     const own = (c: Call) => verdicts(c, () => ({})).map((v: any, i: number) => {
       const old = c.refs[i].answer?.translation_ua?.[0] === 'старий переклад';
       const scope = false, form = true;   // C-1216-08: as the live reviewer answers - the flags are the same for a long and for a wrong translation
       return { ...v, translation_supported: false, supported: false, meaning_uk: scope, natural_uk: form, uk_scope_supported: scope, uk_well_formed: form, en_scope_supported: false, meaning_en: false,
         refusal_kind: old ? (fault === 'added' ? 'retold' : fault) : 'meaning', added_content: old && fault === 'added' ? 'сидіти' : '', quality_reason: 'q', reason: 'r', translation_reason: 't',
         translation_pairs: v.translation_pairs.map((p: any) => ({ ...p, uk_supported: scope, uk_well_formed: form, en_supported: false, reason: 'p' })) }; });
-    for (let n = 0; n < 4; n++) { const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, own(c)) : reply(c, proposals(c))); if (r.log.includes('RETIRE')) retired++; }
-    assert.equal(retired > 0, !kept, 'retired ' + retired); assert.deepEqual(shown(db, 'uk'), before);
+    for (let n = 0; n < 4; n++) { const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, own(c)) : reply(c, proposals(c))); if (r.log.includes('MARK')) marked++; assert.ok(!r.log.includes('RETIRE')); paid += r.generation + r.review; }
+    assert.equal(marked > 0, !kept, 'marked ' + marked); paidUnmarked[kind] ??= paid; assert.equal(paid, paidUnmarked[kind], 'the mark costs nothing more than the same refusal without it');
+    assert.equal(db.tr.some((t) => t.enrichment_evidence?.g7_unconfirmed), !kept); assert.deepEqual(shown(db, 'uk'), before);
+    if (kept) return;   // C-1216-13: the next analysis - an accepted review (of the old one) or an accepted new one ends the mark
+    for (const uk of [true, false]) { const next = { ...database() }; next.tr.push(...structuredClone(db.tr)); next.ex.push(...structuredClone(db.ex));
+      for (const t of [...next.tr, ...next.ex]) for (const p of ['job_publication', 'g7_publication']) if (t.enrichment_evidence?.[p]) t.enrichment_evidence[p].job_id = uuid(901);
+      await queue(next, kind, uk ? brain(() => ({})) : brain((x: any) => ({ uk: x.answer?.translation_ua?.[0] !== 'старий переклад' })));
+      assert.ok(!next.tr.some((t) => t.enrichment_evidence?.g7_unconfirmed), say(next.tr)); assert.equal(shown(next, 'uk').length, 1);
+      assert.equal(shown(next, 'uk')[0], uk ? before[0] : 'ai_fallback:новий переклад'); }
   });
 }

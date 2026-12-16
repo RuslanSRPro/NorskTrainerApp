@@ -238,7 +238,7 @@ async function mapLexemeRows(rows: any[]) {
     return value;
   });
 
-  const [formsState, translationState, exampleState, approxState, homonymState, expressionCategoryState] = await Promise.allSettled([
+  const [formsState, translationState, exampleState, approxState, unconfirmedState, homonymState, expressionCategoryState] = await Promise.allSettled([
     timed('forms',fetchFormsMap(lexemeIds)),
     timed('translations',lexemeIds.length > 0
       ? supabase.rpc('get_canonical_lexeme_translations_v1', {
@@ -250,6 +250,10 @@ async function mapLexemeRows(rows: any[]) {
     // without an Ordbøkene article (shown with "≈"). A failure only hides the mark.
     timed('translation_marks',lexemeIds.length > 0
       ? supabase.rpc('get_lexeme_translation_approx_v1', { p_lexeme_ids: lexemeIds })
+      : Promise.resolve({ data: [], error: null } as any)),
+    // C-1216-13: an old AI translation the review did not confirm: marked on the card, not trained
+    timed('translation_unconfirmed',lexemeIds.length > 0
+      ? supabase.rpc('get_lexeme_translation_unconfirmed_v1', { p_lexeme_ids: lexemeIds })
       : Promise.resolve({ data: [], error: null } as any)),
     timed('homonyms',fetchHomonymCards(homonymIds)),
     // D10 10.11.2026 (D10_expression_category_label_v2): category of expression
@@ -291,6 +295,11 @@ async function mapLexemeRows(rows: any[]) {
     if (row?.lexeme_id && row?.language_code) approx.add(`${row.lexeme_id}:${row.language_code}`);
   }
 
+  const unconfirmedResult = unconfirmedState.status === 'fulfilled'
+    ? unconfirmedState.value : { data: [], error: unconfirmedState.reason } as any;
+  if (unconfirmedResult.error) console.error('Unconfirmed translation marks load failed:', unconfirmedResult.error);
+  const unconfirmed = new Set<string>((unconfirmedResult.data || []).map((row: any) => String(row?.lexeme_id || '')));
+
   const expressionCategoryResult = expressionCategoryState.status === 'fulfilled'
     ? expressionCategoryState.value : { data: [], error: expressionCategoryState.reason } as any;
   if (expressionCategoryResult.error) console.error('Expression categories load failed:', expressionCategoryResult.error);
@@ -311,6 +320,7 @@ async function mapLexemeRows(rows: any[]) {
         mapped.definition_rows = getCachedDefinitionRows(row.id) ?? null;
         mapped.ua_approx = approx.has(`${row.id}:uk`);
         mapped.en_approx = approx.has(`${row.id}:en`);
+        mapped.translation_unconfirmed = unconfirmed.has(String(row.id));
         mapped.expression_category = expressionCategories.get(row.id) || '';
       }
       return mapped;
@@ -874,6 +884,11 @@ function hasTranslation(item: any): boolean {
   return Boolean(String(item?.ua ?? '').trim() || String(item?.en ?? '').trim());
 }
 
+// C-1216-13: nor a card whose old translation the review did not confirm (it stays in search and in the problem words)
+function isTrainable(item: any): boolean {
+  return hasTranslation(item) && item?.translation_unconfirmed !== true;
+}
+
 const pendingLearningLoads = new Map<string, Promise<any[]>>();
 export function getLearningWordsFromSupabase(settings?: LearningSettings): Promise<any[]> {
   const limit = settings?.daily_limit || 50;
@@ -884,7 +899,7 @@ export function getLearningWordsFromSupabase(settings?: LearningSettings): Promi
   const started = Date.now();
   const request = (async()=>{
     const words = await getLearningWordsUnfiltered({ ...(settings ?? {}), daily_limit: limit * 2, train_reference_words: includeReference } as LearningSettings);
-    const result = (words as any[]).filter(hasTranslation).slice(0,limit);
+    const result = (words as any[]).filter(isTrainable).slice(0,limit);
     console.info('[training-load]',{elapsed_ms:Date.now()-started,cards:result.length});
     return result;
   })();

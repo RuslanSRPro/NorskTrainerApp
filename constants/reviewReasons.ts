@@ -41,6 +41,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
   // C-1216-02 (R-EN): the Ukrainian is confirmed; the English of the dictionary is of another sense (detail: which one)
   english_other_sense: { ua: 'англійська зі словника має інше значення (український переклад підтверджено)', en: 'the dictionary English has another meaning (the Ukrainian translation is confirmed)', no: 'den engelske ordboksoversettelsen har en annen betydning (den ukrainske er bekreftet)' },
+  // C-1216-13: the review did not confirm the old translation and no better one was accepted; it stays, not trained
+  old_translation_unconfirmed: { ua: 'старий переклад не підтверджено перевіркою — у навчанні не показується, запустіть ще раз', en: 'the old translation was not confirmed by the review — not used in training, run it again', no: 'den gamle oversettelsen ble ikke bekreftet av kontrollen — brukes ikke i treningen, kjør på nytt' },
   no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
   expression_card_unpublished: { ua: 'вираз підтверджено, але картку не опубліковано', en: 'expression confirmed but its card is not published', no: 'uttrykket er bekreftet, men kortet er ikke publisert' },
   example_reserve: {ua:'Запасні приклади — основний уже перекладено',en:'Spare examples — the main example is already translated',no:'Reserveeksempler — hovedeksemplet er allerede oversatt'},

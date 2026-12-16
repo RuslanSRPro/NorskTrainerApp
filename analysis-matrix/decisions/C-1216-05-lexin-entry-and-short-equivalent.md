@@ -41,3 +41,7 @@ C-1216-04 не применялся: в его SQL `synonym_card_ready_v1` бы�
 ## Порядок
 
 SQL 20261216160000, затем ai-enrichment-worker, lexical-worker, ai-review-experiment (`--no-verify-jwt`) и lexin-example-translation-worker. Откат: сначала прежние функции, затем `scripts/d10/C-1216-05_rollback.sql`.
+
+## Итог 16.12.2026
+
+Выложено (d3a4aec), SQL 20261216160000 применён. Живая проверка правила: старое 11 из 14, новое 12 из 14; исправлено в C-1216-06. Аудит 288a07b6: stevne показывает только `head for`, beherske markedet получила «домінувати на ринку».

@@ -47,3 +47,7 @@
 ## Выкладка
 
 ai-enrichment-worker и импортирующие pos-sense-guard: lexical-worker, ai-review-experiment, lexin-example-translation-worker.
+
+## Дополнение 16.12.2026
+
+R-EN сделан в C-1216-02 и C-1216-03, выбор записи Lexin по значению в C-1216-05.

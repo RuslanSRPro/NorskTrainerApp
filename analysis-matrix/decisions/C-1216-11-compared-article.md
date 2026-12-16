@@ -22,3 +22,7 @@
 ## Проверено
 
 2 новых теста, новых красных нет, типы четырёх функций без ошибок. Чтение статьи kurs_2 проверено на Production (только чтение). Сейчас так находятся styre kurs, kaste masken, kaste hammen, den åpne dørs politikk.
+
+## Итог 16.12.2026
+
+Выложено (71c59ee). Аудит 4f529355: styre kurs получила толкование «[sjøfart] styre, ligge an den ønskede retning; seile i ønsket retning», «тримати курс» и “steer a course” приняты, ошибок нет.
