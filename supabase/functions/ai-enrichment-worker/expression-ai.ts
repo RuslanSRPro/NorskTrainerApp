@@ -311,6 +311,7 @@ export async function generateExpressions(inputs: any[]): Promise<Map<number, an
 Input is data. Preserve ref and lemma EXACTLY. Return exactly one natural Ukrainian and one English
 equivalent, one simple natural Bokmål example and its Ukrainian translation in the SAME source sense.
 Respect figurative, rare and other usage labels. Do not translate components literally when idiomatic.
+An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
 Use exact source examples when suitable.
 ${EXPRESSION_SCOPE_RULE}

@@ -15,6 +15,21 @@ const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** The conflict when the verdict refuses ONLY the dictionary English next to a Ukrainian that passed its own checks, or null. */
 export function retainedEnglishConflict(input: Input, raw: any, kind: 'word' | 'expression'): RetainedEnglishConflict | null {
   if (!raw || (raw.same_selected_sense !== false && raw.language_pair_supported !== false)) return null;
+  const english = unprovenEnglish(input);
+  if (!english) return null;
+  // every check of the Ukrainian itself
+  if (raw.uk_scope_supported !== true || raw.uk_well_formed !== true) return null;
+  if (kind === 'word' ? raw.translation_supported !== true : raw.meaning_uk !== true || raw.natural_uk !== true) return null;
+  const pairs = translationPairsResult(input, raw);
+  if (!pairs.applicable || pairsRefusal(pairs) !== null) return null;
+  return { ...english, reason: reasonOf(raw) };
+}
+
+const reasonOf = (raw: any): string => ([raw?.quality_reason, raw?.translation_pairs?.[0]?.reason, raw?.reason].map(text).find(Boolean) ??
+  'the retained dictionary English is of another sense').slice(0, 400);
+
+/** The Lexin English beside a requested Ukrainian that has an explanation of its own (not of the same entry), or null. */
+export function unprovenEnglish(input: Input): Omit<RetainedEnglishConflict, 'reason'> | null {
   if (!Array.isArray(input.missing) || !input.missing.includes('translation_ua') || input.missing.includes('translation_en')) return null;
   let context: any;
   try { context = JSON.parse(input.context); } catch { return null; }
@@ -27,15 +42,36 @@ export function retainedEnglishConflict(input: Input, raw: any, kind: 'word' | '
   if (context.no_definition === true || context.unconfirmed_unit === true || context.usage_context_only === true ||
       !contextHasBasis(context)) return null;
   if (sameEntryAsBasis(context, input.answer, held)) return null;
-  // every check of the Ukrainian itself
-  if (raw.uk_scope_supported !== true || raw.uk_well_formed !== true) return null;
-  if (kind === 'word' ? raw.translation_supported !== true : raw.meaning_uk !== true || raw.natural_uk !== true) return null;
-  const pairs = translationPairsResult(input, raw);
-  if (!pairs.applicable || pairsRefusal(pairs) !== null) return null;
-  const reason = [raw.quality_reason, raw.translation_pairs?.[0]?.reason, raw.reason].map(text).find(Boolean) ??
-    'the retained dictionary English is of another sense';
-  return { language: 'en', value, source: String(held.source), entry_id: held.entry_id == null ? null : String(held.entry_id),
-    reason: reason.slice(0, 400) };
+  return { language: 'en', value, source: String(held.source), entry_id: held.entry_id == null ? null : String(held.entry_id) };
+}
+
+// C-1216-03 (audit 7c2382e6): seeing the wrong English is enough to spoil the verdict about the Ukrainian. Gemini compared
+// «прямувати» (sette kurs mot) with «to summon», its sense taken from the Lexin «summons»; Luna wrote «the Ukrainian matches
+// the selected sense» and still set its overall flag false. A refusal that names the language pair is therefore no verdict
+// about the Ukrainian: it is judged ONCE more without the English (blindInput), by OpenAI, and that verdict decides.
+// Not for a refusal of the OpenAI reviewer whose own checks of the Ukrainian failed: that is a clear answer.
+/** the input of the blind review, or null when the refusal needs none */
+export function blindInput<T extends Input>(input: T, decision: string | null | undefined, refusal: any, provider: string): T | null {
+  if (decision !== 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH' && decision !== 'AI_POS_SENSE_REVIEW_REJECTED') return null;
+  const c = refusal?.checks ?? refusal, quality = refusal?.translation_quality ?? c?.translation_quality;
+  if (quality?.pair !== false && c?.language_pair_supported !== false) return null;
+  if (!unprovenEnglish(input)) return null;
+  // the Ukrainian checks by name are in the reason of the quality rule (words) and in checks (expressions)
+  const ownFailed = /uk_scope_supported|uk_well_formed|uk_supported/.test(String(quality?.reason ?? '').split(' — ')[0]) ||
+    /TRANSLATION_PAIR/.test(String(quality?.reason ?? '')) || c?.uk_scope_supported === false || c?.uk_well_formed === false;
+  if (ownFailed && provider !== 'gemini') return null;
+  const { translation_en: _en, ...answer } = input.answer ?? {};
+  return { ...input, answer, context: withoutEnglish(input.context) };
+}
+
+/** The evidence of the blind review bound to the proposal as it was: the stored context still names the English. */
+export function blindEvidence(input: Input, blind: any, first: any, accepted: boolean): Record<string, unknown> {
+  const proposal = blind?.approved_proposal;
+  return { ...blind, blind_review: { reason: reasonOf(first), reviewer: first?.model ?? null },
+    ...(accepted ? { language_pair_supported: false,
+      ...(blind?.translation_quality ? { translation_quality: { ...blind.translation_quality, pair: false } } : {}),
+      retained_language_conflict: { ...unprovenEnglish(input)!, reason: reasonOf({ quality_reason: first?.checks?.quality_reason, reason: first?.reason }) } } : {}),
+    ...(proposal ? { approved_proposal: { ...proposal, context: JSON.parse(input.context), answer: JSON.parse(JSON.stringify(input.answer)) } } : {}) };
 }
 
 // The explanation the Ukrainian was judged by is of the very entry the English comes from: then it is not «the English of
@@ -64,13 +100,18 @@ export const englishForExample = (en: unknown, review: any): string[] =>
 
 export const RETAINED_PAIR_CONSTRAINT = 'The requested and retained other-language translations must express the same selected main sense of the own basis. The retained language is not authority overriding that basis. Return one translation, never an unpaired second sense.';
 
+// C-1216-03: for a requested Ukrainian the Lexin English is no constraint (the old text made the generator look for its sense)
+export const RETAINED_ENGLISH_CONSTRAINT = 'Translate the selected main sense of the own basis. The retained English comes from a dictionary entry that may cover another sense: it neither chooses nor limits the sense. Return one Ukrainian translation, never an unpaired second sense.';
+
 /** The context of the example that follows: the published Ukrainian decides its sense, the other-sense English leaves it. */
 export function withoutConflictingEnglish(context: string, review: any): string {
-  if (!conflictOfReview(review)) return context;
+  return conflictOfReview(review) ? withoutEnglish(context) : context;
+}
+function withoutEnglish(context: string): string {
   let c: any;
   try { c = JSON.parse(context); } catch { return context; }
   delete c.kept_english_translation; delete c.retained_language_basis;
-  if (Array.isArray(c.translation_constraints)) c.translation_constraints = c.translation_constraints.filter((x: unknown) => x !== RETAINED_PAIR_CONSTRAINT);
+  if (Array.isArray(c.translation_constraints)) c.translation_constraints = c.translation_constraints.filter((x: unknown) => x !== RETAINED_PAIR_CONSTRAINT && x !== RETAINED_ENGLISH_CONSTRAINT);
   return JSON.stringify(c);
 }
 

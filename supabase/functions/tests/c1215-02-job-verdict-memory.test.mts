@@ -491,3 +491,35 @@ for (const kind of ['lexeme', 'expression'] as const) {
     assert.deepEqual([r.end, r.reviews], ['done', 1], say(r)); assert.equal(conflictOf(db)?.value, 'lexin en');
   });
 }
+
+// ---------------------------------------------------------------- C-1216-03: audit 7c2382e6, stevne - the English spoils the verdict about the Ukrainian
+// The reviewer that SEES the English refuses the Ukrainian; without the English it answers about the Ukrainian itself.
+for (const kind of ['lexeme', 'expression'] as const) {
+  const test = (name: string, run: () => Promise<void>) => plainTest(name, async () => { ownExplanation = true; try { await run(); } finally { ownExplanation = false; } });
+  const sees = (x: any) => /lexin en|summons/.test(JSON.stringify([x.context, x.answer?.translation_en ?? []]));
+  // own = the named checks of the Ukrainian fail as well (Gemini); otherwise only the overall flag (Luna)
+  const spoiled = (c: Call, own: boolean, really: boolean) => otherSense(c, () => true).map((v, i) => !c.refs[i].missing.includes('translation_ua') ? v
+    : !sees(c.refs[i]) ? verdicts({ ...c, refs: [c.refs[i]] }, () => ({ uk: really }))[0]
+    : { ...v, translation_supported: false, meaning_uk: false, ...(own ? { uk_scope_supported: false, uk_well_formed: false, translation_pairs: v.translation_pairs.map((p: any) => ({ ...p, uk_supported: false })) } : {}) });
+  const owns = kind === 'lexeme' ? [true, false] : [false];   // an expression is never reviewed by Gemini
+  for (const own of owns) {
+    test(`C-1216-03, ${kind}: a refusal spoiled by the English (${own ? 'named checks' : 'overall flag'}) -> one review without it, the earlier Ukrainian is kept`, async () => {
+      const db = await oldContent(kind, ['uk'], true); const before = shown(db, 'uk');
+      const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, spoiled(c, own, true)) : reply(c, proposals(c)));
+      assert.equal(r.errors.length, 0, say(r.errors)); assert.deepEqual([r.review, r.generation], [2, 0], say(r.calls)); assert.ok(!r.log.includes('RETIRE'));
+      assert.deepEqual(shown(db, 'uk'), before); assert.equal(conflictOf(db)?.value, 'lexin en');
+      const again = await step(db, kind, brain(() => ({ uk: false }))); assert.equal(again.translationReviews + again.generation, 0, 'the same job does not pay for the translation again: ' + say(again.calls));
+    });
+    test(`C-1216-03, ${kind}: the Ukrainian is wrong without the English too (${own ? 'named checks' : 'overall flag'}) -> refused`, async () => {
+      const db = await oldContent(kind, ['uk'], true);
+      const r = await queue(db, kind, (c) => c.kind === 'review' ? reply(c, spoiled(c, own, false)) : reply(c, proposals(c)));
+      assert.notEqual(r.end, 'done', say(r)); assert.equal(conflictOf(db), undefined); assert.ok(r.paid <= 8, say(r));
+    });
+  }
+  test(`C-1216-03, ${kind}: the review without the English answers 503 -> the item waits, nothing is retired or generated`, async () => {
+    const db = await oldContent(kind, ['uk'], true); const before = say(db.tr);
+    const r = await step(db, kind, (c) => c.kind === 'review' && c.refs.some((x) => !sees(x)) ? new Response('busy', { status: 503 })
+      : c.kind === 'review' ? reply(c, spoiled(c, false, true)) : reply(c, proposals(c)));
+    assert.equal(r.generation, 0, say(r.calls)); assert.equal(say(db.tr), before); assert.ok(aiErrors(r).length === 1 && /AI_REVIEW_DEFERRED: error/.test(aiErrors(r)[0]), say(r.errors));
+  });
+}

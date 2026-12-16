@@ -346,6 +346,10 @@ export function retireReasonOf(candidate: { kind: string; diagnoseOnly?: boolean
   if (candidate.kind === 'lexeme' && OWN_MEANING_REFUSALS.has(code)) return code;
   if (candidate.kind === 'expression' && EXPRESSION_CONFIRMED_REFUSALS.has(code)) return code;
   const oldCode = String((candidate.g7Old as any)?.code ?? '');
+  // C-1216-03 (R-EN, decided 16.12.2026): an English of another sense never removes an earlier Ukrainian (stevne «прямувати»)
+  const mismatch = 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH', rows = (candidate.g7Old as any)?.rows;
+  if ((oldCode === mismatch || finalVerdict === mismatch) && Array.isArray(rows) && rows.length &&
+      rows.every((r: any) => r?.language_code === 'uk')) return null;
   return candidate.g7Old && REVIEW_VERDICT_CODES.has(oldCode) && REVIEW_VERDICT_CODES.has(String(finalVerdict ?? ''))
     ? G7_DOUBLE_REFUSAL : null;
 }

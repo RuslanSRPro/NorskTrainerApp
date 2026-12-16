@@ -13,6 +13,7 @@ The proposed other-language translation, example and previous AI notes do not es
 uk_well_formed: the requested Ukrainian equivalent is idiomatic, grammatical and usable as a learner-dictionary entry.
 Check Ukrainian independently of how understandable the English is. Reject an understandable but unnatural calque.
 For single words use the correct citation form; for expressions, an idiomatic phrase or complete speech act is valid.
+An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 same_selected_sense: the requested Ukrainian/English equivalents and any retained other-language equivalent refer to the
 same chosen sense, with the same semantic scope and participants. Natural synonymous wording is allowed.
 Set criteria for unrequested translations to true. If only one language is available, same_selected_sense is true.

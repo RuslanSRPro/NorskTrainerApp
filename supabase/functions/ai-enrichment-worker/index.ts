@@ -27,7 +27,7 @@ import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsa
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
 import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
-import { conflictOfReview, englishForExample, RETAINED_PAIR_CONSTRAINT, withoutConflictingEnglish } from './retained-english.ts';   // C-1216-02 (R-EN)
+import { blindEvidence, blindInput, conflictOfReview, englishForExample, RETAINED_ENGLISH_CONSTRAINT, RETAINED_PAIR_CONSTRAINT, withoutConflictingEnglish } from './retained-english.ts';   // C-1216-02 (R-EN)
 // C-1215-02: one memory of verdicts per job for words and expressions; technical failures are never verdicts
 import { jobPublicationOf, withJobPublication, publishedInJob, exampleVerdictOf, technicalAiFailure } from './job-verdict.ts';
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
@@ -48,9 +48,35 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   budget: ReviewBudget = {}) {
   const expressions = inputs.filter(x => JSON.parse(x.context).basis === 'expression');
   const words = inputs.filter(x => JSON.parse(x.context).basis !== 'expression');
-  const results = await Promise.all([reviewGenerated(words, accepted, rejected, wordProvider),
-    reviewExpressions(expressions, accepted, rejected, undefined, budget)]);
-  return new Map(results.flatMap(x => [...x]));
+  const refusals = new Map<number, Record<string, unknown>>();
+  const refuse = (ref: number, evidence: Record<string, unknown>) => { refusals.set(ref, evidence); rejected?.(ref, evidence); };
+  const results = await Promise.all([reviewGenerated(words, accepted, refuse, wordProvider),
+    reviewExpressions(expressions, accepted, refuse, undefined, budget)]);
+  const decisions = new Map(results.flatMap(x => [...x]));
+  await reviewWithoutEnglish(inputs, decisions, refusals, wordProvider, accepted, rejected, budget);
+  return decisions;
+}
+
+// C-1216-03 (R-EN): a Ukrainian refused together with a Lexin English of another sense gets ONE review without that English
+// (see blindInput). A failure of this call is no verdict: the item is deferred like after any failed review.
+async function reviewWithoutEnglish(inputs: ReviewInput[], decisions: Map<number, string | null>, refusals: Map<number, Record<string, unknown>>,
+  wordProvider: string, accepted: ((ref: number, evidence: Record<string, unknown>) => void) | undefined,
+  rejected: ((ref: number, evidence: Record<string, unknown>) => void) | undefined, budget: ReviewBudget): Promise<void> {
+  const isExpression = (x: ReviewInput) => JSON.parse(x.context).basis === 'expression';
+  const blind = inputs.flatMap((x) => blindInput(x, decisions.get(x.ref), refusals.get(x.ref), isExpression(x) ? 'openai' : wordProvider) ?? []);
+  if (!blind.length) return;
+  const original = new Map(inputs.map((x) => [x.ref, x]));
+  const take = (ok: boolean, to: typeof accepted) => (ref: number, evidence: Record<string, unknown>) =>
+    to?.(ref, blindEvidence(original.get(ref)!, evidence, refusals.get(ref), ok));
+  const part = async (group: ReviewInput[], run: (group: ReviewInput[]) => Promise<Map<number, string | null>>) => {
+    if (!group.length) return;
+    try { for (const [ref, d] of await run(group)) decisions.set(ref, d); }
+    catch (e) { throwIfSourceDeferred();
+      for (const x of group) decisions.set(x.ref, deferredDecision('error', `review without the English failed: ${safeStringify(e).slice(0, 200)}`)); }
+  };
+  await Promise.all([
+    part(blind.filter((x) => !isExpression(x)), (g) => reviewGenerated(g, take(true, accepted), take(false, rejected), 'openai')),
+    part(blind.filter(isExpression), (g) => reviewExpressions(g, take(true, accepted), take(false, rejected), undefined, budget))]);
 }
 
 // C-1207-08: the reviewer of the written content with its effort (was always 'gpt-6-luna')
@@ -1423,6 +1449,7 @@ For Ukrainian translation:
 - Translate the selected main sense of the Norwegian own basis. English is a hint, never a replacement for that basis:
   "${input.existing_english_translation}"
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `
     : `
@@ -1430,6 +1457,7 @@ For Ukrainian translation:
 - No English meaning is available.
 - Translate from the selected own Norwegian basis; use the lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `;
 
@@ -1618,9 +1646,10 @@ return null/[] for that item instead of guessing, with refusal_code ONLY_OTHER_P
 
 For Ukrainian translation of each item:
 - Translate the selected main sense of the own Norwegian basis. If "existing_english_translation" is present, it is a hint to check against that basis, never a replacement for it.
-- A retained other-language translation in the context must express the same main sense. If they conflict, return an honest refusal rather than borrowing its sense.
+- A retained other-language translation in the context must express the same main sense. If they conflict, return an honest refusal rather than borrowing its sense - EXCEPT when only translation_ua is requested and the context has kept_english_translation: that English comes from a dictionary and may belong to ANOTHER sense. Then translate the main sense of the own basis, never choose the sense by that English and never refuse because of it.
 - Without a usable definition, use lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
+- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Each item has its own "max_variants" field — return AT MOST that many
   meanings for THAT item specifically, most common first. Different items
   may have different limits (e.g. expressions typically allow fewer
@@ -3919,7 +3948,7 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
   context.retained_language_basis = { language: retained.language_code, source: retained.source,
     entry_id: retained.entry_id, sense_ref: retained.sense_ref };
   context.translation_constraints = [...(context.translation_constraints ?? []),
-    RETAINED_PAIR_CONSTRAINT];
+    uk && retained.source === 'lexin' ? RETAINED_ENGLISH_CONSTRAINT : RETAINED_PAIR_CONSTRAINT];   // C-1216-03
   candidate.selectedContext = JSON.stringify(context);
 }
 

@@ -1,4 +1,8 @@
 # Журнал изменений анализа текста
+## 16.12.2026 · C-1216-03 · M319 · После аудита 7c2382e6
+
+R-EN сработал на gå over styr. У stevne (глагол) украинский снят: чужой английский испортил сам вердикт. Теперь спорный отказ проверяется один раз без английского, расхождение английского не снимает прежний украинский, генератор не отказывается из-за него. SQL нет. C-1216-02 выложен (ai-enrichment-worker v278, SQL M318). Не выложено: C-1216-03, те же четыре функции. Контроль: stevne, beherske, gå over styr. Далее остальные AI_BASIS_LOST. См. decisions/C-1216-03-review-without-english.md.
+
 ## 16.12.2026 · C-1216-02 · M318 · R-EN
 
 Украинский, прошедший все свои проверки, публикуется и не снимается, если словарный английский относится к другому значению. Английский не меняется, карточка попадает в «Проблемні слова» (english_other_sense). Не выложено: SQL 20261216120000, затем ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker. После выкладки один общий аудит: gå over styr, stevne, beherske, sette pels, sette igjennom, sette ut en kurs, kunne styre sin begeistring, slå av. C-1216-01 выложен (ai-enrichment-worker v277), живым аудитом ещё не проверен. Далее остальные AI_BASIS_LOST. См. decisions/C-1216-02-retained-english.md.
