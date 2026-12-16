@@ -1,6 +1,6 @@
 import { exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { highlightReview } from '../_shared/example-highlights.ts';
-import { SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+import { expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
@@ -22,7 +22,9 @@ export const EXPRESSION_GENERATION_MODEL = model;
 // (ai-review-experiment, a closed list of variants). Every pipeline call passes nothing: OpenAI gpt-6-luna, effort low,
 // exactly as before. onUsage reports tokens and time of the call (the experiment measures cost).
 export type ReviewRunOptions = { provider: 'openai' | 'gemini'; model: string; effort?: 'low' | 'medium' | 'high';
-  onUsage?: (usage: Record<string, unknown>) => void };
+  onUsage?: (usage: Record<string, unknown>) => void;
+  /** C-1216-06: the experiment tries another wording of a rule without a deployment; the pipeline never passes it */
+  editPrompt?: (prompt: string) => string };
 const PIPELINE_REVIEWER: ReviewRunOptions = { provider: 'openai', model, effort: 'low' };
 // C-1207-08: the reviewer of a risky item (expressionReviewRisk) - the same model, effort high
 export const RISK_REVIEWER: ReviewRunOptions = { provider: 'openai', model, effort: RISK_REVIEW_EFFORT };
@@ -137,7 +139,7 @@ export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: 
     return !error;
   }).map(input => ({...input,example_target:exampleTargetEvidence(input),highlight_scope:highlightScopeEvidence(input)}));
   if (!eligible.length) return decisions;
-  const schema = object({ items: array(object({ ref: { type: 'integer' }, lemma: string,
+  const schema = object({ items: array(object({ ref: { type: 'integer' }, lemma: string, ...expectedEquivalentsProperty('openai'),
     meaning_uk: boolean, meaning_en: boolean, natural_uk: boolean, example_sense: boolean,
     example_translation: boolean, target_realized:boolean, form_supported:boolean, highlights: boolean, reason: string,
     // C-1207-06 (D): the Norwegian and the Ukrainian highlights judged separately
@@ -265,7 +267,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   const ordinaryTask = async () => {
     if (!ordinary.length) return;
     const started = Date.now();
-    const result = await call(promptFor(ordinary), schema, 'expression_quality', run, undefined,
+    const result = await call(run.editPrompt ? run.editPrompt(promptFor(ordinary)) : promptFor(ordinary), schema, 'expression_quality', run, undefined,
       { stage: 'expression_review', items: ordinary.length });
     apply(ordinary, result, run, { ...(risky.length || budget.deadlineAt ? { review_ms: Date.now() - started } : {}) });
   };

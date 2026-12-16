@@ -93,3 +93,24 @@ test('the verdicts themselves: a lost distinguishing feature or an addition is a
   const ok = JSON.stringify(P.translationQualityResult(missing, v)), bad = JSON.stringify(P.translationQualityResult(missing, { ...v, uk_scope_supported: false, quality_reason: 'adds sitting' }));
   assert.notEqual(ok, bad); assert.ok(bad.includes('adds sitting'));
 });
+
+// ---------------------------------------------------------------- C-1216-06: the live check refused «домінувати на ринку» 2 of 2
+test('C-1216-06: the reviewer names its expected equivalents first and compares with the unit; every reviewer gets the same test', async () => {
+  const bodies: any[] = []; const saved = (globalThis as any).fetch;
+  (globalThis as any).fetch = async (u: any, i: any) => { bodies.push(JSON.parse(String(i.body))); return saved(u, i); };
+  try {
+    items = [];
+    await E.reviewExpressions([{ ref: 0, lemma: 'gå over styr', pos: 'expression', missing: ['translation_ua', 'translation_en'], answer: { translation_ua: ['вийти з-під контролю'], translation_en: ['get out of control'] },
+      context: JSON.stringify({ basis: 'expression', expression_id: 'c361716a-aaea-49d3-af6b-5b0003101dda', lemma: 'gå over styr', pos: 'expression', definitions: ['komme ut av kontroll'], examples: [], sources: [{ provider: 'Ordbokene' }], translation_constraints: [] }) }] as any,
+      () => {}, () => {}, { provider: 'openai', model: 'm', effort: 'low', editPrompt: (p: string) => p + 'EDITED' }).catch(() => {});
+  } finally { (globalThis as any).fetch = saved; }
+  assert.ok(bodies.length >= 1);
+  const b = bodies[0]; const keys = Object.keys(b.text.format.schema.properties.items.items.properties);
+  assert.deepEqual(keys.slice(0, 3), ['ref', 'lemma', 'expected_equivalents'], 'written before any verdict'); assert.ok(b.text.format.schema.properties.items.items.required.includes('expected_equivalents'));
+  assert.ok(b.input.includes(P.LOST_FEATURE_TEST) && b.input.endsWith('EDITED'), 'the edit is for the experiment only');
+});
+test('C-1216-06: the word reviewer (both providers) declares the field before its verdicts', async () => {
+  const { readFileSync } = await import('node:fs'); const src = readFileSync(new URL('../ai-enrichment-worker/pos-sense-guard.ts', import.meta.url), 'utf8');
+  for (const provider of ['openai', 'gemini']) { const at = src.indexOf(`...expectedEquivalentsProperty('${provider}')`); assert.ok(at > 0); assert.ok(at < src.indexOf('translation_supported: {', at)); }
+  assert.ok(P.TRANSLATION_QUALITY_RULE.includes(P.LOST_FEATURE_TEST)); assert.ok(!/beherske|домінувати|tent lys|berserk|helgen/.test(P.LOST_FEATURE_TEST), 'the check cases are not given away');
+});

@@ -34,6 +34,13 @@ function shuffled<T>(list: T[], seed: number): T[] {
   return out;
 }
 
+// C-1216-06: edits: [{ find, replace }] - another wording of a rule for this call only; find must occur exactly once
+type Edit = { find: string; replace: string };
+export const applyEdits = (prompt: string, edits: Edit[]): string => edits.reduce((p, e) => {
+  if (p.split(e.find).length !== 2) throw new Error(`EDIT_NOT_UNIQUE: ${e.find.slice(0, 60)}`);
+  return p.split(e.find).join(e.replace);
+}, prompt);
+
 serve(async (req) => {
   if (req.method !== 'POST') return json({ ok: false, error: 'Use POST' }, 405);
   // the project's internal authorization (as naob-forms-worker): a secret key (sb_secret_) in apikey, or the legacy service key
@@ -50,6 +57,8 @@ serve(async (req) => {
   if (!variant && body?.dry_run !== true) return json({ ok: false, error: 'UNKNOWN_VARIANT', allowed: Object.keys(VARIANTS) }, 400);
   if (!cases || cases.length < 1 || cases.length > 30 || !Number.isInteger(repeats) || repeats < 1 || repeats > 3 ||
       !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 5 || !Number.isInteger(firstRepeat) || firstRepeat < 1 || firstRepeat > 3) return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
+  const edits: Edit[] = Array.isArray(body?.edits) ? body.edits : [];
+  if (edits.length > 5 || edits.some((e) => typeof e?.find !== 'string' || !e.find || typeof e?.replace !== 'string' || e.replace.length > 6000)) return json({ ok: false, error: 'INVALID_EDITS' }, 400);
   for (const c of cases) {
     const i = c?.input;
     if (typeof c?.id !== 'string' || typeof i?.lemma !== 'string' || typeof i?.context !== 'string' || !Array.isArray(i?.missing) ||
@@ -79,13 +88,13 @@ serve(async (req) => {
       let error: string | null = null;
       try {
         decisions = await reviewExpressions(inputs, (ref, e) => evidence.set(ref, e), (ref, e) => evidence.set(ref, e),
-          { ...variant, onUsage: (u) => usage.push(u) });
+          { ...variant, onUsage: (u) => usage.push(u), ...(edits.length ? { editPrompt: (p: string) => applyEdits(p, edits) } : {}) });
       } catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
       calls.push({ repeat: firstRepeat + r, cases: batch.map((c: any) => c.id), usage, error });
       batch.forEach((c: any, ref: number) => {
         const e = evidence.get(ref);
         results.push({ id: c.id, group: c.group ?? null, repeat: firstRepeat + r, decision: error ? `CALL_FAILED: ${error}` : decisions.get(ref) ?? null,
-          reason: e?.reason ?? null, checks: e?.checks ? {
+          reason: e?.reason ?? null, expected: e?.checks?.expected_equivalents ?? null, checks: e?.checks ? {
             meaning_uk: e.checks.meaning_uk, meaning_en: e.checks.meaning_en, natural_uk: e.checks.natural_uk,
             uk_scope_supported: e.checks.uk_scope_supported, uk_well_formed: e.checks.uk_well_formed,
             en_scope_supported: e.checks.en_scope_supported, same_selected_sense: e.checks.same_selected_sense,

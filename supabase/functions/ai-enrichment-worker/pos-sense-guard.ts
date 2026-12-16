@@ -3,7 +3,7 @@ import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind re
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
-import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+import { expectedEquivalentsProperty, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
@@ -1139,7 +1139,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
   if (provider === 'openai') {
     reviewModel = OPENAI_WORD_MODEL;
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
-      ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' },
+      ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' }, ...expectedEquivalentsProperty('openai'),
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
       highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
@@ -1156,12 +1156,12 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
             type: 'ARRAY', items: { type: 'OBJECT',
               properties: {
                 ref: { type: 'INTEGER' }, lemma: { type: 'STRING' },
-                pos: { type: 'STRING' }, translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
+                pos: { type: 'STRING' }, ...expectedEquivalentsProperty('gemini'), translation_supported: { type: 'BOOLEAN' }, target_realized: {type:'BOOLEAN'}, form_supported: {type:'BOOLEAN'},
                 example_supported: { type: 'BOOLEAN' }, language_pair_supported: { type: 'BOOLEAN' }, highlights_supported: { type: 'BOOLEAN' }, supported: { type: 'BOOLEAN' },
                 reason: { type: 'STRING', description: 'One short English explanation; do not quote input text.' },
                 highlights_nb: { type: 'BOOLEAN' }, highlights_uk: { type: 'BOOLEAN' },
                 ...translationQualityProperties('gemini'), ...translationPairsProperties('gemini'),
-              }, required: ['ref', 'lemma', 'pos', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'highlights_nb', 'highlights_uk', 'language_pair_supported', 'supported', 'reason',
+              }, required: ['ref', 'lemma', 'pos', 'expected_equivalents', 'translation_supported', 'example_supported', 'target_realized', 'form_supported', 'highlights_supported', 'highlights_nb', 'highlights_uk', 'language_pair_supported', 'supported', 'reason',
                 ...Object.keys(translationQualityProperties('gemini')), ...Object.keys(translationPairsProperties('gemini'))],
             },
           },

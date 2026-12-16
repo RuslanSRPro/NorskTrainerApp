@@ -13,6 +13,21 @@ It must not add anything: an action, posture, participant, cause, result or limi
 when the example sentence contains it.
 An equivalent that retells the explanation (joins several of its features or alternatives, reads like a definition) is an error of
 form: refuse it and say what short equivalent is expected. A short clarification in parentheses is fine where the card needs it.`;
+// C-1216-06: the live check of C-1216-05 still refused «домінувати на ринку» 2 of 2: the reviewer took every word of the
+// explanation for a distinguishing feature («general market dominance, not the ability to set prices») and at the same time
+// named «dominate the market» as the short equivalent it expected. So it names its expected equivalents FIRST, and compares the
+// proposal with the Norwegian unit, never with the wording of the explanation.
+export const LOST_FEATURE_TEST = `HOW TO JUDGE A LOST FEATURE. First fill expected_equivalents, before judging the proposal: one or two short
+equivalents a bilingual dictionary would print for the Norwegian unit itself in the selected sense, for every requested
+language ("" when no translation is requested). Choose them from the unit and its sense, not from the proposal.
+Then compare the proposal with the Norwegian UNIT, not with the wording of its explanation. An explanation is always longer and
+more exact than the unit it explains: an equivalent that says less than the explanation, or sounds more general than it, has
+lost nothing as long as it names the same thing as the unit does.
+A feature is lost only when the proposal normally names something ELSE than the unit: another act, state or thing, or a wider
+class (a kind of tree rendered as «дерево»). Then quality_reason names that other meaning. «Too general», «omits the detail» or
+«does not state» something of the explanation, with no other meaning named, is not a reason.
+A proposal that is one of expected_equivalents or a synonym of it passes uk_scope_supported / en_scope_supported, and
+translation_pairs says the same. An addition stays an error whatever the expected equivalents are.`;
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.
 uk_scope_supported and en_scope_supported: when own definitions are supplied (including definitions inside source records),
@@ -23,6 +38,7 @@ are not a failed scope check. Do not demand a dictionary quotation on this path.
 reject that meaning honestly. Whole-unit usage-only evidence remains limited to the supplied exact contexts.
 Reject an added subtype, participant, cause, result, intensity or restriction unsupported by the applicable basis.
 ${SHORT_EQUIVALENT_RULE}
+${LOST_FEATURE_TEST}
 A lost distinguishing feature or an addition fails uk_scope_supported / en_scope_supported; a retold explanation fails
 uk_well_formed (English: en_scope_supported).
 A conventional equivalent may use different grammar, but it must not replace a general category with one specific member.
@@ -38,6 +54,8 @@ Do not use a bad example or a highlight issue to reject an independently correct
 quality_reason names every failed criterion and the concrete unsupported detail, grammatical issue or sense conflict.
 Leave quality_reason empty when these criteria pass. These checks supplement the existing semantic checks.`;
 
+// C-1216-06: the first thing a reviewer writes (right after the item's identity), so the verdict is made against it
+export const expectedEquivalentsProperty = (provider: 'openai' | 'gemini') => ({ expected_equivalents: { type: provider === 'gemini' ? 'STRING' : 'string' } });
 export function translationQualityProperties(provider: 'openai' | 'gemini') {
   const boolean = { type: provider === 'gemini' ? 'BOOLEAN' : 'boolean' };
   return {
