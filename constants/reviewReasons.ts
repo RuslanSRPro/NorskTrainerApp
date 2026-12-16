@@ -39,6 +39,8 @@ export const REVIEW_REASONS: Record<string, Text3> = {
   // reasons of get_job_problem_items_v1
   no_translation: { ua: 'немає перекладу (укр.)', en: 'no translation (uk)', no: 'ingen oversettelse (uk)' },
   no_translation_en: { ua: 'немає перекладу (англ.)', en: 'no translation (en)', no: 'ingen oversettelse (en)' },
+  // C-1216-02 (R-EN): the Ukrainian is confirmed; the English of the dictionary is of another sense (detail: which one)
+  english_other_sense: { ua: 'англійська зі словника має інше значення (український переклад підтверджено)', en: 'the dictionary English has another meaning (the Ukrainian translation is confirmed)', no: 'den engelske ordboksoversettelsen har en annen betydning (den ukrainske er bekreftet)' },
   no_example: { ua: 'немає прикладу', en: 'no example', no: 'ingen eksempel' },
   expression_card_unpublished: { ua: 'вираз підтверджено, але картку не опубліковано', en: 'expression confirmed but its card is not published', no: 'uttrykket er bekreftet, men kortet er ikke publisert' },
   example_reserve: {ua:'Запасні приклади — основний уже перекладено',en:'Spare examples — the main example is already translated',no:'Reserveeksempler — hovedeksemplet er allerede oversatt'},

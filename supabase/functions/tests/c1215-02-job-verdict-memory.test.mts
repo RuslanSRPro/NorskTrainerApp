@@ -75,6 +75,7 @@ const JOB = uuid(900);
 const article = (id: string, lemma: string) => ({ article_id: Number(id), lemmas: [{ lemma, paradigm_info: [{ to: null, tags: ['VERB'] }] }], word_class: 'VERB',
   body: { definitions: [{ type_: 'definition', id: 1, elements: [{ type_: 'explanation', content: 'granske et ukjent område', items: [] }] }] } });
 const evidence = (id: string) => ({ Ordbokene: { status: 'done', evidence: { raw_preview: { dictionary_code: 'bm', pos: 'verb', article_ids: [id] } } } });
+let ownExplanation = false;   // C-1216-02: true = the expression has an explanation of its own (the fixture's Wiktionary record counts)
 let refreshExpressionCard = true;   // false = the function before C-1215-04
 function database() {
   const tr: any[] = [], ex: any[] = [], verdictRows: any[] = []; let seq = 100;
@@ -89,7 +90,7 @@ function database() {
       case 'word_row': return { rows: [{ id: a.id, lemma: words[a.id] ?? 'utforske', pos: 'verb', homograph_key: '', notes: null, verification_evidence: evidence('77') }] };
       case 'ordbokene_article': return { rows: [{ article_id: 77, sha: basis }], meta: { payload: { ...article('77', 'utforske'), lemmas: Object.values({ a: 'utforske', ...words }).map((l) => article('77', l as string).lemmas[0]), basis }, fetched_at: '2030-01-01T00:00:00Z' } };
       case 'expression_row': return { rows: [{ id: a.id, lemma: 'kaste inn håndkleet', raw_sources: {}, verification_evidence: { Wiktionary: { status: 'done', found: true, whole_unit_match: true,
-        registered_entry: true, evidence: { senses: [{ kind: 'entry', lemma: 'kaste inn håndkleet', entry_id: 'w1', sense_no: 1, pos: 'verb', definition: 'gi opp ' + basis }] } } } }] };
+        registered_entry: true, evidence: { ...(ownExplanation ? { evidence_label: 'Wiktionary (no. domain)' } : {}), senses: [{ kind: 'entry', lemma: 'kaste inn håndkleet', entry_id: 'w1', sense_no: 1, pos: 'verb', definition: 'gi opp ' + basis }] } } } }] };
       case 'card_content': return { rows: [{ translations: of(tr, a).map((r) => r.translation), examples: of(ex, a).map((r) => r.example_text) }] };
       case 'word_card': return { rows: [{ translations: [], examples: [] }] };
       case 'card_ai_content': { const t = of(tr, a).filter((r) => r.source === 'ai_fallback'), x = of(ex, a).filter((r) => r.source === 'ai_fallback');
@@ -442,3 +443,51 @@ for (const kind of ['lexeme', 'expression'] as const) test(`C-1216-01, ${kind}: 
   generated = () => ({});
   assert.equal(r.end, 'done', say(r)); assert.ok(paidFor.every((e) => !/\p{Script=Cyrillic}/u.test(e)), say(paidFor)); assert.equal(db.ex.length, 1); assert.ok(r.paid <= 5, say(r));
 });
+
+// ---------------------------------------------------------------- C-1216-02 (R-EN): gå over styr c908cebb, stevne / beherske 8c226662
+// the card keeps a Lexin English of ANOTHER sense: the Ukrainian is judged by its own basis, published and never retired for it
+const plainTest = test;
+const otherSense = (c: Call, ukOk: (x: any) => boolean, exampleOk: (x: any) => boolean = () => true) => verdicts(c, (x) => ({ example: exampleOk(x) })).map((v, i) => {
+  const asked = c.refs[i].missing.includes('translation_ua'); if (!asked) return v; const uk = ukOk(c.refs[i]);
+  return { ...v, language_pair_supported: false, same_selected_sense: false, en_scope_supported: false, meaning_en: false, uk_scope_supported: uk, meaning_uk: uk, translation_supported: uk, supported: false,
+    reason: 'the English is of another sense', quality_reason: 'the English is of another sense', translation_reason: 'the English is of another sense',
+    translation_pairs: v.translation_pairs.map((p: any) => ({ ...p, uk_supported: uk, en_supported: false, same_sense: false })) }; });
+const lexinEnglish = (db: DB, kind: string) => db.tr.push({ id: uuid(50), [kind === 'lexeme' ? 'lexeme_id' : 'expression_id']: CARD[kind], card: kind === 'lexeme' ? CARD[kind] : uuid(22), language_code: 'en', translation: 'summons',
+  translation_type: kind === 'lexeme' ? 'primary' : 'expression_primary', translation_rank: 1, source: 'lexin', enrichment_evidence: null });
+const conflictOf = (db: DB) => db.tr.find((t) => t.language_code === 'uk')?.enrichment_evidence?.review?.retained_language_conflict;
+for (const kind of ['lexeme', 'expression'] as const) {
+  const test = (name: string, run: () => Promise<void>) => plainTest(name, async () => { ownExplanation = true; try { await run(); } finally { ownExplanation = false; } });
+  test(`R-EN, ${kind}: the earlier Ukrainian is right, the Lexin English is of another sense -> kept, not retired, not generated anew`, async () => {
+    const db = await oldContent(kind, ['uk'], true); const before = shown(db, 'uk');
+    const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, otherSense(c, () => true)) : reply(c, proposals(c)));
+    assert.equal(r.errors.length, 0, say(r.errors)); assert.ok(!r.log.includes('RETIRE')); assert.equal(r.generation, 0, say(r.calls)); assert.equal(r.review, 1);
+    assert.deepEqual(shown(db, 'uk'), before); assert.deepEqual(shown(db, 'en'), ['lexin:lexin en'], 'the dictionary row is untouched');
+    assert.equal(conflictOf(db)?.value, 'lexin en'); assert.equal(conflictOf(db)?.entry_id, '5');
+  });
+  test(`R-EN, ${kind}: a new Ukrainian is published next to that English, its example is compared with the Ukrainian alone`, async () => {
+    const db = database(); lexinEnglish(db, kind); const english: string[] = [];
+    let n = 0;
+    const r = await queue(db, kind, (c) => { if (c.kind === 'review') for (const x of c.refs) if (x.missing.join() === 'example') english.push(JSON.stringify(x));
+      return c.kind === 'review' ? reply(c, otherSense(c, () => true, (x) => x.missing.length === 1 || n++ > 0)) : reply(c, proposals(c)); });
+    assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:новий переклад']); assert.equal(db.ex.length, 1); assert.equal(conflictOf(db)?.value, 'summons');
+    assert.ok(english.length > 0 && english.every((e) => !e.includes('summons')), say(english));
+  });
+  test(`R-EN, ${kind}: the example is asked for in a later call -> still compared with the Ukrainian alone`, async () => {
+    const db = database(); lexinEnglish(db, kind);
+    await queue(db, kind, (c) => c.kind === 'review' ? reply(c, otherSense(c, () => true)) : reply(c, proposals(c)));
+    db.ex.length = 0; const seen: string[] = [];
+    const r = await step(db, kind, (c) => { if (c.kind === 'review') for (const x of c.refs) seen.push(x.missing.join() + JSON.stringify([x.answer.translation_en ?? [], JSON.stringify(x.context).includes('summons')]));
+      return brain(() => ({}))(c); });
+    assert.equal(r.errors.length, 0, say(r.errors)); assert.equal(db.ex.length, 1); assert.deepEqual(seen, ['example[[],false]'], say(seen));
+  });
+  test(`R-EN, ${kind}: the Ukrainian itself is wrong -> refused, retired as before`, async () => {
+    const db = await oldContent(kind, ['uk'], true);
+    const r = await queue(db, kind, (c) => c.kind === 'review' ? reply(c, otherSense(c, () => false)) : reply(c, proposals(c)));
+    assert.notEqual(r.end, 'done', say(r)); assert.ok(!shown(db, 'uk').includes('ai_fallback:новий переклад')); assert.equal(conflictOf(db), undefined);
+  });
+  test(`R-EN, ${kind}: accepted, the publication fails -> published later without a second payment, the conflict kept`, async () => {
+    const db = await oldContent(kind, ['uk'], true); failing(db, 1);
+    const r = await queue(db, kind, (c) => c.kind === 'review' ? reply(c, otherSense(c, () => true)) : reply(c, proposals(c)));
+    assert.deepEqual([r.end, r.reviews], ['done', 1], say(r)); assert.equal(conflictOf(db)?.value, 'lexin en');
+  });
+}

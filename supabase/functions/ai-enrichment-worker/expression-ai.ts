@@ -4,6 +4,7 @@ import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQual
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
+import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
 import { QUALITY_VERSION, sourceSenseError, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
@@ -166,6 +167,7 @@ ${TRANSLATION_QUALITY_RULE}
 ${EXPRESSION_SCOPE_RULE}
 
 ${TRANSLATION_PAIRS_RULE}
+${RETAINED_ENGLISH_RULE}
 Check Ukrainian and English meanings SEPARATELY, natural Ukrainian (reject literal calques),
 the Norwegian example's attested sense, its Ukrainian translation, and exact highlights.
 When no_definition is true, independently identify the fixed expression or speech-act meaning before judging the
@@ -221,8 +223,11 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
       const verdict = trimmed ? { ...raw, uk_scope_supported: pairs.first!.uk_supported, uk_well_formed: pairs.first!.uk_well_formed,
         en_scope_supported: pairs.first!.en_supported, same_selected_sense: pairs.first!.same_sense,
         meaning_uk: pairs.first!.uk_supported, meaning_en: pairs.first!.en_supported, natural_uk: pairs.first!.uk_well_formed } : raw;
-      const quality = translationQualityResult(input, verdict);
-      return { ...verdict, meaning_uk: verdict.meaning_uk === true && quality.uk && pairRefusal === null,
+      // C-1216-02 (R-EN): only the dictionary English is of another sense -> the Ukrainian is judged by its own checks
+      const conflict = retainedEnglishConflict(input, verdict, 'expression');
+      const own = translationQualityResult(input, conflict ? { ...verdict, same_selected_sense: true } : verdict);
+      const quality = conflict ? { ...own, pair: false } : own;
+      return { ...verdict, ...(conflict ? { retained_language_conflict: conflict } : {}), meaning_uk: verdict.meaning_uk === true && quality.uk && pairRefusal === null,
         meaning_en: verdict.meaning_en === true && quality.en && pairRefusal === null,
         natural_uk: verdict.natural_uk === true && pairRefusal === null,
         translation_reason: [verdict.translation_reason, quality.reason, pairRefusal ?? ''].filter(Boolean).join(' '),
@@ -246,6 +251,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
         { code_error: hl.checks.code_error, model_verdict: v?.highlights, model_reason: v?.example_reason || v?.reason }),
       highlight_checks: hl.checks,
       ...(trimmed ? { dropped_translations: v.translation_pairs_result.dropped } : {}),
+      ...(ok && v?.retained_language_conflict ? { retained_language_conflict: v.retained_language_conflict } : {}),   // C-1216-02
       reviewed_at: new Date().toISOString(),
       approved_proposal: { context: JSON.parse(input.context), missing: [...input.missing],
         answer: trimmed ? trimAnswerToPairs(input.answer, v.translation_pairs_result.accepted) : input.answer } };
@@ -377,7 +383,8 @@ export function expressionReviewDecision(matches: any[], input: { lemma: string;
   // C-1119-02: a 'false' on a translation check without any translation reason, while the example part failed, is an
   // example rejection (hånd 18.11: only the Ukrainian highlights were criticised, the translation was lost too). The
   // translation is then generated and reviewed again alone (translation-only pass), never written from this review.
-  const translationFlags = matches.length === 1 && ['meaning_uk','meaning_en','natural_uk'].every(k => v[k] === true);
+  // C-1216-02 (R-EN): the failed English is the dictionary one of another sense, it does not make this a translation refusal
+  const translationFlags = matches.length === 1 && ['meaning_uk', ...(v.retained_language_conflict ? [] : ['meaning_en']), 'natural_uk'].every(k => v[k] === true);
   const exampleFailed = matches.length === 1 && (failedTarget || !['example_sense','example_translation','highlights'].every(k => v[k] === true));
   const noTranslationReason = matches.length === 1 && typeof v.translation_reason === 'string' && !v.translation_reason.trim();
   const translationOk = matches.length === 1 && v.lemma === input.lemma &&

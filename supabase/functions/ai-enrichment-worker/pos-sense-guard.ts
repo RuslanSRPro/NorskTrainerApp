@@ -2,6 +2,7 @@ import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemin
 import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
+import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
 import { TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
@@ -937,7 +938,9 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
     const wantsExample = input.missing.includes('example');
     let source: any = {};
     try { source = JSON.parse(input.context); } catch { /* sourceSenseError reports invalid JSON below */ }
-    const pairRequired = wantsTranslation && Boolean(source.kept_english_translation || source.kept_ukrainian_translation);
+    // C-1216-02 (R-EN): the dictionary English is of another sense and the Ukrainian passed its own checks
+    const pairRequired = wantsTranslation && !row?.retained_language_conflict &&
+      Boolean(source.kept_english_translation || source.kept_ukrainian_translation);
     const translationOk = !wantsTranslation || (row?.translation_supported === true &&
       (!pairRequired || row?.language_pair_supported === true));
     const exampleOk = !wantsExample || (row?.example_supported === true &&
@@ -1050,6 +1053,7 @@ kept mark never exempts a requested translation.
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
 ${TRANSLATION_QUALITY_RULE}
 ${TRANSLATION_PAIRS_RULE}
+${RETAINED_ENGLISH_RULE}
 highlight_scope.explicit_slots lists every explicit object/complement placeholder of the input lemma.
 An empty list means that extra complements and subordinate clauses are outside the highlighted target in both languages.
 For proposed examples, verify example_highlights_nb and example_highlights_uk independently:
@@ -1119,7 +1123,7 @@ highlights_supported: both highlight arrays correctly mark the target in the fix
 target_realized and form_supported are true when no example is requested. Keep the target/form checks separate from example_supported; code combines them.
 unchanged_form_check reports an independent literal form check only, NOT a POS or semantic approval. A supported unchanged form sets form_supported=true; still judge example_supported for the actual POS and sense.
 For adverb, preposition, conjunction, subjunction and interjection, absence of an inflection table is NOT evidence of an unsupported form. The exact lemma itself is a supported unchanged form. Still reject a different word, a different POS use, or the wrong sense through the respective checks.
-When context.kept_english_translation or context.kept_ukrainian_translation exists, language_pair_supported must be true only when the requested translation and the retained other language express the SAME selected main sense. Treat English as a candidate to check against the own basis, never as authority overriding that basis. If they conflict, set language_pair_supported and translation_supported false and name the conflict. Otherwise language_pair_supported is true.
+When context.kept_english_translation or context.kept_ukrainian_translation exists, language_pair_supported must be true only when the requested translation and the retained other language express the SAME selected main sense. Treat English as a candidate to check against the own basis, never as authority overriding that basis. If they conflict, set language_pair_supported false and name the conflict; when translation_en is requested, set translation_supported false too. Otherwise language_pair_supported is true.
 example_supported: ONLY the requested Norwegian example and its Ukrainian translation are correct;
 true when no example was requested. A highlight problem never sets translation_supported or example_supported false. supported must equal translation_supported AND example_supported.
 The reason must name what failed: the translation, the example sense, the example translation or the highlights. A decision is an AI review, not source verification.
@@ -1189,9 +1193,12 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
     const row = trimmed ? { ...raw, uk_scope_supported: pairs.first!.uk_supported, uk_well_formed: pairs.first!.uk_well_formed,
       en_scope_supported: pairs.first!.en_supported, same_selected_sense: pairs.first!.same_sense, translation_supported: true,
       supported: raw.example_supported !== false } : raw;
-    const quality = translationQualityResult(input, row);
+    // C-1216-02 (R-EN): only the dictionary English is of another sense -> the Ukrainian is judged by its own checks
+    const conflict = retainedEnglishConflict(input, row, 'word');
+    const own = translationQualityResult(input, conflict ? { ...row, same_selected_sense: true } : row);
+    const quality = conflict ? { ...own, pair: false } : own;
     const translationOk = row.translation_supported === true && quality.uk && quality.en && pairRefusal === null;
-    return { ...row, translation_quality: pairRefusal ? { ...quality, uk: false, en: false, reason: [quality.reason, pairRefusal].filter(Boolean).join(' ') } : quality,
+    return { ...row, ...(conflict ? { retained_language_conflict: conflict } : {}), translation_quality: pairRefusal ? { ...quality, uk: false, en: false, reason: [quality.reason, pairRefusal].filter(Boolean).join(' ') } : quality,
       translation_supported: translationOk,
       language_pair_supported: row.language_pair_supported !== false && quality.pair,
       supported: row.supported === true && quality.uk && quality.en && pairRefusal === null,
@@ -1240,6 +1247,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
         translation_quality: row.translation_quality,
         ...(JSON.parse(input.context).kept_english_translation || JSON.parse(input.context).kept_ukrainian_translation
           ? { language_pair_supported: row.language_pair_supported === true } : {}),
+        ...(row.retained_language_conflict ? { retained_language_conflict: row.retained_language_conflict } : {}),   // C-1216-02
         example_target:exampleTargetEvidence(input),
         highlight_review: highlightReview(input.answer, hl.supported,
           { code_error: hl.checks.code_error, model_verdict: row.highlights_supported, model_reason: row.reason }),

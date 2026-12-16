@@ -1,4 +1,8 @@
 # Журнал изменений анализа текста
+## 16.12.2026 · C-1216-02 · M318 · R-EN
+
+Украинский, прошедший все свои проверки, публикуется и не снимается, если словарный английский относится к другому значению. Английский не меняется, карточка попадает в «Проблемні слова» (english_other_sense). Не выложено: SQL 20261216120000, затем ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker. После выкладки один общий аудит: gå over styr, stevne, beherske, sette pels, sette igjennom, sette ut en kurs, kunne styre sin begeistring, slå av. C-1216-01 выложен (ai-enrichment-worker v277), живым аудитом ещё не проверен. Далее остальные AI_BASIS_LOST. См. decisions/C-1216-02-retained-english.md.
+
 ## 16.12.2026 · C-1216-01 · M317 · После аудита c908cebb
 
 Повторов и ложного AI_BASIS_LOST нет. Исправлены старая форма основания при перепроверке, один узел NAOB под двумя адресами, ответ не тем алфавитом. Не выложено. СЛЕДУЮЩИЙ ПАКЕТ: R-EN, несовпадение удержанного английского не блокирует подтверждённый украинский (gå over styr сейчас без украинского). Условия приёмки и контроль в decisions/C-1216-01-shape-node-alphabet.md.

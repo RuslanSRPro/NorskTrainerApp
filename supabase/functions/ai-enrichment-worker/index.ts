@@ -27,6 +27,7 @@ import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsa
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
 import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
+import { conflictOfReview, englishForExample, RETAINED_PAIR_CONSTRAINT, withoutConflictingEnglish } from './retained-english.ts';   // C-1216-02 (R-EN)
 // C-1215-02: one memory of verdicts per job for words and expressions; technical failures are never verdicts
 import { jobPublicationOf, withJobPublication, publishedInJob, exampleVerdictOf, technicalAiFailure } from './job-verdict.ts';
 // C-1206-07: the request really sent to the generator is recorded with the refusal; protocol errors of the review
@@ -3081,8 +3082,8 @@ export async function processCandidatesBatch(
           }
           // C-1207-06 (A): the kept sense is the one of the written (accepted) pairs
           const keptAi = acceptedTranslations(ai, translationOnlyReview);
-          p.candidate.selectedContext = withKeptSense(p.candidate.selectedContext!,
-            Array.isArray(keptAi.translation_ua) ? keptAi.translation_ua : [], Array.isArray(keptAi.translation_en) ? keptAi.translation_en : []);
+          p.candidate.selectedContext = withKeptSense(withoutConflictingEnglish(p.candidate.selectedContext!, translationOnlyReview),   // C-1216-02
+            Array.isArray(keptAi.translation_ua) ? keptAi.translation_ua : [], englishForExample(keptAi.translation_en, translationOnlyReview));
           p.missing = ['example'];
           p.candidate.qualityReview = undefined;
           p.candidate.retryReason = 'Keep the accepted translations and repair only the example pair. ' + rejectionReason(p.candidate.qualityDiagnostic);
@@ -3673,6 +3674,7 @@ export async function reviewExistingTranslations(
         await recordOldExampleReview(supabase, x.oldExample, x.p.candidate, decisions.get(ref), errors);
       }
     }
+    refusePromotionOverConflict(eligible, decisions);   // C-1216-02
     // C-1117-36: the old example failed but the translation may still be good -> the translation alone is reviewed
     // again (as before C-1117-36); the example is then made new
     const again = eligible.map((x, ref) => ({ x, ref })).filter(({ x, ref }) => x.reviewed.includes('example') &&
@@ -3721,6 +3723,7 @@ export async function reviewExistingTranslations(
           (i, evidence) => { toReview[i].x.p.candidate.qualityReview = evidence; },
           (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
         toReview.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
+        refusePromotionOverConflict(eligible, decisions);   // C-1216-02
       }
     }
   } catch (e) { throwIfSourceDeferred();
@@ -3824,8 +3827,10 @@ export async function reviewExistingTranslations(
         // C-1207-19 stage B: the review mark of a word is cleared by the publication itself (same transaction)
         if (p.missing.includes('example')) {
           // the new example must show the sense of the kept translation
-          c.selectedContext = withKeptSense(c.selectedContext!, answer.translation_ua as string[], answer.translation_en as string[]);
-          c.keptTranslation = { uk: answer.translation_ua as string[], en: answer.translation_en as string[],
+          // C-1216-02: ... and of the published Ukrainian only, when the dictionary English is of another sense
+          const keptEn = englishForExample(answer.translation_en, c.qualityReview);
+          c.selectedContext = withKeptSense(withoutConflictingEnglish(c.selectedContext!, c.qualityReview), answer.translation_ua as string[], keptEn);
+          c.keptTranslation = { uk: answer.translation_ua as string[], en: keptEn,
             senseRefs: ((answer.sense_refs ?? []) as unknown[]).map(String) };
         }
       } catch (e) { throwIfSourceDeferred();
@@ -3857,6 +3862,17 @@ export async function reviewExistingTranslations(
     }
     c.qualityReview = undefined;
     c.qualityDiagnostic = undefined;
+  }
+}
+
+// C-1216-02 (R-EN): the promotion of a second sense to the main one needs a confirmed pair (d10_m301_pair checks it at the
+// publication); a Ukrainian accepted next to an English of another sense is not enough - both stored senses stay as they are.
+function refusePromotionOverConflict(eligible: Array<{ p: { candidate: EntityCandidate }; old: object }>, decisions: Map<number, string | null>) {
+  for (const [ref, x] of eligible.entries()) {
+    const c = x.p.candidate;
+    if (decisions.get(ref) !== null || !('fromSecond' in x.old && x.old.fromSecond) || !conflictOfReview(c.qualityReview)) continue;
+    decisions.set(ref, 'AI_EXISTING_LANGUAGE_SENSE_MISMATCH');
+    c.qualityDiagnostic = { ...(c.qualityReview as any), status: 'rejected' }; c.qualityReview = undefined;
   }
 }
 
@@ -3903,14 +3919,22 @@ async function attachRetainedLanguage(supabase: ReturnType<typeof createEnrichme
   context.retained_language_basis = { language: retained.language_code, source: retained.source,
     entry_id: retained.entry_id, sense_ref: retained.sense_ref };
   context.translation_constraints = [...(context.translation_constraints ?? []),
-    'The requested and retained other-language translations must express the same selected main sense of the own basis. The retained language is not authority overriding that basis. Return one translation, never an unpaired second sense.'];
+    RETAINED_PAIR_CONSTRAINT];
   candidate.selectedContext = JSON.stringify(context);
 }
 
 async function currentCardTranslation(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate):
   Promise<{ uk: string; en: string | null; senseRef: string | null } | null> {
   // Example anchoring still requires Ukrainian. A retained partner may be English alone.
-  return cardTranslationFromBasis(await currentTranslationBasis(supabase, c));
+  const rows = await currentTranslationBasis(supabase, c);
+  const t = cardTranslationFromBasis(rows);
+  // C-1216-02: the review of the shown Ukrainian recorded that this English is of another sense - the example follows the
+  // Ukrainian alone (was: «прямувати» / «summons», no example can show both)
+  const uk = rows.find((r: any) => r?.language_code === 'uk'), en = rows.find((r: any) => r?.language_code === 'en');
+  if (!t?.en || uk?.source !== 'ai_fallback' || !uk.translation_id || en?.source === 'ai_fallback') return t;
+  const { data, error } = await supabase.from('entity_translations').select('id, enrichment_evidence').eq('id', uk.translation_id).limit(1);
+  if (error) throw new Error(`CARD_TRANSLATION_READ_FAILED: ${error.message}`);
+  return conflictOfReview((data as any)?.[0]?.enrichment_evidence?.review, t.en) ? { ...t, en: null } : t;
 }
 
 async function currentTranslationBasis(supabase: ReturnType<typeof createEnrichmentClient>, c: EntityCandidate): Promise<any[]> {
@@ -4371,8 +4395,8 @@ async function processSingleCandidate(
       if (subset.get(0) === null && translationReview) {
         candidate.qualityReview = translationReview;
         await writeAiResult(supabase, candidate, fields, needsReview, existingEnglishTranslation, ai);
-        candidate.selectedContext = withKeptSense(candidate.selectedContext!,
-          Array.isArray(ai.translation_ua) ? ai.translation_ua : [], Array.isArray(ai.translation_en) ? ai.translation_en : []);
+        candidate.selectedContext = withKeptSense(withoutConflictingEnglish(candidate.selectedContext!, translationReview),   // C-1216-02
+          Array.isArray(ai.translation_ua) ? ai.translation_ua : [], englishForExample(ai.translation_en, translationReview));
         missing.splice(0, missing.length, 'example');
         const request = [{ ref: 0, lemma: candidate.lemma, pos: candidate.pos, missing,
           authoritative_dictionary_context: candidate.selectedContext,
