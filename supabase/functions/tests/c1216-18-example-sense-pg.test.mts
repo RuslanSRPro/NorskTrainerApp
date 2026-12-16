@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const DB = process.env.C121618_PG_DB; const skip = !DB ? 'C121618_PG_DB not set (needs a local PostgreSQL)' : false;
-const sql = readFileSync(new URL('../../migrations/20261217110000_d10_c1216_18_example_same_sense.sql', import.meta.url), 'utf8').replace(/\r/g, '');
+const sql = readFileSync(new URL('../../migrations/20261217120000_d10_c1216_19_example_same_sense.sql', import.meta.url), 'utf8').replace(/\r/g, '');
 const fn = (name: string) => { const i = sql.indexOf(`CREATE FUNCTION private.${name}`); return sql.slice(i, sql.indexOf('$fn$;', i) + 5); };
 const psql = (s: string) => execFileSync('sudo', ['-u', 'postgres', 'psql', '-d', DB!, '-Atq', '-v', 'ON_ERROR_STOP=1'], { input: s, encoding: 'utf8' }).trim();
 const q = (v: unknown) => `'${String(typeof v === 'object' ? JSON.stringify(v) : v).replaceAll("'", "''")}'`;
@@ -39,4 +39,23 @@ test('a synonym, another sense, another part of speech, a changed sentence, no h
   assert.ok(!shown({ ...good, pos: 'noun' })); assert.ok(!shown({ ...good, nb: 'another' })); assert.ok(!shown({ ...good, uk: 'another' }));
   assert.ok(!shown({ ...good, status: 'rejected' })); assert.ok(!shown({ ...good, hl: null })); assert.ok(!shown({ ...good, hl: [] }));
   assert.ok(!shown({ value: 'лити', variants: ['налити'], approved: 'налити', hl: ['налити'] }), 'a stem of two letters proves nothing');
+});
+
+test('C-1216-19: the migration and its rollback work pasted with Windows line ends, and with Unix ones', { skip }, () => {
+  const back = readFileSync(new URL('../../../scripts/d10/C-1216-19_rollback.sql', import.meta.url), 'utf8').replace(/\r/g, '');
+  const body = `
+  SELECT CASE WHEN basis.value IS NULL THEN 'x'
+             AND e.enrichment_evidence #>> ARRAY['a',
+                   CASE basis.language_code WHEN 'uk' THEN 'translation_ua' ELSE 'translation_en' END,'0'] = basis.value THEN 'own'
+        ELSE 'unknown' END;
+`.replace("THEN 'x'\n             AND", "THEN 'x'\n        WHEN true AND");
+  const state = () => psql(`SELECT md5(replace(prosrc, E'\\r', '')) FROM pg_proc WHERE proname = 'd10_card_example_candidates_v1'`);
+  for (const eol of ['\r\n', '\n']) {
+    psql(`SET check_function_bodies = off; DROP SCHEMA private CASCADE; CREATE SCHEMA private; CREATE FUNCTION private.d10_card_example_candidates_v1(uuid[]) RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $f$${body}$f$;`);
+    const before = state();
+    const run = (s: string) => psql('SET check_function_bodies = off;\n' + s.replace('0cf066bd299fc216d65fe72632b2b387', before).replaceAll('\n', eol));
+    run(sql); assert.notEqual(state(), before);
+    assert.equal(psql(`SELECT count(*) FROM pg_proc WHERE proname = 'd10_card_example_candidates_v1' AND prosrc LIKE '%d10_example_same_lexin_sense_v1(scoped.id%'`), '1');
+    run(back); assert.equal(state(), before);
+  }
 });

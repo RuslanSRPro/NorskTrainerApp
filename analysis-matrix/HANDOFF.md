@@ -2,7 +2,7 @@
 
 Выложено: C-1216-13, 14, 16, 17. Последний коммит до пакета fe124af, SQL до 20261216230000 включительно применены. Функции: ai-enrichment-worker v288, lexical-worker v174, ai-review-experiment v26, lexin-example-translation-worker v53. `eas update` для C-1216-13 не подтверждён.
 
-C-1216-18 готов, не выложен. Порядок: нет активных задач, коммиты a–e, SQL 20261217100000 и 20261217110000, сразу шесть функций: lexin-enrichment-worker, translation-aspect-reorder-worker, translation-canonicalization-worker, ai-enrichment-worker, job-enrichment-batch-worker, pipeline-supervisor. Приёмка в decisions/C-1216-18-order-and-final-verdict.md.
+C-1216-18: SQL 20261217100000 применён, функции ещё не подтверждены; SQL примеров заменён (C-1216-19, 20261217120000). Порядок: нет активных задач, коммиты a–e, SQL 20261217100000 и 20261217120000, сразу шесть функций: lexin-enrichment-worker, translation-aspect-reorder-worker, translation-canonicalization-worker, ai-enrichment-worker, job-enrichment-batch-worker, pipeline-supervisor. Приёмка в decisions/C-1216-18-order-and-final-verdict.md.
 
 После него: контроль (stå elg, 7 карточек с изменённым примером, повтор без изменений), пакет C (исход отказа Lexin, остаток AI_BASIS_LOST), этапы C и D из C-1207-19, полнота больших задач, волна 50, волна 200. Волна 50 отложена.
 

@@ -1,4 +1,6 @@
--- C-1216-18 / M333 (D114): an accepted AI example made for another variant of the SAME Lexin sense is shown while its highlighted
+-- C-1216-19 / M333 (D114), replaces 20261217110000 (never applied: pasted with Windows line ends its multi-line anchor was not
+-- found). The line ends are taken out before the comparison.
+-- an accepted AI example made for another variant of the SAME Lexin sense is shown while its highlighted
 -- Ukrainian word is a form of the card's translation, or of its aspect partner listed in that sense. In doubt it stays hidden.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -6,7 +8,7 @@ DO $check$
 DECLARE v text;
 BEGIN
   SELECT md5(replace(p.prosrc, E'\r', '')) INTO v FROM pg_proc p WHERE p.oid = 'private.d10_card_example_candidates_v1(uuid[])'::regprocedure;
-  IF v IS DISTINCT FROM '0cf066bd299fc216d65fe72632b2b387' THEN RAISE EXCEPTION 'C1216_18_BASELINE_DIFFERS candidates: %', v; END IF;
+  IF v IS DISTINCT FROM '0cf066bd299fc216d65fe72632b2b387' THEN RAISE EXCEPTION 'C1216_19_BASELINE_DIFFERS candidates: %', v; END IF;
 END $check$;
 -- the stem of one Ukrainian word («існувати» - «існу», «готовий» - «готов»); null for a phrase
 CREATE FUNCTION private.d10_uk_stem_v1(p_text text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'pg_catalog' AS $fn$
@@ -54,7 +56,8 @@ $x$;
              AND private.d10_example_same_lexin_sense_v1(scoped.id, basis.translation_id, basis.value, e.example_text, e.translation_uk, e.enrichment_evidence)
           THEN 'own'
 $x$;
-  IF (length(d) - length(replace(d, a, ''))) <> length(a) THEN RAISE EXCEPTION 'C1216_18_ANCHOR candidates'; END IF;
+  d := replace(d, E'\r', ''); a := replace(a, E'\r', ''); b := replace(b, E'\r', '');
+  IF (length(d) - length(replace(d, a, ''))) <> length(a) THEN RAISE EXCEPTION 'C1216_19_ANCHOR candidates'; END IF;
   EXECUTE replace(d, a, b);
 END $patch$;
 COMMIT;

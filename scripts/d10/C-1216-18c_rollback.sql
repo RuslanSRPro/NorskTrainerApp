@@ -9,6 +9,7 @@ UPDATE public.pipeline_enrichment_chains c SET chain_index = n.i FROM (VALUES ('
 DO $p$ DECLARE d text; a text := $x$
               or (t.source = 'ai_fallback' and coalesce(t.enrichment_evidence #>> '{review,status}', '') = 'accepted'),$x$; BEGIN
   d := pg_get_functiondef('public.get_completion_evidence_snapshot_v1(uuid,text,integer,text)'::regprocedure);
+  d := replace(d, E'\r', ''); a := replace(a, E'\r', '');   -- pasted with Windows line ends
   IF (length(d) - length(replace(d, a, ''))) <> length(a) THEN RAISE EXCEPTION 'C1216_18_ANCHOR'; END IF;
   EXECUTE replace(d, a, ','); END $p$;
 COMMIT;
