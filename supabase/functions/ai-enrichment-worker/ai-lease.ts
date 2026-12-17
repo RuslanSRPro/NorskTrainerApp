@@ -34,20 +34,23 @@ export function leaseStore(rpc: Rpc) {
 }
 export type LeaseStore = ReturnType<typeof leaseStore>;
 
-const scope = new AsyncLocalStorage<LeaseStore>();
+// C-1217-16: noPlace = a review of this request already waited for a place until the time was over: the reviews behind it in the
+// queue of the request were not started for the same reason, not for lack of time of their own
+const scope = new AsyncLocalStorage<{ store: LeaseStore; noPlace: boolean }>();
 /** the leases of this request; an outer scope stays */
-export const withAiLeases = <T>(store: LeaseStore, fn: () => Promise<T>): Promise<T> => scope.getStore() ? fn() : scope.run(store, fn);
+export const withAiLeases = <T>(store: LeaseStore, fn: () => Promise<T>): Promise<T> => scope.getStore() ? fn() : scope.run({ store, noPlace: false }, fn);
 
 export const highSlotPoll = { ms: 1500 };
 export type SlotResult<T> = { value: T; notStarted?: undefined } | { notStarted: 'budget' | 'slot'; detail: string };
 /** Runs one high review on one of the two places of the project. window() = may it still start, and its time limit. */
 export async function onHighSlot<T>(window: () => { start: boolean; timeoutMs: number }, run: (timeoutMs: number) => Promise<T>): Promise<SlotResult<T>> {
-  const store = scope.getStore();
-  if (!store) throw new Error('AI_HIGH_SLOT_SCOPE_MISSING: a high review without the project limit');
-  let waited = false;
+  const request = scope.getStore();
+  if (!request) throw new Error('AI_HIGH_SLOT_SCOPE_MISSING: a high review without the project limit');
+  const { store } = request;
+  let waited = request.noPlace;
   for (;;) {
     const w = window();
-    if (!w.start) return { notStarted: waited ? 'slot' : 'budget', detail: waited ? 'both places for high reviews were taken' : 'too little time left in this call' };
+    if (!w.start) { request.noPlace ||= waited; return { notStarted: waited ? 'slot' : 'budget', detail: waited ? 'both places for high reviews were taken' : 'too little time left in this call' }; }
     let got: Awaited<ReturnType<LeaseStore['acquire']>>;
     try { got = await store.acquire('high_review', null, Math.ceil(w.timeoutMs / 1000) + HIGH_SLOT_MARGIN_S); }
     catch (e) { return { notStarted: 'budget', detail: `the project limit of high reviews could not be read: ${String((e as any)?.message ?? e).slice(0, 160)}` }; }

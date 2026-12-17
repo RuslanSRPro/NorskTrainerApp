@@ -862,3 +862,15 @@ for (const kind of ['lexeme', 'expression'] as const) for (const other of ['nobo
     } finally { t.end(); }
   });
 }
+// C-1217-16 (control 144d9211): of three cards of one call the third was never tried - the first two had waited for a place until the
+// time was over; it was recorded as «too little time», a counted wait (3 of 10 cards)
+test('C-1217-16: no place for any card of the call -> not one of the waits is counted; without a wait for a place «too little time» stays counted', async () => {
+  const db = database(); const t = concurrent(db);
+  try {
+    for (const p_token of [uuid(1), uuid(2)]) await db.client.rpc('d10_ai_lease_acquire_v1', { p_kind: 'high_review', p_key: null, p_token, p_ttl_s: 60 });
+    const a = t.run([card2(1), card2(2), card2(3)], 15000); (await t.next('generation')).answer(); await new Promise((r) => setTimeout(r, 40)); t.later(5);
+    const r = await a; assert.equal(r.errors.length, 3); assert.equal(paid(t.calls, 'review'), 0);
+    for (const e of aiErrors(r)) assert.deepEqual([continuationWaitOf([e])?.kind, continuationWaitOf([e])?.counts], ['slot', false], e);
+    t.later(60); const b = t.run([card2(4)], 18000); (await t.next('generation')).answer(); assert.equal(continuationWaitOf(aiErrors(await b))?.kind, 'budget', 'another call, the places are free');
+  } finally { t.end(); }
+});
