@@ -2,6 +2,7 @@
 //  a failed read is a deferral (retried), never AI_BASIS_LOST (D73); a proven continuity admits the old translation to the
 //  review and is kept on the card; a contradiction is AI_BASIS_LOST: no model call, no write, the card leaves the call.
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-13-g7-handler.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
@@ -40,7 +41,7 @@ async function run(rpc: (name: string, args: any) => { data: unknown; error: unk
   const c: any = { kind: 'expression', id: 'e1', lemma: 'fare feil', pos: 'expression', revalidateAi: true, diagnoseOnly: false, selectedContext: today };
   const errors: any[] = [];
   try {
-    await W.reviewExistingTranslations(d.client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
+    await leased(W.reviewExistingTranslations)(d.client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
       [], errors, { store: {} as any, claimToken: 't', deadlineAt: Date.now() + 60000, dryRun: true });
   } finally { current = null; }
   return { c, errors, model, calls: d.calls };

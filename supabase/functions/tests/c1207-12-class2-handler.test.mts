@@ -4,6 +4,7 @@
 //     alone creates no such block (the database lists only refusals that name the translation: SQL test of
 //     d10_ai_review_refused_translations_v1 and c1207-12-class2-pg.test.mts).
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-12-class2-handler.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
@@ -59,7 +60,7 @@ test('1: the G7 refusal reaches the generation request that is sent (reviewer re
   const errors: any[] = [];
   const f = withFetch((url) => url.includes('openai.com') ? json(refusalVerdict('sterk bøyning')) : new Response('no', { status: 500 }));
   try {
-    await W.reviewExistingTranslations(fakeSupabase(), pending as any, [], errors,
+    await leased(W.reviewExistingTranslations)(fakeSupabase(), pending as any, [], errors,
       { store: {} as any, claimToken: 't', deadlineAt: Date.now() + 120000, dryRun: true });
   } finally { f.restore(); }
   assert.ok(f.calls.some((x) => x.url.includes('openai.com')), 'the old translation was reviewed');
@@ -83,7 +84,10 @@ test('1: the G7 refusal reaches the generation request that is sent (reviewer re
 // a store whose database answer is the one of d10_ai_review_refused_translations_v1 for this job / card / basis / rules
 function storeAnswering(rows: unknown[]) {
   const calls: string[] = [];
-  const rpc = async (name: string) => { calls.push(name); return { data: name === 'd10_ai_review_refused_translations_v1' ? rows : null, error: null }; };
+  const rpc = async (name: string, a: any) => { calls.push(name);   // C-1217-14: the review is reserved first
+    if (name === 'd10_ai_review_continuation_open_v1') return { data: { id: 'row', status: 'open', ...a.p_row, claimed: true }, error: null };
+    if (name === 'd10_ai_review_continuation_refused_v1') return { data: true, error: null };
+    return { data: name === 'd10_ai_review_refused_translations_v1' ? rows : null, error: null }; };
   return { calls, rpc };
 }
 const card = () => ({ kind: 'expression', id: '1b0e6a4e-2f0e-4e57-9d3a-6c1d1a2f0001', jobId: '90358bc9-94f6-4fc3-98d3-c9298fb525db',
@@ -102,9 +106,9 @@ async function reviewChunk(rows: unknown[], ans: unknown) {
   const f = withFetch(() => new Response('reviewer called', { status: 500 }));
   let reviews: Map<number, string | null>;
   try {
-    reviews = await W.reviewGeneratedChunk(chunk as any, new Map([[0, ans as any]]),
+    reviews = await leased(W.reviewGeneratedChunk)(chunk as any, new Map([[0, ans as any]]),
       { out: new Set(), kept: new Map(), fresh: () => true, store: continuationStore(s.rpc as any), dryRun: false, attempt: 0,
-        deadlineAt: Date.now() + 60000 });
+        deadlineAt: Date.now() + 60000, claimToken: 'tok', errors: [] });
   } finally { f.restore(); }
   return { reviews: reviews!, c, reviewerCalls: f.calls.length, rpc: s.calls };
 }

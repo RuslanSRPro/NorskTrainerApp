@@ -21,12 +21,14 @@ import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } f
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';   // C-1211-01
+import { withCallDeadline, requireCallTime, failureDeferral, isBudgetStop, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
+import { leaseStore, withAiLeases, WORK_LEASE_TTL_S, type Lease } from './ai-lease.ts';
 import { expressionReviewRisk, reviewDeferral, deferredDecision, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
 // C-1207-09: the cost of every AI call of the request, written once at its end
 import { parseAnswerJson } from './stress-marks.ts';
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
-import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
+import { reserveReviews, verdictSaver, interimOf, saveRepair, continuationIdentityFor, resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
 import { g7FeedbackFor } from './refused-translations.ts';   // C-1207-11
 import { bindingKey, bindingOf, compareEntries, lexinEntriesOf, selectedSense, verdictsByCode, type BindingQuestion, type EntryVerdict } from './lexin-entry-binding.ts';   // C-1216-05
 import { blindEvidence, blindInput, conflictOfReview, englishForExample, RETAINED_ENGLISH_CONSTRAINT, RETAINED_PAIR_CONSTRAINT, withoutConflictingEnglish } from './retained-english.ts';   // C-1216-02 (R-EN)
@@ -53,10 +55,29 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   const words = inputs.filter(x => JSON.parse(x.context).basis !== 'expression');
   const refusals = new Map<number, Record<string, unknown>>();
   const refuse = (ref: number, evidence: Record<string, unknown>) => { refusals.set(ref, evidence); rejected?.(ref, evidence); };
-  const results = await Promise.all([reviewGenerated(words, accepted, refuse, wordProvider),
-    reviewExpressions(expressions, accepted, refuse, undefined, budget)]);
-  const decisions = new Map(results.flatMap(x => [...x]));
+  // C-1217-14: every verdict goes to the caller the moment it arrives; a refusal that is judged once more below is provisional
+  const isWord = (ref: number) => words.some(x => x.ref === ref);
+  const original = new Map(inputs.map(x => [x.ref, x]));
+  const inner: ReviewBudget = { ...budget, onVerdict: budget.onVerdict && ((ref, d, e) => budget.onVerdict!(ref, d, e,
+    blindInput(original.get(ref)!, d, e, isWord(ref) ? wordProvider : 'openai') !== null)) };
+  // a provisional refusal of an earlier call: its first review is not paid again
+  const known = new Map([...(budget.interim ?? [])].filter(([ref, i]) => original.has(ref) &&
+    blindInput(original.get(ref)!, i.decision, i.evidence, isWord(ref) ? wordProvider : 'openai') !== null));
+  for (const [ref, i] of known) refuse(ref, i.evidence);
+  const results = await Promise.all([wordReview(words.filter(x => !known.has(x.ref)), accepted, refuse, wordProvider, inner),
+    reviewExpressions(expressions.filter(x => !known.has(x.ref)), accepted, refuse, undefined, inner)]);
+  const decisions = new Map<number, string | null>(results.flatMap(x => [...x]));
+  for (const [ref, i] of known) decisions.set(ref, i.decision);
   await reviewWithoutEnglish(inputs, decisions, refusals, wordProvider, accepted, rejected, budget);
+  return decisions;
+}
+
+// the words of one call, with every verdict reported at once (one model call for all of them)
+async function wordReview(words: ReviewInput[], accepted: ((ref: number, evidence: Record<string, unknown>) => void) | undefined,
+  rejected: ((ref: number, evidence: Record<string, unknown>) => void) | undefined, provider: 'gemini' | 'openai', budget: ReviewBudget) {
+  const evidence = new Map<number, Record<string, unknown>>();
+  const decisions = await reviewGenerated(words, (ref, e) => { evidence.set(ref, e); accepted?.(ref, e); }, (ref, e) => { evidence.set(ref, e); rejected?.(ref, e); }, provider);
+  for (const [ref, e] of evidence) if (decisions.has(ref)) budget.onVerdict?.(ref, decisions.get(ref)!, e);
   return decisions;
 }
 
@@ -71,15 +92,17 @@ async function reviewWithoutEnglish(inputs: ReviewInput[], decisions: Map<number
   const original = new Map(inputs.map((x) => [x.ref, x]));
   const take = (ok: boolean, to: typeof accepted) => (ref: number, evidence: Record<string, unknown>) =>
     to?.(ref, blindEvidence(original.get(ref)!, evidence, refusals.get(ref), ok));
+  const own: ReviewBudget = { ...budget, interim: undefined, onVerdict: budget.onVerdict && ((ref, d, e) =>
+    budget.onVerdict!(ref, d, blindEvidence(original.get(ref)!, e, refusals.get(ref), d === null))) };   // C-1217-14: final
   const part = async (group: ReviewInput[], run: (group: ReviewInput[]) => Promise<Map<number, string | null>>) => {
     if (!group.length) return;
     try { for (const [ref, d] of await run(group)) decisions.set(ref, d); }
     catch (e) { throwIfSourceDeferred();
-      for (const x of group) decisions.set(x.ref, deferredDecision('error', `review without the English failed: ${safeStringify(e).slice(0, 200)}`)); }
+      for (const x of group) decisions.set(x.ref, failureDeferral(e, `review without the English failed: ${safeStringify(e).slice(0, 200)}`)); }
   };
   await Promise.all([
-    part(blind.filter((x) => !isExpression(x)), (g) => reviewGenerated(g, take(true, accepted), take(false, rejected), 'openai')),
-    part(blind.filter(isExpression), (g) => reviewExpressions(g, take(true, accepted), take(false, rejected), undefined, budget))]);
+    part(blind.filter((x) => !isExpression(x)), (g) => wordReview(g, take(true, accepted), take(false, rejected), 'openai', own)),
+    part(blind.filter(isExpression), (g) => reviewExpressions(g, take(true, accepted), take(false, rejected), undefined, own))]);
 }
 
 // C-1207-08: the reviewer of the written content with its effort (was always 'gpt-6-luna')
@@ -143,6 +166,8 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
         proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), review) });
     }
   } catch (error) { throwIfSourceDeferred();
+    // C-1217-14: not started for lack of time is not a failed repair - the card waits with its saved verdict
+    if (isBudgetStop(error)) for (const input of inputs) if (!accepted.has(input.ref)) note(input.ref, 'not_started', true);
     console.warn('highlight repair remains pending', error instanceof Error ? error.message : String(error));
     for (const input of inputs) if (!accepted.has(input.ref))
       note(input.ref, 'error', error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300));
@@ -150,6 +175,28 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
   if (failures) for (const [ref, t] of trace) if (!accepted.has(ref)) failures.set(ref, t);
   return accepted;
 }
+// C-1217-14: the repair of reviewed content whose verdict is kept (own). A repair finished in an earlier call is used again, a
+// finished one is saved with the verdict at once; one that was not started for lack of time is reported in later.
+async function repairKeptHighlights(inputs: ReviewInput[], own: (ref: number) => KeptReview | undefined, ctx: { store: ContinuationStore; claimToken: string } | undefined,
+  failures: Map<number, Record<string, unknown>>, reviewOf: (ref: number) => unknown): Promise<{ repaired: Map<number, { answer: any; review: any }>; later: Set<number> }> {
+  const repaired = new Map<number, { answer: any; review: any }>(), later = new Set<number>();
+  const open = inputs.filter(({ ref }) => {
+    const r = own(ref)?.repair;
+    if (r?.answer) repaired.set(ref, { answer: r.answer, review: r.review }); else if (r?.trace) failures.set(ref, r.trace);
+    return !r;
+  });
+  const traces = new Map<number, Record<string, unknown>>();
+  const done = await repairAcceptedHighlights(open, traces);
+  for (const { ref } of open) {
+    const fixed = done.get(ref), trace = traces.get(ref), k = own(ref);
+    if (!fixed && trace?.not_started && k) { later.add(ref); continue; }
+    if (fixed) repaired.set(ref, fixed); else if (trace) failures.set(ref, trace);
+    // a failed call (error) is no result; it is tried again when the publication has to be repeated
+    if (k && ctx && (fixed || (trace && !trace.error))) await saveRepair(ctx.store, ctx.claimToken, k, reviewOf(ref), fixed ?? { trace });
+  }
+  return { repaired, later };
+}
+const repairLater = () => deferredDecision('budget', 'the highlight repair was not started, too little time left in this call; the verdict is kept');
 // C-1123-16: the repair trace goes into the kept review (read only by reviewedHighlights -> pending_reason)
 function withRepairTrace(review: any, trace: Record<string, unknown> | undefined) {
   if (!trace || !review?.highlight_review) return review;
@@ -1605,6 +1652,7 @@ export async function callGeminiBatch(items: BatchInputItem[]): Promise<Map<numb
   const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.5-flash-lite';
 
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
+  requireCallTime(GEMINI_MIN_START_MS, 'generation_batch');   // C-1217-14
 
   const inputJson = JSON.stringify(
     items.map((it) => ({
@@ -2773,7 +2821,14 @@ function homographClash(candidate: EntityCandidate, missing: string[],
 // C-1123-13: the in-call retry starts only within this time from the start of the call (the batch worker waits 40 s)
 const IN_CALL_RETRY_START_LIMIT_MS = 18000;
 
-export async function processCandidatesBatch(
+// C-1217-14: the whole batch runs under one deadline for every model call and under the project's limit of high reviews
+export async function processCandidatesBatch(supabase: ReturnType<typeof createEnrichmentClient>, candidates: EntityCandidate[], dryRun: boolean,
+  jobId: string | null = null, requestStartedAt: number = Date.now()): Promise<{ processed: Record<string, unknown>[]; errors: Record<string, unknown>[] }> {
+  const deadlineAt = requestStartedAt + (currentRiskWindowMaxMs() === undefined ? CALL_REVIEW_BUDGET_MS : CONTINUATION_CALL_BUDGET_MS);
+  return await withAiLeases(leaseStore((name, args) => supabase.rpc(name, args)), () =>
+    withCallDeadline(deadlineAt, () => processBatch(supabase, candidates, dryRun, jobId, requestStartedAt)));
+}
+async function processBatch(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidates: EntityCandidate[],
   dryRun: boolean,
@@ -2800,6 +2855,7 @@ export async function processCandidatesBatch(
   // C-1207-08: the deadline of the risky (high) reviews of this call, the continuation store and this call's claim token
   const deadlineAt = requestStartedAt + (currentRiskWindowMaxMs() === undefined ? CALL_REVIEW_BUDGET_MS : CONTINUATION_CALL_BUDGET_MS);
   const store = continuationStore((name, args) => supabase.rpc(name, args));
+  const leases = leaseStore((name, args) => supabase.rpc(name, args));
   const claimToken = crypto.randomUUID();
   const pending: PendingItem[] = [];
   const prepared: PendingItem[] = [];
@@ -2982,14 +3038,37 @@ export async function processCandidatesBatch(
     // is left for later (never reviewed twice at once). out = the items that leave this call (deferred).
     const kept = new Map<number, KeptReview>();
     const out = new Set<number>();
+    // C-1217-14: one handler at a time generates a card: the place is taken before the kept proposal is looked up and given
+    // back when the new proposal is stored and claimed (reserveReviews)
+    const working = new Map<number, Lease>();
+    const giveUpWork = async () => {
+      for (const [ref, l] of working) { working.delete(ref); try { await leases.release(l); } catch (e) { throwIfSourceDeferred(); console.warn('work lease not released', String(e)); } }
+    };
+    await Promise.all(chunk.map(async ({ candidate: c, missing }, ref) => {
+      if (!continuationEnabled(c, dryRun) || !c.selectedContext) return;
+      try {
+        const ident = await continuationIdentityFor(c, 'generation', missing);
+        const got = await leases.acquire('work', `generation:${ident.prefixKey}`, WORK_LEASE_TTL_S);
+        if (got.lease) { working.set(ref, got.lease); return; }
+        out.add(ref); errors.push(deferredItemError(c, deferredDecision('claimed', `another call is generating this card; retry_after_s=${got.retryAfterS}`)));
+      } catch (e) { throwIfSourceDeferred();
+        out.add(ref); errors.push(deferredItemError(c, deferredDecision('budget', `the card could not be reserved, nothing was started: ${safeStringify(e).slice(0, 200)}`)));
+      }
+    }));
     if (attempt === 0) {
       for (let ref = 0; ref < chunk.length; ref++) {
         const c = chunk[ref].candidate;
-        if (!continuationEnabled(c, dryRun) || !c.selectedContext) continue;   // C-1215-02: words too
+        if (out.has(ref) || !continuationEnabled(c, dryRun) || !c.selectedContext) continue;   // C-1215-02: words too
         try {
           const r = await resumeContinuation(store, claimToken, c, 'generation', chunk[ref].missing);
           if (r.skip) { out.add(ref); errors.push(deferredItemError(c, r.skip)); }
           else if (r.kept) kept.set(ref, r.kept);
+          else if (exampleAlone(chunk[ref]) && !chunk[ref].acceptedExample) {
+            // C-1217-14: an example accepted alone in an earlier call of this job (its translation was refused) stays
+            const x = await store.find(await continuationIdentityFor(c, 'example', ['example']));
+            const answer = x?.status === 'reviewed' ? x.review_evidence?.approved_proposal?.answer : null;
+            if (answer) chunk[ref].acceptedExample = acceptedExampleFields(answer);
+          }
         } catch (e) { throwIfSourceDeferred();
           // C-1215-02: an earlier verdict may exist and cannot be read: the item waits instead of paying for a new one
           out.add(ref); errors.push(deferredItemError(c, deferredDecision('error', 'the kept verdict could not be read')));
@@ -3052,9 +3131,10 @@ export async function processCandidatesBatch(
       }
       for (const [ref, k] of kept) byRef.set(ref, k.row.proposal);
     } catch (batchError) { throwIfSourceDeferred();
+      await giveUpWork();
       const technical = technicalAiFailure(batchError);   // C-1215-02: 503 / timeout / unusable answer -> the next attempt
       for (const p of chunk.filter((_p, ref) => !out.has(ref))) {
-        errors.push(technical ? deferredItemError(p.candidate, deferredDecision('error', `batch_call_failed: ${safeStringify(batchError).slice(0, 300)}`)) : {
+        errors.push(technical || isBudgetStop(batchError) ? deferredItemError(p.candidate, failureDeferral(batchError, `batch_call_failed: ${safeStringify(batchError).slice(0, 300)}`)) : {
           kind: p.candidate.kind,
           id: p.candidate.id,
           lemma: p.candidate.lemma,
@@ -3065,7 +3145,13 @@ export async function processCandidatesBatch(
     }
 
     // C-1207-11 / C-1207-12: a repeated refused translation gets its refusal without a review; the rest is reviewed
-    const reviews = await reviewGeneratedChunk(chunk, byRef, { out, kept, fresh, store, dryRun, attempt, deadlineAt });
+    // C-1217-14: a late handler whose place was taken over meanwhile leaves the card to the other one
+    for (const [ref, l] of working) if (!out.has(ref) && fresh(ref)) {
+      let ours = false;
+      try { ours = await leases.keep(l, WORK_LEASE_TTL_S); } catch (e) { throwIfSourceDeferred(); console.warn('work lease unknown', String(e)); }
+      if (!ours) { out.add(ref); errors.push(deferredItemError(chunk[ref].candidate, deferredDecision('claimed', 'another call took this card over; retry_after_s=30'))); }
+    }
+    const reviews = await reviewGeneratedChunk(chunk, byRef, { out, kept, fresh, store, dryRun, attempt, deadlineAt, claimToken, errors, reserved: giveUpWork });
     // C-1207-08: a kept accepted verdict is used without a new review; the continuation of the risky items is kept /
     // closed; every deferred item leaves this call (retryable, nothing written, never a refusal)
     for (const [ref, k] of kept) if (k.row.status === 'reviewed') {
@@ -3101,11 +3187,13 @@ export async function processCandidatesBatch(
         releaseRejectedExample(chunk[ref],reviews.get(ref)))releasedPairs.add(ref);
 
     const repairFailures = new Map<number, Record<string, unknown>>();
-    const repaired = await repairAcceptedHighlights(chunk.flatMap((p, ref) =>
+    const { repaired, later } = await repairKeptHighlights(chunk.flatMap((p, ref) =>
       !out.has(ref) && reviews.get(ref) === null && p.missing.includes('example') &&
       (p.candidate.qualityReview?.highlight_review as any)?.status === 'pending'
         ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos,
-          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref) }] : []), repairFailures);
+          context: p.candidate.selectedContext!, missing: p.missing, answer: byRef.get(ref) }] : []),
+      (ref) => acceptedRows.get(ref), jobCtx, repairFailures, (ref) => chunk[ref].candidate.qualityReview);
+    for (const ref of later) { out.add(ref); errors.push(deferredItemError(chunk[ref].candidate, repairLater())); }   // the verdict is given back below
     for (const [ref, trace] of repairFailures) chunk[ref].candidate.qualityReview = withRepairTrace(chunk[ref].candidate.qualityReview, trace);
     for (const [ref, fixed] of repaired) {
       byRef.set(ref, fixed.answer);
@@ -3114,18 +3202,25 @@ export async function processCandidatesBatch(
 
     // Independently review example pairs when only translation correction is still needed.
     const exampleOnlyInputs = chunk.flatMap((p, ref) =>
-      !out.has(ref) && p.candidate.kind === 'expression' && reviews.get(ref) !== null && p.missing.includes('example') &&
-      !examplePairRejected(reviews.get(ref),p.candidate.qualityDiagnostic) &&
-      !p.acceptedExample && p.missing.some(f => f === 'translation_ua' || f === 'translation_en') &&
+      !out.has(ref) && exampleAlone(p) && reviews.get(ref) !== null &&
+      !examplePairRejected(reviews.get(ref),p.candidate.qualityDiagnostic) && !p.acceptedExample &&
       typeof byRef.get(ref)?.example_nb === 'string' && typeof byRef.get(ref)?.example_translation_ua === 'string'
         ? [{ ref, lemma: p.candidate.lemma, pos: p.candidate.pos, context: p.candidate.selectedContext!,
           missing: ['example'], answer: byRef.get(ref) }] : []);
     if (exampleOnlyInputs.length) {
+      // C-1217-14: reserved and saved like every other review; the next attempt (also in another call) uses the accepted example
+      const own = new Map<number, KeptReview>();
       try {
-        await reviewAll(exampleOnlyInputs, (ref, review) => {
-          chunk[ref].acceptedExample = acceptedExampleFields((review.approved_proposal as any).answer);
-        }, undefined, 'openai');
+        const inJob = exampleOnlyInputs.filter((x) => continuationEnabled(chunk[x.ref].candidate, dryRun));
+        const r = await reserveReviews(store, claimToken, inJob.map((x) => ({ ref: x.ref, candidate: chunk[x.ref].candidate,
+          path: 'example' as const, missing: ['example'], proposal: acceptedExampleFields(x.answer) })), own);
+        const keepExample = (ref: number, review: any) => { chunk[ref].acceptedExample = acceptedExampleFields(review.approved_proposal.answer); };
+        for (const [ref, k] of own) if (k.row.status === 'reviewed') keepExample(ref, k.row.review_evidence);
+        const saver = verdictSaver(store, claimToken, own);
+        await reviewAll(exampleOnlyInputs.filter((x) => !r.out.has(x.ref) && !r.refused.has(x.ref) && own.get(x.ref)?.row.status !== 'reviewed'),
+          keepExample, undefined, 'openai', { deadlineAt, onVerdict: saver.onVerdict }).finally(saver.done);
       } catch (error) { throwIfSourceDeferred(); console.warn('example subset review failed', String(error)); }
+      for (const k of own.values()) if (!k.row.refusal_code) await giveBack(jobCtx, k);
     }
 
     const translationOnlyInputs = chunk.flatMap((p, ref) =>
@@ -3140,15 +3235,24 @@ export async function processCandidatesBatch(
     let translationOnlyAccepted = new Map<number, KeptReview>();
     if (translationOnlyInputs.length) {
       let subset = new Map<number, string | null>();
-      try {
-        subset = await reviewAll(translationOnlyInputs, (ref, review) => translationOnlyReviews.set(ref, review),
-          (ref, review) => translationOnlyRefusals.set(ref, review), 'openai', { deadlineAt });
-      } catch (error) { throwIfSourceDeferred();
-        const reason = deferredDecision('error', `translation-only review failed: ${safeStringify(error).slice(0, 300)}`);
-        for (const x of translationOnlyInputs) subset.set(x.ref, reason);
-      }
+      // C-1217-14: reserved before it is paid for, every verdict saved at once
+      const own = new Map<number, KeptReview>();
       const inJob = translationOnlyInputs.filter((x) => continuationEnabled(chunk[x.ref].candidate, dryRun));
-      const kept = await settleContinuations(store, claimToken, inJob.map((x) => ({ ref: x.ref, candidate: { ...chunk[x.ref].candidate,
+      const reserved = await reserveReviews(store, claimToken, inJob.map((x) => ({ ref: x.ref, candidate: chunk[x.ref].candidate,
+        path: 'generation' as const, missing: x.missing, proposal: x.answer })), own);
+      for (const [ref, d] of reserved.out) { out.add(ref); errors.push(deferredItemError(chunk[ref].candidate, d)); }
+      const open = translationOnlyInputs.filter((x) => !reserved.out.has(x.ref) && !reserved.refused.has(x.ref) && own.get(x.ref)?.row.status !== 'reviewed');
+      const saver = verdictSaver(store, claimToken, own);
+      try {
+        subset = await reviewAll(open, (ref, review) => translationOnlyReviews.set(ref, review),
+          (ref, review) => translationOnlyRefusals.set(ref, review), 'openai', { deadlineAt, onVerdict: saver.onVerdict, interim: interimOf(own) }).finally(saver.done);
+      } catch (error) { throwIfSourceDeferred();
+        const reason = failureDeferral(error, `translation-only review failed: ${safeStringify(error).slice(0, 300)}`);
+        for (const x of open) subset.set(x.ref, own.get(x.ref)?.verdict ? own.get(x.ref)!.verdict!.decision : reason);
+      }
+      for (const [ref, r] of reserved.refused) { subset.set(ref, r.code); translationOnlyRefusals.set(ref, r.evidence); }
+      for (const [ref, k] of own) if (k.row.status === 'reviewed') { subset.set(ref, null); translationOnlyReviews.set(ref, k.row.review_evidence); }
+      const kept = await settleContinuations(store, claimToken, inJob.filter((x) => !reserved.out.has(x.ref) && !reserved.refused.has(x.ref)).map((x) => ({ ref: x.ref, kept: own.get(x.ref), candidate: { ...chunk[x.ref].candidate,
         qualityReview: translationOnlyReviews.get(x.ref) }, path: 'generation' as const, missing: x.missing, proposal: x.answer,
         risky: true, decision: subset.get(x.ref), refusalEvidence: translationOnlyRefusals.get(x.ref) })), errors);
       translationOnlyAccepted = kept.accepted;
@@ -3480,8 +3584,9 @@ export function generationInputs(chunk: GenerationItem[], attempt: number): Batc
 export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candidate: EntityCandidate }>,
   byRef: Map<number, BatchOutputItem>,
   o: { out: Set<number>; kept: Map<number, KeptReview>; fresh: (ref: number) => boolean; store: ContinuationStore;
-    dryRun: boolean; attempt: number; deadlineAt: number }): Promise<Map<number, string | null>> {
-  const { out, kept, fresh, store, dryRun, attempt, deadlineAt } = o;
+    dryRun: boolean; attempt: number; deadlineAt: number; claimToken: string; errors: Record<string, unknown>[];
+    reserved?: () => Promise<void> }): Promise<Map<number, string | null>> {
+  const { out, kept, fresh, store, dryRun, attempt, deadlineAt, claimToken, errors } = o;
   // C-1207-11: a generated translation that a semantic review already refused for this card, basis and senses in this job
   // is not reviewed again (the example and its highlights do not count): it gets the refusal it already has
   const repeated = new Map<number, { code: string; evidence: unknown }>();
@@ -3495,6 +3600,13 @@ export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candi
       if (hit) repeated.set(ref, hit);
     } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: refused-translation lookup failed', p.candidate.id, String(e)); }
   }
+  // C-1217-14: the new proposals are stored and claimed before they are reviewed; then the card may be given back
+  const r = await reserveReviews(store, claimToken, chunk.flatMap((p, ref) => out.has(ref) || repeated.has(ref) || !byRef.get(ref) ||
+    !continuationEnabled(p.candidate, dryRun) ? [] : [{ ref, candidate: p.candidate, path: 'generation' as const, missing: p.missing, proposal: byRef.get(ref) }]), kept);
+  for (const [ref, d] of r.out) { out.add(ref); errors.push(deferredItemError(chunk[ref].candidate, d)); }
+  for (const [ref, x] of r.refused) repeated.set(ref, x);
+  await o.reserved?.();
+  const saver = verdictSaver(store, claimToken, kept);
   let reviews = new Map<number, string | null>();
   try {
     reviews = await reviewAll(chunk.flatMap((p, ref) => out.has(ref) || repeated.has(ref) || kept.get(ref)?.row.status === 'reviewed' ? [] :
@@ -3504,12 +3616,16 @@ export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candi
           ? { gender_alternatives: genderAlternativeLabels(p.candidate.genderRule) } : {}) }]),
       (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
       (ref, evidence) => { chunk[ref].candidate.qualityDiagnostic = evidence; },
-      attempt > 0 ? 'openai' : 'gemini', { deadlineAt });
+      attempt > 0 ? 'openai' : 'gemini', { deadlineAt, onVerdict: saver.onVerdict, interim: interimOf(kept) }).finally(saver.done);
   } catch (e) { throwIfSourceDeferred();
     // C-1215-02: a failed review call is a deferral with its proposal kept, not a refusal of the proposal (the text
     // «Error: AI_POS_SENSE_REVIEW_HTTP_503» was final for the item: not retried, no translation)
-    const reason = deferredDecision('error', `review failed: ${safeStringify(e).slice(0, 300)}`);
-    for (let ref = 0; ref < chunk.length; ref++) if (!out.has(ref) && kept.get(ref)?.row.status !== 'reviewed') reviews.set(ref, reason);
+    const reason = failureDeferral(e, `review failed: ${safeStringify(e).slice(0, 300)}`);
+    // C-1217-14: a verdict of this group that arrived before the failure is a verdict
+    for (let ref = 0; ref < chunk.length; ref++) if (!out.has(ref) && kept.get(ref)?.row.status !== 'reviewed') {
+      const v = kept.get(ref)?.verdict;
+      reviews.set(ref, v ? v.decision : reason);
+    }
   }
   for (const [ref, r] of repeated) { reviews.set(ref, r.code); chunk[ref].candidate.qualityDiagnostic = r.evidence as any; }
   return reviews;
@@ -3806,6 +3922,16 @@ export async function reviewExistingTranslations(
       else if (r.kept) g7Kept.set(ref, r.kept);
     } catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: G7 continuation lookup failed', c.id, String(e)); }
   }
+  // C-1217-14: the review of every old translation is reserved before it is paid for; every verdict is saved at once
+  const reserveG7 = async (refs: number[]) => {
+    const r = await reserveReviews(ctx.store, ctx.claimToken, refs.filter((ref) => !g7Out.has(ref) && !g7Remembered.has(ref) &&
+      continuationEnabled(eligible[ref].p.candidate, ctx.dryRun)).map((ref) => ({ ref, candidate: eligible[ref].p.candidate, path: 'g7' as const,
+      missing: eligible[ref].reviewed, proposal: eligible[ref].answer })), g7Kept);
+    for (const [ref, d] of r.out) { g7Out.add(ref); errors.push(deferredItemError(eligible[ref].p.candidate, d)); }
+    for (const [ref, x] of r.refused) g7Remembered.set(ref, x);
+  };
+  const saverG7 = verdictSaver(ctx.store, ctx.claimToken, g7Kept, (code) => EXAMPLE_ONLY_REASONS.has(code));
+  await reserveG7([...eligible.keys()]);
   let decisions = new Map<number, string | null>();
   try {
     decisions = await reviewAll(eligible.flatMap((x, ref) => g7Out.has(ref) || g7Remembered.has(ref) ||
@@ -3813,7 +3939,8 @@ export async function reviewExistingTranslations(
         [{ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
         context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer }]),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
-      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, 'gemini',
+      { deadlineAt: ctx.deadlineAt, onVerdict: saverG7.onVerdict, interim: interimOf(g7Kept) }).finally(saverG7.done);
     for (const [ref, k] of g7Kept) if (k.row.status === 'reviewed') {
       decisions.set(ref, null);
       eligible[ref].p.candidate.qualityReview = k.row.review_evidence;
@@ -3871,11 +3998,21 @@ export async function reviewExistingTranslations(
         }
         toReview.push(it);
       }
+      await reserveG7(toReview.map(({ ref }) => ref));   // C-1217-14: the translation alone is a check of its own
+      for (let i = toReview.length - 1; i >= 0; i--) {
+        const { x, ref } = toReview[i], refusal = g7Remembered.get(ref), k = g7Kept.get(ref);
+        if (refusal) { decisions.set(ref, refusal.code); x.p.candidate.qualityDiagnostic = refusal.evidence as any; }
+        else if (k?.row.status === 'reviewed') { decisions.set(ref, null); x.p.candidate.qualityReview = k.row.review_evidence as any; }
+        else if (!g7Out.has(ref)) continue;
+        toReview.splice(i, 1);
+      }
       if (toReview.length) {
         const second = await reviewAll(toReview.map(({ x }, i) => ({ ref: i, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
             context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
           (i, evidence) => { toReview[i].x.p.candidate.qualityReview = evidence; },
-          (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
+          (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt,
+            onVerdict: (i, d, e, provisional) => saverG7.onVerdict(toReview[i].ref, d, e, provisional),
+            interim: new Map(toReview.flatMap(({ ref }, i) => g7Kept.get(ref)?.interim ? [[i, g7Kept.get(ref)!.interim!] as const] : [])) }).finally(saverG7.done);
         protocolErrorWaits(second);
         toReview.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
         refusePromotionOverConflict(eligible, decisions);   // C-1216-02
@@ -3888,8 +4025,10 @@ export async function reviewExistingTranslations(
       const c = x.p.candidate;
       c.reviewDeferred = true;
       c.qualityReview = undefined; c.qualityDiagnostic = undefined;
-      errors.push(deferredItemError(c, deferredDecision('error', `G7 review failed: ${safeStringify(e)}`)));
       const kept = g7Kept.get(ref);
+      // C-1217-14: a verdict that arrived before the failure is saved - this card only waits, nothing is paid again
+      if (!g7Out.has(ref)) errors.push(deferredItemError(c, kept?.verdict || kept?.row.status === 'reviewed'
+        ? deferredDecision('budget', 'the verdict is kept, another review of the group failed') : failureDeferral(e, `G7 review failed: ${safeStringify(e)}`)));
       if (kept) {
         try { await ctx.store.release(kept.row.id, ctx.claimToken, false); }
         catch (releaseError) { console.warn('G7 claim release failed', c.id, String(releaseError)); }
@@ -3947,8 +4086,14 @@ export async function reviewExistingTranslations(
         let keptAnswer: any = answer;
         if (reviewed.includes('example') && (c.qualityReview as any)?.highlight_review?.status === 'pending') {
           const repairFailures = new Map<number, Record<string, unknown>>();
-          const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
-            missing: reviewed, answer }], repairFailures)).get(0);
+          const own = g7Settled.accepted.get(ref);
+          const { repaired, later } = await repairKeptHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
+            missing: reviewed, answer }], () => own, ctx, repairFailures, () => c.qualityReview);
+          if (later.size) {   // C-1217-14: the verdict waits for the next call
+            errors.push(deferredItemError(c, repairLater())); await finishG7(ref, false);
+            g7Out.add(ref); c.reviewDeferred = true; c.qualityReview = undefined; c.qualityDiagnostic = undefined; continue;
+          }
+          const fixed = repaired.get(0);
           if (fixed) { keptAnswer = fixed.answer; c.qualityReview = fixed.review; }
           else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
         }
@@ -4080,7 +4225,7 @@ async function bindLexinEnglish(supabase: ReturnType<typeof createEnrichmentClie
   items: Array<{ candidate: EntityCandidate; missing: string[] }>, errors: Record<string, unknown>[]): Promise<void> {
   const open: Array<{ c: EntityCandidate; key: string; q: BindingQuestion; known: Map<string, EntryVerdict> }> = [];
   const defer = (c: EntityCandidate, e: unknown) => { c.reviewDeferred = true;
-    errors.push(deferredItemError(c, deferredDecision('error', `the Lexin entries could not be matched: ${safeStringify(e).slice(0, 200)}`))); };
+    errors.push(deferredItemError(c, failureDeferral(e, `the Lexin entries could not be matched: ${safeStringify(e).slice(0, 200)}`))); };
   const keep = async (c: EntityCandidate, key: string, q: BindingQuestion, verdicts: Map<string, EntryVerdict>) => {
     const b = bindingOf(key, q.sense, verdicts);
     const { error } = await supabase.rpc('d10_lexin_english_binding_put_v1', { p_entity_id: c.id, p_is_expression: c.kind === 'expression',
@@ -4187,6 +4332,9 @@ async function currentTranslationBasis(supabase: ReturnType<typeof createEnrichm
   return fallbackTranslationBasis(data ?? []);
 }
 
+// C-1217-14: a new expression example is judged alone when its translation was refused
+const exampleAlone = (p: { candidate: EntityCandidate; missing: string[] }) => p.candidate.kind === 'expression' && p.missing.includes('example') &&
+  p.missing.some((f) => f === 'translation_ua' || f === 'translation_en');
 type VerdictContext = { store: ContinuationStore; claimToken: string; deadlineAt: number; dryRun: boolean };
 // C-1212-04: final example checks before the generation queue.
 export async function prepareExampleQueue(
@@ -4200,7 +4348,22 @@ export async function prepareExampleQueue(
   await anchorExampleToCardTranslation(supabase, pending, processed, errors, ctx);
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred) pending.splice(i, 1);
   // C-1127: a translated dictionary example of unknown sense is checked against the card's translation (no generation)
-  await checkExampleCandidates(supabase, pending, processed, errors);
+  // C-1217-14: one handler at a time judges the dictionary examples of a card; the verdict is stored on the example itself
+  const held: Lease[] = [], store = leaseStore((name, args) => supabase.rpc(name, args));
+  if (ctx) await Promise.all(pending.map(async ({ candidate: c, missing }) => {
+    if (!continuationEnabled(c, ctx.dryRun) || !c.exampleCandidates?.length || !missing.includes('example') || missing.includes('translation_ua')) return;
+    try {
+      const got = await store.acquire('work', `example_candidates:${c.jobId}:${c.kind}:${c.id}`, WORK_LEASE_TTL_S);
+      if (got.lease) { held.push(got.lease); return; }
+      c.reviewDeferred = true;
+      errors.push(deferredItemError(c, deferredDecision('claimed', `another call is judging the examples of this card; retry_after_s=${got.retryAfterS}`)));
+    } catch (e) { throwIfSourceDeferred(); c.reviewDeferred = true;
+      errors.push(deferredItemError(c, deferredDecision('budget', `the card could not be reserved, nothing was started: ${safeStringify(e).slice(0, 200)}`)));
+    }
+  }));
+  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred) pending.splice(i, 1);
+  try { await checkExampleCandidates(supabase, pending, processed, errors); }
+  finally { await Promise.all(held.map(async (l) => { try { await store.release(l); } catch (e) { console.warn('work lease not released', String(e)); } })); }
   for (let i = pending.length - 1; i >= 0; i--) if (pending[i].candidate.reviewDeferred || pending[i].missing.length === 0) pending.splice(i, 1);
 }
 
@@ -4258,18 +4421,28 @@ async function anchorExampleToCardTranslation(
       else if (k.kept) kept.set(ref, k.kept);
     } catch (e) { throwIfSourceDeferred(); deferExampleItem(c, errors, 'EXAMPLE_VERDICT_LOOKUP_FAILED'); }
   }
+  // C-1217-14: reserved before it is paid for, saved at once (the refusal goes to the memory of this very example below)
+  if (ctx) {
+    const r = await reserveReviews(ctx.store, ctx.claimToken, eligible.flatMap((x, ref) => x.p.candidate.reviewDeferred || remembered.has(ref) ||
+      !inJob(x.p.candidate) ? [] : [{ ref, candidate: x.p.candidate, path: 'g7' as const, missing: ['example'], proposal: x.answer }]), kept);
+    for (const [ref, d] of r.out) { eligible[ref].p.candidate.reviewDeferred = true; errors.push(deferredItemError(eligible[ref].p.candidate, d)); }
+    for (const [ref, x] of r.refused) remembered.set(ref, x);
+  }
+  const saver = ctx ? verdictSaver(ctx.store, ctx.claimToken, kept) : null;
   let decisions = new Map<number, string | null>();
   try {
     decisions = await reviewAll(eligible.flatMap((x, ref) => x.p.candidate.reviewDeferred || remembered.has(ref) ||
         kept.get(ref)?.row.status === 'reviewed' ? [] : [{ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
         context: x.p.candidate.selectedContext!, missing: ['example'], answer: x.answer }]),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
-      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; });
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, 'gemini',
+      { ...(ctx ? { deadlineAt: ctx.deadlineAt } : {}), onVerdict: saver?.onVerdict, interim: interimOf(kept) }).finally(() => saver?.done());
   } catch (e) { throwIfSourceDeferred();
     // C-1215-02: a failed review call is no verdict about any of these examples: they wait for the next attempt and the
     // other items go on (was: one error without a card, and every example was generated anew)
-    const reason = deferredDecision('error', `EXAMPLE_KEEP_REVIEW_FAILED: ${safeStringify(e).slice(0, 300)}`);
-    for (const ref of eligible.keys()) if (!remembered.has(ref) && kept.get(ref)?.row.status !== 'reviewed') decisions.set(ref, reason);
+    const reason = failureDeferral(e, `EXAMPLE_KEEP_REVIEW_FAILED: ${safeStringify(e).slice(0, 300)}`);
+    for (const ref of eligible.keys()) if (!remembered.has(ref) && kept.get(ref)?.row.status !== 'reviewed')
+      decisions.set(ref, kept.get(ref)?.verdict ? kept.get(ref)!.verdict!.decision : reason);
   }
   for (const [ref, k] of kept) if (k.row.status === 'reviewed') {
     decisions.set(ref, null); eligible[ref].p.candidate.qualityReview = k.row.review_evidence;
@@ -4305,8 +4478,14 @@ async function anchorExampleToCardTranslation(
         let keptAnswer: any = answer;
         if ((c.qualityReview as any)?.highlight_review?.status === 'pending') {
           const repairFailures = new Map<number, Record<string, unknown>>();
-          const fixed = (await repairAcceptedHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
-            missing: ['example'], answer }], repairFailures)).get(0);
+          const { repaired, later } = await repairKeptHighlights([{ ref: 0, lemma: c.lemma, pos: c.pos, context: c.selectedContext!,
+            missing: ['example'], answer }], () => own, ctx, repairFailures, () => c.qualityReview);
+          if (later.size) {   // C-1217-14
+            c.reviewDeferred = true; errors.push(deferredItemError(c, repairLater()));
+            if (own) await giveBack(ctx!, own);
+            c.qualityReview = undefined; c.qualityDiagnostic = undefined; continue;
+          }
+          const fixed = repaired.get(0);
           if (fixed) { keptAnswer = fixed.answer; c.qualityReview = fixed.review; }
           else c.qualityReview = withRepairTrace(c.qualityReview, repairFailures.get(0));
         }
@@ -4381,7 +4560,8 @@ async function checkExampleCandidates(
       context: x.context, missing: ['example'], answer: x.answer })), () => {}, () => {});
   } catch (e) { throwIfSourceDeferred();
     // C-1215-02: no verdict about any pair - the cards wait for the next attempt, no AI example is made in their place
-    for (const c of new Set(inputs.map((x) => x.p.candidate))) deferExampleItem(c, errors, `EXAMPLE_CANDIDATE_REVIEW_FAILED: ${safeStringify(e).slice(0, 300)}`);
+    for (const c of new Set(inputs.map((x) => x.p.candidate))) { c.reviewDeferred = true;
+      errors.push(deferredItemError(c, failureDeferral(e, `EXAMPLE_CANDIDATE_REVIEW_FAILED: ${safeStringify(e).slice(0, 300)}`))); }
     return;
   }
   const accepted = new Set<EntityCandidate>();
@@ -5049,7 +5229,9 @@ export function continuationWindowOfBody(body: any): number | null {
 serve(sourceHandler(async (req) => {
   const usage = newAiUsageScope();
   const window = continuationWindowOfBody(await req.clone().json().catch(() => ({})));
-  const run = () => handleRequest(req);
+  // C-1217-14: the project's limit of high reviews holds for every path of this function
+  const url = Deno.env.get('SUPABASE_URL'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const run = () => url && key ? withAiLeases(leaseStore((name, args) => createEnrichmentClient(url, key).rpc(name, args)), () => handleRequest(req)) : handleRequest(req);
   try { return await withAiUsage(usage, () => window === null ? run() : withRiskWindow(window, run)); }
   finally { await writeAiUsage(usage); }
 }));

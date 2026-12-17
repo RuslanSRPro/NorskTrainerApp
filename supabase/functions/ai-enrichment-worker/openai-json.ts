@@ -1,12 +1,14 @@
 import { MAIN_SENSE_RULE_WORD, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
 import { SHORT_EQUIVALENT_RULE } from './translation-review-policy.ts';   // C-1216-05
 import { parseAnswerJson } from './stress-marks.ts';
+import { requireCallTime, OPENAI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: cost of each call
 // D10 10.11.2026 (agreed): OpenAI structured call for the WORD retry (generation + review),
 // same model and settings as the expression path (expression-ai.ts). Key from OPENAI_API_KEY.
 export const OPENAI_WORD_MODEL = 'gpt-6-luna';
 
 export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string, items: number | null = null): Promise<any> {
+  requireCallTime(OPENAI_MIN_START_MS, name);   // C-1217-14
   // C-1207-09: the cost row of this call (stage = the schema name: word_review / word generation)
   const at = Date.now(), meta = { stage: name, items, provider: 'openai' as const, model: OPENAI_WORD_MODEL, effort: 'low' };
   let answer: any = null;

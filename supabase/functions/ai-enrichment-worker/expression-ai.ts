@@ -13,6 +13,8 @@ import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE
 import { AI_REVIEW_PROTOCOL_ERROR, protocolReason, reviewProtocolError } from './review-protocol.ts';   // C-1206-07
 import { recordAiUsage, failureOutcome, type UsageMeta } from './ai-usage.ts';   // C-1207-09: cost of each call
 // C-1207-08: effort high for the risky groups, inside the time budget of the outer call
+import { requireCallTime, failureDeferral, OPENAI_MIN_START_MS, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
+import { onHighSlot } from './ai-lease.ts';
 import { expressionReviewRisk, deferredDecision, riskReviewWindow, runLimited, isReviewTimeout, COUNTED_TIMEOUT_MIN_WINDOW_MS, RISK_REVIEW_EFFORT,
   RISK_REVIEW_MAX_PARALLEL, reviewInputForModel } from './review-risk.ts';
 export const EXPRESSION_POLICY = EXPRESSION_SEMANTIC_REVIEW_VERSION;
@@ -32,7 +34,12 @@ export const RISK_REVIEWER: ReviewRunOptions = { provider: 'openai', model, effo
 // C-1207-08: what the caller of the pipeline review passes - the deadline of the OUTER call (ms since epoch, from its
 // start; never a fresh budget per review), the most parallel high calls, and riskReview false where the translations
 // were already accepted and only the highlights are re-checked (repair)
-export type ReviewBudget = { deadlineAt?: number; maxParallel?: number; riskReview?: boolean };
+// C-1217-14: onVerdict gets every verdict the moment it arrives (the caller saves it at once, before the other reviews of the
+// group end); provisional = a refusal that is judged once more without the Lexin English. interim = such refusals of an earlier
+// call: the first review is not paid again.
+export type OnVerdict = (ref: number, decision: string | null, evidence: Record<string, unknown>, provisional?: boolean) => void;
+export type ReviewBudget = { deadlineAt?: number; maxParallel?: number; riskReview?: boolean; onVerdict?: OnVerdict;
+  interim?: Map<number, { decision: string; evidence: Record<string, unknown> }> };
 // JSON schema (OpenAI strict) -> Gemini responseSchema (upper-case types, no additionalProperties)
 function geminiSchema(s: any): any {
   if (Array.isArray(s)) return s.map(geminiSchema);
@@ -49,6 +56,7 @@ function geminiSchema(s: any): any {
 async function call(prompt: string, schema: Record<string, unknown>, name: string, run: ReviewRunOptions = PIPELINE_REVIEWER,
   timeoutMs?: number, usage: UsageMeta = { stage: name }): Promise<any> {
   // C-1207-09: every call adds its cost row (outcome and tokens) to the request's list
+  if (timeoutMs === undefined) requireCallTime(run.provider === 'gemini' ? GEMINI_MIN_START_MS : OPENAI_MIN_START_MS, usage.stage);   // C-1217-14
   const at = Date.now();
   const meta = { ...usage, provider: run.provider, model: run.model, effort: run.provider === 'openai' ? run.effort ?? 'low' : null };
   let answer: any = null;
@@ -262,6 +270,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
       approved_proposal: { context: JSON.parse(input.context), missing: [...input.missing],
         answer: trimmed ? trimAnswerToPairs(input.answer, v.translation_pairs_result.accepted) : input.answer } };
     if (ok) accepted?.(input.ref, evidence); else rejected?.(input.ref, evidence);
+    budget.onVerdict?.(input.ref, ok ? null : decision, evidence);   // C-1217-14
   }
   };
   // C-1207-08: the risky items (only in the pipeline review, never in the experiment) each get their own high call,
@@ -271,19 +280,28 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   const ordinaryTask = async () => {
     if (!ordinary.length) return;
     const started = Date.now();
-    const result = await call(run.editPrompt ? run.editPrompt(promptFor(ordinary)) : promptFor(ordinary), schema, 'expression_quality', run, undefined,
+    const ask = () => call(run.editPrompt ? run.editPrompt(promptFor(ordinary)) : promptFor(ordinary), schema, 'expression_quality', run, undefined,
       { stage: 'expression_review', items: ordinary.length });
+    // C-1217-14: the experiment's high calls take a place of the project limit too
+    const placed = run.provider === 'openai' && run.effort === 'high'
+      ? await onHighSlot(() => ({ start: Date.now() - started < 120000, timeoutMs: 150000 }), ask) : { value: await ask() };
+    if (placed.notStarted) throw new Error(deferredDecision(placed.notStarted, placed.detail));
+    const result = placed.value;
     apply(ordinary, result, run, { ...(risky.length || budget.deadlineAt ? { review_ms: Date.now() - started } : {}) });
   };
   const riskTasks = risky.map(input => async () => {
-    const window = riskReviewWindow(budget.deadlineAt, Date.now());
-    // not started: the call could not finish in time - the caller keeps the proposal for the next call
-    if (!window.start) { decisions.set(input.ref, deferredDecision('budget', 'too little time left in this call')); return; }
-    const started = Date.now();
+    const window = { timeoutMs: 0 };
+    let started = Date.now();
     try {
-      const result = await call(promptFor([input]), schema, 'expression_quality', RISK_REVIEWER, window.timeoutMs,
-        { stage: 'expression_review', items: 1, risk_group: expressionReviewRisk(input) });
-      apply([input], result, RISK_REVIEWER, { risk_group: expressionReviewRisk(input), review_ms: Date.now() - started });
+      // not started: the call could not finish in time, or both places of the project are taken (C-1217-14) - the caller
+      // keeps the proposal for the next call
+      const placed = await onHighSlot(() => riskReviewWindow(budget.deadlineAt, Date.now()), (timeoutMs) => {
+        window.timeoutMs = timeoutMs; started = Date.now();
+        return call(promptFor([input]), schema, 'expression_quality', RISK_REVIEWER, timeoutMs,
+          { stage: 'expression_review', items: 1, risk_group: expressionReviewRisk(input) });
+      });
+      if (placed.notStarted) { decisions.set(input.ref, deferredDecision(placed.notStarted, placed.detail)); return; }
+      apply([input], placed.value, RISK_REVIEWER, { risk_group: expressionReviewRisk(input), review_ms: Date.now() - started });
     } catch (e) {
       // C-1207-18: a timeout counts as a real one only inside a window long enough to judge the proposal
       const timedOut = isReviewTimeout(e);
@@ -296,7 +314,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
   if (ordinaryOutcome.status === 'rejected') {
     // as before when nothing risky ran; otherwise the risky results stay and the ordinary items are deferred
     if (!risky.length) throw ordinaryOutcome.reason;
-    for (const x of ordinary) decisions.set(x.ref, deferredDecision('error', String((ordinaryOutcome.reason as any)?.message ?? ordinaryOutcome.reason).slice(0, 160)));
+    for (const x of ordinary) decisions.set(x.ref, failureDeferral(ordinaryOutcome.reason, String((ordinaryOutcome.reason as any)?.message ?? ordinaryOutcome.reason).slice(0, 160)));
   }
   return decisions;
 }

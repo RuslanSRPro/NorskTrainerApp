@@ -6,6 +6,7 @@
 //    the likely cause - a hypothesis, the answer was not kept);
 //  - dra inn / holde seg inne: expression items promoted as word cards past every chain (SQL behaviour test:
 //    analysis-matrix/tools/c1206-07-route-test; the static check here is only an extra signal).
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -33,7 +34,7 @@ const input = (lemma: string, answer: unknown, missing = ['translation_ua', 'tra
   ({ ref: 0, lemma, pos: 'expression', context: context(lemma), missing, answer }) as any;
 async function review(inp: any) {
   const rejected: any[] = []; const accepted: any[] = [];
-  const decisions = await reviewExpressions([inp], (_r: number, ev: any) => accepted.push(ev), (_r: number, ev: any) => rejected.push(ev));
+  const decisions = await leased(reviewExpressions)([inp], (_r: number, ev: any) => accepted.push(ev), (_r: number, ev: any) => rejected.push(ev));
   return { decision: decisions.get(inp.ref), evidence: rejected[0] ?? accepted[0] ?? null };
 }
 

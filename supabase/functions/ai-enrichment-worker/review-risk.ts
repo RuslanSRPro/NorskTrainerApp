@@ -30,7 +30,8 @@ export const AI_REVIEW_TIMEOUT = 'AI_REVIEW_TIMEOUT';
 // C-1207-18: 'short_timeout' = a timeout inside a window shorter than COUNTED_TIMEOUT_MIN_WINDOW_MS (the short window of an
 // ordinary call): not a real timeout of the proposal, it is not counted towards the limit of two (the long continuation
 // step reviews it with the real window)
-export type DeferCause = 'budget' | 'timeout' | 'short_timeout' | 'error' | 'claimed';
+// C-1217-14: 'slot' = both places for high reviews of the project were taken; nothing was paid, no attempt is counted
+export type DeferCause = 'slot' | 'budget' | 'timeout' | 'short_timeout' | 'error' | 'claimed';
 export const COUNTED_TIMEOUT_MIN_WINDOW_MS = 45000;
 
 function parsedContext(input: { context: unknown }): any {
@@ -56,7 +57,7 @@ export function deferredDecision(cause: DeferCause, detail = ''): string {
 export function reviewDeferral(decision: string | null | undefined): DeferCause | null {
   if (typeof decision !== 'string' || !decision.startsWith(`${AI_REVIEW_DEFERRED}: `)) return null;
   const cause = decision.slice(AI_REVIEW_DEFERRED.length + 2).split(/[\s-]/, 1)[0];
-  return (['budget', 'timeout', 'short_timeout', 'error', 'claimed'] as const).find(x => x === cause) ?? 'error';
+  return (['slot', 'budget', 'timeout', 'short_timeout', 'error', 'claimed'] as const).find(x => x === cause) ?? 'error';
 }
 
 /** Whether a high review may start now, and its abort time: never past the outer call's deadline (minus the write

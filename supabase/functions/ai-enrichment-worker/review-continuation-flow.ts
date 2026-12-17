@@ -13,7 +13,74 @@ import { repeatedRefusedTranslation, repeatedRefusalDecision } from './refused-t
 import { continuationIdentity, rowIntact, proposalSha, afterDeferral, type ContinuationStore, type ContinuationRow,
   type ContinuationIdentity, type ContinuationPath } from './review-continuation.ts';
 
-export type KeptReview = { row: ContinuationRow; ident: ContinuationIdentity };
+// C-1217-14: what the row already holds besides the verdict: a provisional refusal (judged once more without the English) and
+// the finished highlight repair. verdict = saved in this call, the moment it arrived.
+export type SavedRepair = { answer?: unknown; review?: unknown; trace?: Record<string, unknown> };
+export type KeptReview = { row: ContinuationRow; ident: ContinuationIdentity; interim?: { decision: string; evidence: Record<string, unknown> };
+  repair?: SavedRepair; verdict?: { decision: string | null; evidence: Record<string, unknown> } };
+function keptOf(row: ContinuationRow, ident: ContinuationIdentity): KeptReview {
+  const e = row.review_evidence;
+  if (row.status === 'open' && e?.interim_refusal?.decision) return { row, ident, interim: e.interim_refusal };
+  if (row.status === 'reviewed' && e?.saved_repair) { const { saved_repair, ...review } = e; return { row: { ...row, review_evidence: review }, ident, repair: saved_repair }; }
+  return { row, ident };
+}
+const heldByAnother = (row: { claimed_until?: string | null }) => {
+  const left = row.claimed_until ? Math.max(1, Math.ceil((Date.parse(row.claimed_until) - Date.now()) / 1000)) : 60;
+  return deferredDecision('claimed', `another call is reviewing this proposal; retry_after_s=${left}`);
+};
+// C-1217-14: the review is reserved BEFORE it is paid for. The row holds exactly this check (job, card, path, basis, fields,
+// rules, reviewer, proposal): a second handler gets «claimed» and pays nothing, another check of the same card is not blocked,
+// and a generated proposal is already stored when the call is cut off. Without a reservation no review starts.
+export async function reserveReviews(store: ContinuationStore, token: string, items: Array<{ ref: number;
+  candidate: { jobId?: string | null; kind: string; id: string; lemma: string; selectedContext?: string | null; generationRequests?: unknown[] };
+  path: ContinuationPath; missing: string[]; proposal: any }>, kept: Map<number, KeptReview>):
+  Promise<{ out: Map<number, string>; refused: Map<number, { code: string; evidence: unknown }> }> {
+  const out = new Map<number, string>(), refused = new Map<number, { code: string; evidence: unknown }>();
+  await Promise.all(items.filter((it) => !kept.has(it.ref)).map(async (it) => {
+    try {
+      const ident = await continuationIdentityFor(it.candidate, it.path, it.missing);
+      const row = await store.open(ident, { proposal: it.proposal, context: it.candidate.selectedContext ?? null,
+        generationRequests: it.candidate.generationRequests ?? [],
+        senseRefs: Array.isArray(it.proposal?.sense_refs) ? it.proposal.sense_refs.map(String) : [] }, token);
+      if (row.claimed === true) { kept.set(it.ref, keptOf(row, ident)); return; }
+      if (row.status !== 'open' && row.status !== 'reviewed') {   // refused already in this job: no second payment
+        const old = await store.refusal(ident, it.proposal);
+        if (old?.refusal_code) { refused.set(it.ref, { code: old.refusal_code, evidence: old.review_evidence ?? null }); return; }
+      }
+      out.set(it.ref, heldByAnother(row));
+    } catch (e) { throwIfSourceDeferred();
+      out.set(it.ref, deferredDecision('budget', `the review could not be reserved, it was not started: ${String((e as any)?.message ?? e).slice(0, 200)}`));
+    }
+  }));
+  return { out, refused };
+}
+// C-1217-14: every verdict is written the moment it arrives, not after the whole group: the next review of the group may be
+// cut off. done() must be awaited before the rows are settled. A write that fails is repeated by settleContinuations.
+export function verdictSaver(store: ContinuationStore, token: string, kept: Map<number, KeptReview>, exampleOnly: (code: string) => boolean = () => false) {
+  const writes: Promise<void>[] = [];
+  const onVerdict = (ref: number, decision: string | null, evidence: Record<string, unknown>, provisional = false) => {
+    const k = kept.get(ref);
+    if (!k || k.row.claimed !== true) return;
+    if (decision !== null && !isSemanticRefusal(decision)) return;   // a deferral or an unreadable answer is no verdict
+    writes.push((async () => {
+      try {
+        if (decision === null) { if (await store.reviewed(k.row.id, token, evidence)) k.verdict = { decision, evidence }; }
+        else if (provisional) await store.interim(k.row.id, token, { interim_refusal: { decision, evidence } });
+        else if (await store.refused(k.row.id, token, decision, { ...evidence, ...(exampleOnly(decision) ? { example_refusal: true } : {}) })) {
+          k.verdict = { decision, evidence }; k.row.refusal_code = decision;
+        }
+      } catch (e) { console.warn('ai-enrichment-worker: verdict not saved at once', k.row.id, String(e)); }
+    })());
+  };
+  return { onVerdict, done: async () => { await Promise.all(writes.splice(0)); throwIfSourceDeferred(); } };
+}
+export const interimOf = (kept: Map<number, KeptReview>) => new Map([...kept].flatMap(([ref, k]) => k.interim ? [[ref, k.interim] as const] : []));
+// C-1217-14: the result of the highlight repair (paid too) is kept with the verdict: a failed publication does not repeat it
+export async function saveRepair(store: ContinuationStore, token: string, k: KeptReview, review: unknown, repair: SavedRepair): Promise<void> {
+  k.repair = repair;
+  try { await store.reviewed(k.row.id, token, { ...(review ?? {}) as Record<string, unknown>, saved_repair: repair }); }
+  catch (e) { throwIfSourceDeferred(); console.warn('ai-enrichment-worker: highlight repair not kept', k.row.id, String(e)); }
+}
 export const deferredItemError = (c: { kind: string; id: string; lemma: string }, decision: string) =>
   ({ kind: c.kind, id: c.id, lemma: c.lemma, error: decision });
 // the final technical outcome: not retryable (d10-enrichment-residue-policy), not a refusal, nothing retired
@@ -46,7 +113,7 @@ export async function resumeContinuation(store: ContinuationStore, token: string
     // 14.12.2026: 11 high reviews in one job). The same proposal on the same basis takes its verdict, without a model.
     if (currentProposal !== undefined) {
       const again = await store.reuse(ident, currentProposal, token);
-      if (again && await rowIntact(again)) { again.claimed = true; return { kept: { row: again, ident } }; }
+      if (again && await rowIntact(again)) { again.claimed = true; return { kept: keptOf(again, ident) }; }
     }
     // C-1207-18: a changed basis makes the old continuation of this card inapplicable - it is closed, never published
     try { await store.supersedeStale(ident); } catch (e) { throwIfSourceDeferred(); console.warn('continuation supersede failed', String(e)); }
@@ -58,11 +125,10 @@ export async function resumeContinuation(store: ContinuationStore, token: string
   }
   if (!(await store.claim(row.id, token))) {
     // C-1207-10: the retry waits for the other call's claim (the batch worker reads retry_after_s; no attempt is spent)
-    const left = row.claimed_until ? Math.max(1, Math.ceil((Date.parse(row.claimed_until) - Date.now()) / 1000)) : 60;
-    return { skip: deferredDecision('claimed', `another call is reviewing this proposal; retry_after_s=${left}`) };
+    return { skip: heldByAnother(row) };
   }
   row.claimed = true;
-  return { kept: { row, ident } };
+  return { kept: keptOf(row, ident) };
 }
 // C-1207-18: right before the publish of a kept verdict. 1) the row is still ours (live claim, extended) and of the
 // reviewed basis; 2) the CURRENT basis, read again from the database now, is the basis this call reviewed
@@ -120,6 +186,7 @@ export async function rememberExampleRefusal(store: ContinuationStore, token: st
     ? kept.row
     : await store.open(ident, { proposal, context: c.selectedContext ?? null, generationRequests: c.generationRequests ?? [],
         senseRefs: Array.isArray(proposal?.sense_refs) ? proposal.sense_refs.map(String) : [] }, token);
+  if (row.refusal_code) return true;   // C-1217-14: saved when it arrived
   if (row.claimed === false) return false;
   return await store.refused(row.id, token, code, { ...((evidence ?? {}) as Record<string, unknown>), example_refusal: true });
 }
@@ -137,6 +204,7 @@ export async function settleContinuations(store: ContinuationStore, token: strin
     if (!it.risky && !it.kept) continue;
     const cause = reviewDeferral(it.decision);
     let row = it.kept?.row;
+    if (row?.refusal_code && !cause) continue;   // C-1217-14: the refusal was saved when it arrived, the row is closed
     try {
       const ident = it.kept?.ident ?? await continuationIdentityFor(it.candidate, it.path, it.missing);
       const open = () => store.open(ident, { proposal: it.proposal, context: it.candidate.selectedContext ?? null,
@@ -147,7 +215,7 @@ export async function settleContinuations(store: ContinuationStore, token: strin
         out.add(it.ref);
         if (row.claimed === false) {
           // C-1215-03: only a review that was not started is a free wait; a failed or timed out one is a counted attempt
-          errors.push(deferredItemError(it.candidate, cause === 'budget' || cause === 'claimed' ? deferredDecision('claimed', 'another call holds this proposal')
+          errors.push(deferredItemError(it.candidate, cause === 'budget' || cause === 'slot' || cause === 'claimed' ? deferredDecision('claimed', 'another call holds this proposal')
             : deferredDecision('error', `the review did not finish (${cause}) and another call holds this proposal`)));
           continue;
         }
@@ -162,10 +230,10 @@ export async function settleContinuations(store: ContinuationStore, token: strin
           errors.push(deferredItemError(it.candidate, deferredDecision('error', 'no confirmed claim for this paid verdict')));
           continue;
         }
-        if (!await store.reviewed(row.id, token, it.candidate.qualityReview ?? {})) {
+        if (!await store.reviewed(row.id, token, { ...(it.candidate.qualityReview ?? {}) as Record<string, unknown>, ...(it.kept?.repair ? { saved_repair: it.kept.repair } : {}) })) {
           throw new Error('continuation verdict was not confirmed');
         }
-        accepted.set(it.ref, { row, ident });
+        accepted.set(it.ref, { ...it.kept, row, ident });
       } else if ((it.path === 'g7' || it.path === 'generation') && isSemanticRefusal(it.decision)) {
         // C-1207-10: a semantic refusal of the old translation is kept for this proposal and basis - the next call goes
         // straight to generation; a protocol error, a timeout or a lack of time never becomes such a refusal

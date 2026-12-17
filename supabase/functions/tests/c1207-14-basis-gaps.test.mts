@@ -5,6 +5,7 @@
 //  3. the NAOB identity path needs complete identities (headword + part of speech) that agree explicitly;
 //  4. a current publication without a recorded identity: derived from the cached page of exactly that publication.
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-14-basis-gaps.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
@@ -123,7 +124,7 @@ test('4b: G7 with a publication without a recorded identity: the node is verifie
   const c: any = { kind: 'expression', id: 'e1', lemma: 'i fare', pos: 'expression', revalidateAi: true, diagnoseOnly: false, selectedContext: today };
   const errors: any[] = [];
   try {
-    await W.reviewExistingTranslations(client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
+    await leased(W.reviewExistingTranslations)(client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
       [], errors, { store: {} as any, claimToken: 't', deadlineAt: Date.now() + 60000, dryRun: true });
   } finally { (globalThis as any).fetch = () => Promise.reject(new Error('network call is forbidden in this test')); }
   assert.ok(!errors.some((e) => /AI_BASIS/.test(String(e.error))), JSON.stringify(errors).slice(0, 300));

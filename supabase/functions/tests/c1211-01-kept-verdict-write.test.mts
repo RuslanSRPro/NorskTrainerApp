@@ -7,6 +7,7 @@
 //    basis change closes the verdict (superseded); any other failure is the item's own error.
 // The in-memory store below is the one of c1207-20 with one change: what it keeps passes through jsonb() first.
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1211-01-kept-verdict-write.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';
@@ -161,7 +162,7 @@ async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { da
   const pending: any[] = [{ candidate: c, missing: fields, needsReview: [], existingEnglishTranslation: null }];
   if (other) pending.push({ candidate: other, missing: fields, needsReview: [], existingEnglishTranslation: null });
   try {
-    await W.reviewExistingTranslations(sb, pending as any, processed, errors,
+    await leased(W.reviewExistingTranslations)(sb, pending as any, processed, errors,
       { store: continuationStore(db.rpc), claimToken: 'tok-' + Math.random(), deadlineAt: Date.now() + 60000, dryRun: false });
   } finally { model = null; }
   return { c, other, errors, processed, published, calls };
@@ -286,7 +287,8 @@ for (const mode of ['busy', 'open-error', 'lost', 'review-error']) test('G7 bloc
     return rpc(name, args);
   };
   const r = await g7Call(db, ok, false, ['translation_ua', 'translation_en']);
-  assert.equal(r.calls, 1);
+  // C-1217-14: the review is reserved first - held by another call or not reservable = nothing is paid (it was one paid review)
+  assert.equal(r.calls, mode === 'busy' || mode === 'open-error' ? 0 : 1);
   assert.equal(r.published.length, 0);
   assert.equal(r.c.reviewDeferred, true);
   assert.match(text(r.errors), /AI_REVIEW_DEFERRED/);
@@ -327,13 +329,13 @@ test('G7 lost acknowledgement after storing verdict: next call publishes it with
   let lost = true;
   db.rpc = async (name, args) => {
     const result = await rpc(name, args);
-    if (lost && name.endsWith('_reviewed_v1')) {
-      lost = false;
+    if (lost && name.endsWith('_reviewed_v1')) {   // C-1217-14: the verdict is written at once and confirmed before the publication: both answers are lost
       return failure('lost acknowledgement')();
     }
     return result;
   };
   const first = await g7Call(db, ok);
+  lost = false;
   assert.equal(first.published.length, 0);
   assert.equal(first.c.reviewDeferred, true);
   assert.equal(db.rows[0].status, 'reviewed');

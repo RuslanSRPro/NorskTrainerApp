@@ -1,6 +1,7 @@
 // C-1207-10 (decided 08.12.2026): blind review of a requested translation; waiting for a continuation is not a failed
 // attempt; a semantic G7 refusal is kept for exactly one proposal and basis.
 //   node --experimental-transform-types --test supabase/functions/tests/c1207-10-continuation-waits.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExpressions } from '../ai-enrichment-worker/expression-ai.ts';
@@ -49,14 +50,14 @@ test('blind, mixed batch: the KEPT rule of an example-only item does not reach t
       example_highlights_nb: ['var blå for'], example_highlights_uk: ['марно намагався'] } };
   // one batch (as the word review, or an expression review without the risk split): the rule text is there for the
   // example-only item, the G7 item carries no mark it could apply to
-  const prompts = await capturePrompts(async () => { await reviewExpressions([g7, exampleOnly] as any, undefined, undefined, undefined, { riskReview: false }).catch(() => null); });
+  const prompts = await capturePrompts(async () => { await leased(reviewExpressions)([g7, exampleOnly] as any, undefined, undefined, undefined, { riskReview: false }).catch(() => null); });
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /KEPT TRANSLATION/);
   const sent = dataOf(prompts[0]);
   assert.equal(sent.find((x: any) => x.ref === 0).answer.kept_translation, undefined);
   assert.equal(sent.find((x: any) => x.ref === 1).answer.kept_translation, true);
   // with the risk split (pipeline): the G7 item is reviewed alone (high) - without the mark and without the KEPT rule
-  const split = await capturePrompts(async () => { await reviewExpressions([g7, exampleOnly] as any).catch(() => null); });
+  const split = await capturePrompts(async () => { await leased(reviewExpressions)([g7, exampleOnly] as any).catch(() => null); });
   const g7Prompt = split.find(x => x.includes('"lemma":"gå som på egg"') && !x.includes('"lemma":"være blå for"'))!;
   assert.ok(g7Prompt); assert.doesNotMatch(g7Prompt, /KEPT TRANSLATION \(C-1123-35\)/); assert.doesNotMatch(g7Prompt, /"kept_translation":true/);
 });

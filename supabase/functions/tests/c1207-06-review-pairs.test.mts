@@ -2,6 +2,7 @@
 // geometry decided by code where it can be proven (D). The reviewer answers are substituted; the real review functions
 // (reviewExpressions, reviewGenerated), the write helpers and the evidence binding run.
 //   node --experimental-transform-types --test supabase/functions/tests/c1207-06-review-pairs.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExpressions } from '../ai-enrichment-worker/expression-ai.ts';
@@ -53,7 +54,7 @@ test('A: second pair repeats the first sense -> dropped with its reason, the fir
   let accepted: any = null;
   await withResponse(verdict([pair(0, refs[0]), pair(1, refs[1], { uk_supported: false, en_supported: false,
     reason: 'repeats the first sense instead of keeping' })]), async () => {
-    const d = await reviewExpressions([input], (_r, e) => { accepted = e; });
+    const d = await leased(reviewExpressions)([input], (_r, e) => { accepted = e; });
     assert.equal(d.get(0), null);
   });
   assert.equal(accepted.status, 'accepted');
@@ -74,7 +75,7 @@ test('A: the overall flags blame the second pair only -> accepted with the first
   let accepted: any = null;
   await withResponse(verdict([pair(0, refs[0]), pair(1, refs[1], { uk_well_formed: false, reason: 'calque' })],
     { meaning_uk: false, natural_uk: false, uk_well_formed: false, translation_reason: 'second Ukrainian equivalent is a calque' }), async () => {
-    const d = await reviewExpressions([input], (_r, e) => { accepted = e; });
+    const d = await leased(reviewExpressions)([input], (_r, e) => { accepted = e; });
     assert.equal(d.get(0), null);
   });
   assert.deepEqual(accepted.approved_proposal.answer.translation_ua, ['піклуватися про']);
@@ -83,7 +84,7 @@ test('A: the overall flags blame the second pair only -> accepted with the first
 test('A: the first pair failed -> the translation is refused, with the pair named', async () => {
   let rejected: any = null;
   await withResponse(verdict([pair(0, refs[0], { uk_well_formed: false, reason: 'not idiomatic' }), pair(1, refs[1])]), async () => {
-    const d = await reviewExpressions([input], undefined, (_r, e) => { rejected = e; });
+    const d = await leased(reviewExpressions)([input], undefined, (_r, e) => { rejected = e; });
     assert.equal(d.get(0), 'AI_POS_SENSE_REVIEW_REJECTED');
   });
   assert.match(rejected.reason, /TRANSLATION_PAIR_REJECTED: pair 1 uk_well_formed — not idiomatic/);
@@ -94,7 +95,7 @@ test('A: overall flags positive but no pair list / a wrong sense / a missing pai
       [[pair(0, refs[1]), pair(1, refs[0])], /TRANSLATION_PAIRS_SENSE_MISMATCH/], [[pair(0, refs[0]), pair(0, refs[0])], /TRANSLATION_PAIRS_INDEX/]] as const) {
     let rejected: any = null;
     await withResponse(verdict(pairs), async () => {
-      const d = await reviewExpressions([input], undefined, (_r, e) => { rejected = e; });
+      const d = await leased(reviewExpressions)([input], undefined, (_r, e) => { rejected = e; });
       assert.equal(d.get(0), 'AI_REVIEW_PROTOCOL_ERROR');   // C-1217-08: not accepted as before, but no verdict about the translation
     });
     assert.match(rejected.reason, code);
@@ -103,7 +104,7 @@ test('A: overall flags positive but no pair list / a wrong sense / a missing pai
 
 test('A: overall flag negative while every pair passes -> still refused (an unattributed failure is not dropped)', async () => {
   await withResponse(verdict([pair(0, refs[0]), pair(1, refs[1])], { meaning_uk: false, translation_reason: 'wrong scope' }), async () => {
-    const d = await reviewExpressions([input]);
+    const d = await leased(reviewExpressions)([input]);
     assert.equal(d.get(0), 'AI_POS_SENSE_REVIEW_REJECTED');
   });
 });
@@ -187,7 +188,7 @@ test('D: the expression review records the split highlight checks in its evidenc
   await withResponse({ ref: 0, lemma: 'føre tilbake til', meaning_uk: true, meaning_en: true, natural_uk: true, example_sense: true,
     example_translation: true, target_realized: true, form_supported: true, highlights: false, highlights_nb: false, highlights_uk: true,
     reason: '', translation_reason: '', example_reason: '', ...quality, translation_pairs: [] }, async () => {
-    const d = await reviewExpressions([ex], (_r, e) => { accepted = e; });
+    const d = await leased(reviewExpressions)([ex], (_r, e) => { accepted = e; });
     assert.equal(d.get(0), null);
   });
   assert.equal(accepted.highlight_review.status, 'accepted');

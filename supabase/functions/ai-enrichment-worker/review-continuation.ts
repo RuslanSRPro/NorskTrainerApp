@@ -10,10 +10,14 @@
 // The key binds the job, the card, the path, the basis (context), missing, the policy, the reviewer and the proposal
 // itself; the row keeps the basis, the proposal and the generation history - the published answer is provably the
 // reviewed one. Diagnostic and dry runs never touch it (continuationEnabled).
+import type { DeferCause } from './review-risk.ts';
 import type { RefusedTranslation } from './refused-translations.ts';
-export const CONTINUATION_CLAIM_TTL_S = 120;
+// C-1217-14: the review is claimed BEFORE it is paid for; the longest one (65 s low, 60 s high) started at the end of the long
+// call (70 s) still ends inside the term, so its verdict is saved. A hung handler holds the review no longer than this.
+export const CONTINUATION_CLAIM_TTL_S = 150;
 export const CONTINUATION_TIMEOUT_LIMIT = 2;
-export type ContinuationPath = 'generation' | 'g7';
+// C-1217-14: 'example' = the new example judged alone after its translation was refused (kept for the next attempt)
+export type ContinuationPath = 'generation' | 'g7' | 'example';
 export type ContinuationIdentity = { prefixKey: string; contextSha: string; jobId: string; entityKind: string;
   entityId: string; path: ContinuationPath; missing: string[]; policy: string; reviewer: Record<string, unknown> };
 export type ContinuationRow = { id: string; status: string; proposal: any; proposal_sha: string; context: any;
@@ -94,6 +98,9 @@ export function continuationStore(rpc: Rpc) {
     /** the accepted verdict, kept before the publish (a failed publish reuses it) */
     reviewed: async (rowId: string, token: string, evidence: unknown): Promise<boolean> =>
       (await call('d10_ai_review_continuation_reviewed_v1', { p_id: rowId, p_token: token, p_evidence: evidence ?? {} })) === true,
+    /** C-1217-14: a paid refusal that is judged once more without the Lexin English; the row stays open and ours */
+    interim: async (rowId: string, token: string, evidence: unknown): Promise<boolean> =>
+      (await call('d10_ai_review_continuation_interim_v1', { p_id: rowId, p_token: token, p_evidence: evidence })) === true,
     /** gives the row back; timedOut counts a real review timeout; returns the timeout count */
     release: async (rowId: string, token: string, timedOut: boolean): Promise<number> =>
       Number(await call('d10_ai_review_continuation_release_v1', { p_id: rowId, p_token: token, p_timed_out: timedOut })),
@@ -117,7 +124,7 @@ export type ContinuationStore = ReturnType<typeof continuationStore>;
 
 /** After a deferred review: a real timeout counts; at the limit the row fails (AI_REVIEW_TIMEOUT), else it is released. */
 export async function afterDeferral(store: ContinuationStore, rowId: string, token: string,
-  cause: 'budget' | 'timeout' | 'short_timeout' | 'error' | 'claimed'): Promise<{ final: boolean; timeouts: number }> {
+  cause: DeferCause): Promise<{ final: boolean; timeouts: number }> {
   if (cause === 'claimed') return { final: false, timeouts: 0 };   // another call holds it: nothing of ours to release
   const timeouts = await store.release(rowId, token, cause === 'timeout');
   if (cause === 'timeout' && timeouts >= CONTINUATION_TIMEOUT_LIMIT) {

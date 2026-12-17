@@ -7,6 +7,7 @@
 // Every rule is checked for a class: word / expression, one language / the pair, old (G7) / new translation, example.
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1215-02-job-verdict-memory.test.mts
 import { test } from 'node:test';
+import { aiLeases } from './helpers/ai-leases.mts';   // C-1217-14
 import assert from 'node:assert/strict';
 
 type Call = { kind: 'review' | 'generation' | 'other'; high: boolean; refs: any[]; stage: string };
@@ -125,7 +126,9 @@ function database() {
   // d10_basis_refreshed_v1 (C-1215-04): the reads of THIS card after the own write, the shown translation of an expression too
   const refreshed = (a: any, id: string) => a.p_manifest.filter((m: any) => ['card_ai_content', 'card_content', 'word_card', 'card_translation_basis'].includes(m.kind) &&
     [id, (id === CARD.expression && refreshExpressionCard) ? uuid(22) : id].includes(m.args.expression_id ?? m.args.lexeme_id)).map((m: any) => ({ ...m, fp: 'fp' + JSON.stringify(read(m.kind, m.args).rows) }));
+  const leases = aiLeases();
   const rpc = async (name: string, a: any): Promise<{ data: any; error: any }> => {
+    const leaseAnswer = leases.rpc(name, a); if (leaseAnswer) return leaseAnswer;
     const ok = (data: any) => ({ data, error: null }); const bad = (message: string) => ({ data: null, error: { message } });
     const r = verdictRows.find((x) => x.id === a?.p_id);
     switch (name) {
@@ -153,6 +156,7 @@ function database() {
       case 'd10_ai_review_continuation_reuse_v1': { const x = verdictRows.filter((y) => y.prefix_key === a.p_prefix_key && y.proposal_sha === a.p_proposal_sha && !live(y) && !y.refusal_code && y.review_evidence && Object.keys(y.review_evidence).length).at(-1);
         if (!x) return ok(null); Object.assign(x, { status: 'reviewed', claim_token: a.p_token, claimed_until: now() + a.p_ttl_s * 1000 }); return ok(view(x, true)); }
       case 'd10_ai_review_continuation_reviewed_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(false); r.status = 'reviewed'; r.review_evidence = jsonb(a.p_evidence); return ok(true);
+      case 'd10_ai_review_continuation_interim_v1': if (!r || r.status !== 'open' || r.claim_token !== a.p_token) return ok(false); r.review_evidence = jsonb(a.p_evidence); return ok(true);   // C-1217-14
       case 'd10_ai_review_continuation_release_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(-1); r.claim_token = null; r.claimed_until = null; if (a.p_timed_out) r.timeout_count++; return ok(r.timeout_count);
       case 'd10_ai_review_continuation_refused_v1': if (!r || !live(r) || r.claim_token !== a.p_token) return ok(false); Object.assign(r, { status: 'closed', refusal_code: a.p_code, review_evidence: jsonb(a.p_evidence), claim_token: null, claimed_until: null }); return ok(true);
       case 'd10_ai_review_continuation_close_v1': if (!r || !live(r)) return ok(false); Object.assign(r, { status: a.p_status, claim_token: null, claimed_until: null }); return ok(true);
@@ -536,6 +540,9 @@ for (const kind of ['lexeme', 'expression'] as const) {
     const r = await step(db, kind, (c) => c.kind === 'review' && c.refs.some((x) => !sees(x)) ? new Response('busy', { status: 503 })
       : c.kind === 'review' ? reply(c, spoiled(c, false, true)) : reply(c, proposals(c)));
     assert.equal(r.generation, 0, say(r.calls)); assert.equal(say(db.tr), before); assert.ok(aiErrors(r).length === 1 && /AI_REVIEW_DEFERRED: error/.test(aiErrors(r)[0]), say(r.errors));
+    // C-1217-14: the first, paid review is kept - the next call asks only without the English
+    const next = await step(db, kind, (c) => c.kind === 'review' ? reply(c, spoiled(c, false, true)) : reply(c, proposals(c)));
+    assert.deepEqual([next.translationReviews, next.generation, next.errors.length], [1, 0, 0], 'C-1217-14: ' + say([next.calls, next.errors])); assert.equal(conflictOf(db)?.value, 'lexin en');
   });
 }
 
@@ -610,7 +617,9 @@ const realNow = Date.now;
 async function slowStep(db: DB, kind: string, final: boolean, react: (c: Call) => Response | Promise<Response>) {
   let shift = 0, made = false; Date.now = () => realNow() + shift;
   try {
-    return await step(db, kind, async (c) => { const out = await react(c); if (c.kind === 'generation') { made = true; if (kind === 'lexeme') shift = 19000; } else if (made && c.kind === 'review') shift = 19000; return out; },
+    return await step(db, kind, async (c) => { const out = await react(c); if (c.kind === 'generation') { made = true;
+      // C-1217-14: the example accepted alone in an earlier call is not reviewed again, the generation is then the slow part
+      if (kind === 'lexeme' || db.verdictRows.some((r: any) => r.path === 'example')) shift = 19000; } else if (made && c.kind === 'review') shift = 19000; return out; },
       [{ ...candidate(kind), finalAttempt: final }]);
   } finally { Date.now = realNow; }
 }
@@ -696,5 +705,139 @@ for (const kind of ['lexeme', 'expression'] as const) {
     db.ex[0].enrichment_evidence.job_publication.card_translation = 'інший переклад';
     const b = await step(db, kind, brain(() => ({})));
     assert.ok(b.calls.length > 0 && b.translationReviews === 0, say(b.calls));
+  });
+}
+
+// ================================================================ C-1217-14: the user's acceptance list of 17.12.2026
+const { highSlotPoll } = await import('../ai-enrichment-worker/ai-lease.ts');
+highSlotPoll.ms = 5;
+type Held = { c: Call; answer: (r?: Response) => void };
+// handlers that run at the same time: every model call waits until the test answers it
+function concurrent(db: DB, opinion: (x: any) => Opinion = () => ({})) {
+  const held: Held[] = [], calls: Call[] = []; let shift = 0;
+  Date.now = () => realNow() + shift; generated = () => ({});
+  const answerOf = (c: Call) => /generation_batch|word_review/.test(c.stage) ? gemini(c.kind === 'review' ? verdicts(c, opinion) : proposals(c)) : openAi(c.kind === 'review' ? verdicts(c, opinion) : proposals(c));
+  model = (c) => new Promise<Response>((ok) => { calls.push(c); held.push({ c, answer: (r) => ok(r ?? answerOf(c)) }); });
+  const tick = async (until: () => boolean, what: string) => { for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 3)); assert.ok(until(), what + ': ' + say(calls.map((c) => [c.stage, c.high]))); };
+  // a handler that still waits for the model after 3 s paid for a call the test does not expect
+  const run = (cards: any[], startedAgo = 0): Promise<any> => { let timer: any;
+    const p = Promise.race([W.processCandidatesBatch(db.client, cards, false, JOB, Date.now() - startedAgo),
+      new Promise((_ok, no) => { timer = setTimeout(() => no(new Error('still waiting for a paid call: ' + say(calls.map((c) => [c.stage, c.high])))), 3000); })]).finally(() => clearTimeout(timer));
+    p.catch(() => null); return p; };
+  return { held, calls, tick, run,
+    next: async (kind: Call['kind']) => { await tick(() => held.some((h) => h.c.kind === kind), 'waiting for ' + kind); return held.splice(held.findIndex((h) => h.c.kind === kind), 1)[0]; },
+    later: (s: number) => { shift += s * 1000; }, end: () => { model = null; Date.now = realNow; } };
+}
+const card2 = (n: number) => candidate('expression', uuid(30 + n));
+const paid = (calls: Call[], kind: Call['kind']) => calls.filter((c) => c.kind === kind).length;
+
+for (const kind of ['lexeme', 'expression'] as const) {
+  const word = kind === 'lexeme' ? 'word' : 'expression';
+  test(`C-1217-14 ${word}: two handlers, one check -> one paid review, the second one waits without a payment`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); const t = concurrent(db);
+    try {
+      const a = t.run([candidate(kind)]); const review = await t.next('review');
+      const b = await t.run([candidate(kind)]);
+      assert.equal(t.calls.length, 1, 'the second handler pays nothing: ' + say(t.calls));
+      assert.match(aiErrors(b).join(), /^AI_REVIEW_DEFERRED: claimed/); assert.ok(continuationWaitOf(aiErrors(b)), 'a wait, not an attempt');
+      review.answer(); const r = await a; assert.deepEqual(r.errors, []); assert.equal(t.calls.length, 1);
+    } finally { t.end(); }
+  });
+  test(`C-1217-14 ${word}: two handlers, a new card -> one paid generation`, async () => {
+    const db = database(); const t = concurrent(db);
+    try {
+      const a = t.run([candidate(kind)]); const generation = await t.next('generation');
+      const b = await t.run([candidate(kind)]);
+      assert.deepEqual([paid(t.calls, 'generation'), paid(t.calls, 'review')], [1, 0]); assert.match(aiErrors(b).join(), /^AI_REVIEW_DEFERRED: claimed/);
+      generation.answer(); (await t.next('review')).answer(); assert.deepEqual((await a).errors, []); assert.equal(db.tr.length, 2);
+    } finally { t.end(); }
+  });
+  test(`C-1217-14 ${word}: the handler dies during the review -> after the term the same proposal is reviewed, no second generation; the late answer changes nothing`, async () => {
+    const db = database(); const t = concurrent(db);
+    try {
+      const a = t.run([candidate(kind)]); (await t.next('generation')).answer(); const hung = await t.next('review');
+      assert.equal(db.verdictRows.length, 1, 'the proposal is stored before its review');
+      t.later(60); assert.match(aiErrors(await t.run([candidate(kind)])).join(), /claimed/, 'inside the term the check stays locked');
+      t.later(120);
+      const b = t.run([candidate(kind)]); (await t.next('review')).answer(); assert.deepEqual((await b).errors, []);
+      assert.deepEqual([paid(t.calls, 'generation'), paid(t.calls, 'review')], [1, 2]);
+      const after = JSON.stringify([db.tr, db.ex, db.verdictRows]); const writes = db.log.length;
+      hung.answer(); const late = await a;
+      assert.equal(JSON.stringify([db.tr, db.ex, db.verdictRows]), after, 'the late handler overwrites nothing'); assert.equal(db.log.slice(writes).filter((x) => /MARK|RETIRE/.test(x)).length, 0);
+      assert.ok(late.errors.length > 0);
+    } finally { t.end(); }
+  });
+  test(`C-1217-14 ${word}: a late REFUSAL neither marks nor replaces the result of the handler that took over`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true); const t = concurrent(db);
+    try {
+      const a = t.run([candidate(kind)]); const hung = await t.next('review'); t.later(200);
+      const b = t.run([candidate(kind)]); (await t.next('review')).answer(); assert.deepEqual((await b).errors, []);
+      const after = JSON.stringify([db.tr, db.ex, db.verdictRows]);
+      const no = verdicts(hung.c, () => ({ uk: false, en: false })); hung.answer(hung.c.stage === 'word_review' ? gemini(no) : openAi(no));
+      await Promise.race([a, (async () => { for (;;) (await t.next('generation')).answer(); })().catch(() => null)]);
+      assert.equal(JSON.stringify([db.tr, db.ex, db.verdictRows]), after); assert.equal(paid(t.calls, 'generation'), 0, 'and it generates nothing');
+    } finally { t.end(); }
+  });
+  test(`C-1217-14 ${word}: too little time left -> no model call starts, the item waits without an attempt`, async () => {
+    for (const db of [database(), await oldContent(kind, ['uk', 'en'], true)]) { const t = concurrent(db);
+      try { const before = JSON.stringify([db.tr, db.ex]);
+        const r = await t.run([candidate(kind)], 32000); assert.equal(t.calls.length, 0, say(t.calls)); assert.equal(JSON.stringify([db.tr, db.ex]), before);
+        assert.equal(continuationWaitOf(aiErrors(r))?.kind, 'budget', say(r.errors)); } finally { t.end(); } }
+  });
+}
+test('C-1217-14: a verdict is saved when it arrives; the handler dies in the next review of the group -> only that one is paid again', async () => {
+  const db = database(); const t = concurrent(db);
+  try {
+    void t.run([card2(1), card2(2)]).catch(() => null); (await t.next('generation')).answer();
+    const first = await t.next('review'); await t.next('review'); first.answer();
+    await t.tick(() => db.verdictRows.filter((r: any) => r.status === 'reviewed').length === 1, 'the first verdict is in the database while the second review runs');
+    t.later(200); const paidBefore = t.calls.length;
+    const b = t.run([card2(1), card2(2)]); (await t.next('review')).answer(); const r = await b;
+    assert.deepEqual(r.errors, []); assert.equal(t.calls.length - paidBefore, 1, 'one review: ' + say(t.calls));
+    assert.equal(new Set(db.tr.map((x: any) => x.expression_id)).size, 2, 'both are published');
+  } finally { t.end(); }
+});
+test('C-1217-14: at most two high reviews at once for all handlers and jobs; everyone gets a place in turn', async () => {
+  const db = database(); const t = concurrent(db); let most = 0;
+  try {
+    const runs = [1, 2, 3, 4, 5].map((n) => t.run([card2(n)])); let open = true; const all = Promise.all(runs).finally(() => { open = false; });
+    while (open) { await new Promise((r) => setTimeout(r, 12));
+      most = Math.max(most, t.held.filter((h) => h.c.high).length); for (const h of t.held.splice(0)) h.answer(); }
+    assert.deepEqual((await all).flatMap((r) => r.errors), []); assert.equal(most, 2); assert.equal(t.calls.filter((c) => c.high).length, 5);
+  } finally { t.end(); }
+});
+test('C-1217-14: both places stay taken -> the review waits, the wait is neither an attempt nor counted; a hung holder loses its place', async () => {
+  const db = database(); const t = concurrent(db);
+  try {
+    for (const p_token of [uuid(1), uuid(2)]) assert.equal((await db.client.rpc('d10_ai_lease_acquire_v1', { p_kind: 'high_review', p_key: null, p_token, p_ttl_s: 45 })).data.acquired, true);
+    const a = t.run([card2(1)], 15000); (await t.next('generation')).answer(); await new Promise((r) => setTimeout(r, 40)); t.later(5); const r = await a;
+    assert.match(aiErrors(r).join(), /^AI_REVIEW_DEFERRED: slot/); assert.deepEqual([continuationWaitOf(aiErrors(r))?.kind, continuationWaitOf(aiErrors(r))?.counts], ['slot', false]);
+    assert.equal(paid(t.calls, 'review'), 0);
+    t.later(60); const b = t.run([card2(1)]); (await t.next('review')).answer(); assert.deepEqual((await b).errors, []); assert.equal(paid(t.calls, 'generation'), 1, 'the proposal was kept');
+    assert.equal((await db.client.rpc('d10_ai_lease_release_v1', { p_key: 'high_review:1', p_token: uuid(1) })).data, false, 'a late holder cannot give back a place that is not its own');
+  } finally { t.end(); }
+});
+test('C-1217-14: the lock is the concrete check - the translation being reviewed does not lock the example of the same card', async () => {
+  const { reserveReviews } = await import('../ai-enrichment-worker/review-continuation-flow.ts'); const { continuationStore } = await import('../ai-enrichment-worker/review-continuation.ts');
+  const db = database(), store = continuationStore(db.client.rpc);
+  const c = { jobId: JOB, kind: 'expression', id: CARD.expression, lemma: 'x', selectedContext: '{"a":1}' }, item = (missing: string[], proposal: any, over: any = {}) => ({ ref: 0, candidate: { ...c, ...over }, path: 'g7' as const, missing, proposal });
+  const free = async (x: any) => (await reserveReviews(store, 'B', [x], new Map())).out.size === 0;
+  await reserveReviews(store, 'A', [item(['translation_ua'], { t: 1 })], new Map());
+  assert.equal(await free(item(['translation_ua'], { t: 1 })), false, 'the same check');
+  assert.equal(await free(item(['example'], { e: 1 })), true, 'another operation'); assert.equal(await free(item(['translation_ua'], { t: 2 })), true, 'another content');
+  assert.equal(await free(item(['translation_ua'], { t: 1 }, { id: uuid(40) })), true, 'another card'); assert.equal(await free(item(['translation_ua'], { t: 1 }, { jobId: uuid(902) })), true, 'another job');
+  assert.equal(await free(item(['translation_ua'], { t: 1 }, { selectedContext: '{"a":2}' })), true, 'another basis (the sense)');
+});
+for (const kind of ['lexeme', 'expression'] as const) for (const good of [true, false]) {
+  test(`C-1217-14 ${kind}: the highlight repair (${good ? 'accepted' : 'refused'}) is kept with the verdict -> a failed publication is repeated without any model call`, async () => {
+    const db = database(); let n = 0; db.failPublish = 'connection reset by peer';
+    const marked = (c: Call) => { const ok = c.refs.some((x) => x.missing?.some((f: string) => f.startsWith('translation'))) && n++ > 0 && good;
+      return verdicts(c, () => ({})).map((v) => ({ ...v, highlights: ok, highlights_supported: ok, highlights_uk: ok, highlights_nb: ok, example_reason: ok ? '' : 'the wrong fragment is marked' })); };
+    const a = await step(db, kind, (c) => reply(c, c.kind === 'review' ? marked(c) : c.kind === 'generation' ? proposals(c) : []));
+    assert.ok(a.review >= 2, 'the repair was paid: ' + say(a.calls)); assert.equal(db.tr.length, 0);
+    db.failPublish = null;
+    const b = await step(db, kind, brain(() => ({ uk: false })));
+    assert.deepEqual(b.calls, [], 'no model call'); assert.deepEqual([db.tr.length, db.ex.length, b.errors.length], [2, 1, 0], say(b.errors));
+    assert.equal(db.ex[0].enrichment_evidence?.review?.saved_repair ?? null, null, 'only the memory of the job holds the mark');
   });
 }

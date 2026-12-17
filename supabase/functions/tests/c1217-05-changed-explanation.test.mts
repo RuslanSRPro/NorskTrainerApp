@@ -1,5 +1,6 @@
 // C-1217-05 / 06 (D116, decided 17.12.2026): the dictionary changed the explanation of the same article.
 // node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test <this file>
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisContinuity, retireReasonOf, wordSenseMoved, G7_DOUBLE_REFUSAL } from '../ai-enrichment-worker/retire-policy.ts';
@@ -47,7 +48,7 @@ async function g7(before: any, today: any, model: () => Response, ref?: string) 
   current = async () => { asked++; return model(); };
   const c: any = { kind: 'expression', id: 'e1', lemma: 'foreta seg', pos: 'expression', revalidateAi: true, selectedContext: JSON.stringify(today) };
   const errors: any[] = [];
-  try { await W.reviewExistingTranslations(client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
+  try { await leased(W.reviewExistingTranslations)(client, [{ candidate: c, missing: ['translation_ua', 'translation_en'], needsReview: [], existingEnglishTranslation: null }] as any,
     [], errors, { store: {} as any, claimToken: 't', deadlineAt: Date.now() + 60000, dryRun: true }); } finally { current = null; }
   return { c, errors, asked, writes };
 }

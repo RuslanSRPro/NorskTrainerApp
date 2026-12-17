@@ -1,4 +1,5 @@
 import { listedEquivalentsReason } from './translation-form.ts';   // C-1216-22
+import { requireCallTime, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemini word review
 import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
@@ -1156,6 +1157,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
       ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review', eligible.length);
     parsed = result?.items;
   } else {
+    requireCallTime(GEMINI_MIN_START_MS, 'word_review');   // C-1217-14
     const aiAt = Date.now();   // C-1207-09: the cost row of the Gemini word review
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal: AbortSignal.timeout(30000),

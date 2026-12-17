@@ -1,13 +1,15 @@
 // supabase/functions/ai-review-experiment/index.ts
 // C-1207-07 (decided 08.12.2026, quality v4): the review experiment. Runs the pipeline's own expression review
 // (reviewExpressions, the same prompt and code checks) on FIXED inputs with a reviewer from a closed list, and returns
-// every verdict with its tokens and time. No database client: nothing can be written here. Nothing is generated.
+// every verdict with its tokens and time. No database client: nothing can be written here
+// (C-1217-14: only a place of the project's limit of high reviews is taken and given back, see leaseRpc). Nothing is generated.
 // Only a call with this project's secret key (or the legacy service role key) is accepted (the AI costs money).
 // Body: { variant: <key of VARIANTS>, repeats: 1..3, batch_size: 1..5, dry_run?: boolean,
 //         only?: [case ids], first_repeat?: 1..3 (the number of the first repeat: the order seed), cases: [{ id, group, input: { lemma, pos, context (string), missing, answer } }] (at most 30) }
 // dry_run: only the code checks before the model (sourceSenseError) - no AI call.
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { reviewExpressions, type ReviewRunOptions } from '../ai-enrichment-worker/expression-ai.ts';
+import { leaseStore, withAiLeases } from '../ai-enrichment-worker/ai-lease.ts';
 import { sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 
@@ -41,7 +43,17 @@ export const applyEdits = (prompt: string, edits: Edit[]): string => edits.reduc
   return p.split(e.find).join(e.replace);
 }, prompt);
 
-serve(async (req) => {
+// C-1217-14: at most two high reviews for the whole project, the experiment included; these three functions and no others
+const LEASE_RPC = /^d10_ai_lease_(acquire|keep|release)_v1$/;
+async function leaseRpc(name: string, args: Record<string, unknown>): Promise<{ data: any; error: any }> {
+  const url = Deno.env.get('SUPABASE_URL'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!LEASE_RPC.test(name) || !url || !key) return { data: null, error: { message: 'LEASE_RPC_UNAVAILABLE' } };
+  const r = await fetch(`${url}/rest/v1/rpc/${name}`, { method: 'POST', signal: AbortSignal.timeout(10000), body: JSON.stringify(args),
+    headers: { 'Content-Type': 'application/json', apikey: key, Authorization: `Bearer ${key}` } });
+  return r.ok ? { data: await r.json(), error: null } : { data: null, error: { message: `HTTP ${r.status}` } };
+}
+serve((req) => withAiLeases(leaseStore(leaseRpc), () => handle(req)));
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') return json({ ok: false, error: 'Use POST' }, 405);
   // the project's internal authorization (as naob-forms-worker): a secret key (sb_secret_) in apikey, or the legacy service key
   if (!hasInternalSecretApiKey(req.headers.get('apikey'), Deno.env.get('SUPABASE_SECRET_KEYS')) &&
@@ -104,4 +116,4 @@ serve(async (req) => {
     }
   }
   return json({ ok: true, variant: body.variant, repeats, batch_size: batchSize, results, calls });
-});
+}

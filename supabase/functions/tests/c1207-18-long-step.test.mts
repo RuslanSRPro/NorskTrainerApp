@@ -1,5 +1,6 @@
 // C-1207-18: the long continuation step (window 60 s), uncounted short timeouts, start check of the long step.
 //   node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-18-long-step.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExpressions } from '../ai-enrichment-worker/expression-ai.ts';
@@ -52,10 +53,10 @@ test('timeout in a short window is deferred as short_timeout, in the long window
   (globalThis as any).Deno = { env: { get: () => 'k' } };
   globalThis.fetch = (async () => { const e = new Error('aborted'); e.name = 'TimeoutError'; throw e; }) as any;
   try {
-    const short = await reviewExpressions([mkIn('fint skal det være')] as any, undefined, undefined, undefined, { deadlineAt: Date.now() + 30000 });
+    const short = await leased(reviewExpressions)([mkIn('fint skal det være')] as any, undefined, undefined, undefined, { deadlineAt: Date.now() + 30000 });
     assert.equal(reviewDeferral(short.get(0)), 'short_timeout');
     assert.ok(COUNTED_TIMEOUT_MIN_WINDOW_MS > 30000);
-    const long = await withRiskWindow(60000, () => reviewExpressions([mkIn('fint skal det være')] as any, undefined, undefined, undefined, { deadlineAt: Date.now() + 66000 }));
+    const long = await withRiskWindow(60000, () => leased(reviewExpressions)([mkIn('fint skal det være')] as any, undefined, undefined, undefined, { deadlineAt: Date.now() + 66000 }));
     assert.equal(reviewDeferral(long.get(0)), 'timeout');
   } finally { globalThis.fetch = fetch0; (globalThis as any).Deno = deno0; }
 });

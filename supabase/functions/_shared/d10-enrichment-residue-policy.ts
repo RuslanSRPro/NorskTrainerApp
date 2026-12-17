@@ -35,24 +35,26 @@ const ORDBOKENE_SERVER_ERROR=/ordbokene returned http 5\d\d/i;
 //   budget - the model was not called, or its verdict is kept: counts towards the wait limit (8);
 //   claimed - ownership is unavailable. Honor retry_after_s, but count the wait because a closed
 //     continuation can also return claimed and can never release a live claim;
+//   slot - both places for high reviews of the project were taken (C-1217-14): nothing was paid, the number of waits
+//     depends on other cards and jobs - never counted;
 //   timeout - a real review timeout: counted by the continuation itself (2 -> AI_REVIEW_TIMEOUT), not here.
 // C-1215-03 (decided 15.12.2026): a wait is only for a call that did not pay for a model answer it then lost. A second
 // attempt left for the next call (AI_RETRY_NEXT_CALL: its generation and review are paid and refused) and a timeout in the
 // short window are ordinary attempts (at most three); with the wait limit one card paid up to nine times.
 // A model error ('error'), a continuation the database could not keep, or any other error: the ordinary policy.
-export type ContinuationWait = { kind: 'budget' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
+export type ContinuationWait = { kind: 'slot' | 'budget' | 'claimed' | 'timeout'; counts: boolean; retryAfter: number };
 export const CONTINUATION_WAIT_LIMIT = 8;
 export function continuationWaitOf(texts: readonly string[]): ContinuationWait | null {
   if (!texts.length) return null;
   const kinds: ContinuationWait[] = [];
   for (const t of texts) {
     if (/continuation not kept/i.test(t)) return null;
-    const m = /AI_REVIEW_DEFERRED: (budget|claimed|timeout)\b/.exec(t);
+    const m = /AI_REVIEW_DEFERRED: (slot|budget|claimed|timeout)\b/.exec(t);
     if (m) {
       const after = Number(/retry_after_s=(\d+)/.exec(t)?.[1]);
       kinds.push(m[1] === 'claimed'
         ? { kind: 'claimed', counts: true, retryAfter: Number.isFinite(after) && after > 0 ? Math.min(after + 5, 600) : 60 }
-        : { kind: m[1] as 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
+        : { kind: m[1] as 'slot' | 'budget' | 'timeout', counts: m[1] === 'budget', retryAfter: 30 });
     } else return null;
   }
   const counting = kinds.find(k => k.counts);

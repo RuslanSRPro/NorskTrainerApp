@@ -1,5 +1,6 @@
 // C-1207-09 (decided 08.12.2026): one cost row per AI call of a request (stage, model, effort, risk group, tokens).
 //   node --experimental-transform-types --test supabase/functions/tests/c1207-09-ai-usage.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExpressions, generateExpressions } from '../ai-enrichment-worker/expression-ai.ts';
@@ -31,7 +32,7 @@ async function withModel(items: any[], fail: string | null, run: () => Promise<v
 test('a review records one row per model call: the low batch and each high item, with tokens and risk group', async () => {
   const inputs = [mk(0, 'gå som på egg'), mk(1, 'være blå for'), mk(2, 'fint skal det være', { no_definition: true })];
   const scope = newAiUsageScope();
-  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), null, () => withAiUsage(scope, async () => { await reviewExpressions(inputs as any); }));
+  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), null, () => withAiUsage(scope, async () => { await leased(reviewExpressions)(inputs as any); }));
   const low = scope.rows.find(r => r.effort === 'low')!, high = scope.rows.find(r => r.effort === 'high')!;
   assert.equal(scope.rows.length, 2);
   assert.deepEqual([low.stage, low.items, low.risk_group, low.outcome], ['expression_review', 2, null, 'ok']);
@@ -42,11 +43,11 @@ test('a review records one row per model call: the low batch and each high item,
 test('a timed-out call is recorded too (outcome timeout, no tokens); nothing is recorded outside a request scope', async () => {
   const inputs = [mk(0, 'fint skal det være', { no_definition: true })];
   const scope = newAiUsageScope();
-  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), 'fint skal det være', () => withAiUsage(scope, async () => { await reviewExpressions(inputs as any); }));
+  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), 'fint skal det være', () => withAiUsage(scope, async () => { await leased(reviewExpressions)(inputs as any); }));
   assert.equal(scope.rows.length, 1);
   assert.deepEqual([scope.rows[0].outcome, scope.rows[0].input_tokens], ['timeout', null]);
   const other = newAiUsageScope();
-  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), null, async () => { await reviewExpressions(inputs as any); });
+  await withModel(inputs.map(i => verdict(i.ref, i.lemma)), null, async () => { await leased(reviewExpressions)(inputs as any); });
   assert.equal(other.rows.length, 0);
 });
 
@@ -56,7 +57,7 @@ test('generation is recorded as expression_generation; parallel request scopes n
   await withModel(gen, null, async () => {
     await Promise.all([
       withAiUsage(a, async () => { await generateExpressions([{ ref: 0, lemma: 'fare feil', missing: T, authoritative_dictionary_context: '{}' }]).catch(() => null); }),
-      withAiUsage(b, async () => { await reviewExpressions([mk(0, 'gå som på egg')] as any); }),
+      withAiUsage(b, async () => { await leased(reviewExpressions)([mk(0, 'gå som på egg')] as any); }),
     ]);
   });
   assert.deepEqual(a.rows.map(r => r.stage), ['expression_generation']);

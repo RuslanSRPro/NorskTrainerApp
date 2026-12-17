@@ -4,6 +4,7 @@
 // kept; the translation is reviewed alone and published alone. The refusal of exactly that example is kept (with-example
 // identity and proposal), a later call of the job finds it.
 // Run: node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test supabase/functions/tests/c1207-20-g7-example-refusal.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';   // C-1207-19 stage B
@@ -121,7 +122,7 @@ async function g7Call(db: ReturnType<typeof store>, onModel: (withExample: boole
   model = async (body) => { const withExample = String(body.input).includes(EX_NB); seen.push(withExample); return onModel(withExample); };
   const errors: any[] = []; const processed: any[] = [];
   try {
-    await W.reviewExistingTranslations(sb, [{ candidate: c, missing: ['translation_ua', 'translation_en', 'example'], needsReview: [],
+    await leased(W.reviewExistingTranslations)(sb, [{ candidate: c, missing: ['translation_ua', 'translation_en', 'example'], needsReview: [],
       existingEnglishTranslation: null }] as any, processed, errors,
       { store: continuationStore(db.rpc), claimToken: 'tok-' + Math.random(), deadlineAt: Date.now() + 60000, dryRun: false });
   } finally { model = null; }

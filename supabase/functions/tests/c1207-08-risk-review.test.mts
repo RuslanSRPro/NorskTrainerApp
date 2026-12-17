@@ -1,6 +1,7 @@
 // C-1207-08 (decided 08.12.2026): effort high only for the three risky expression groups, inside the time budget of the
 // outer call, with the review continuation kept by the caller.
 //   node --experimental-transform-types --test supabase/functions/tests/c1207-08-risk-review.test.mts
+import { leased } from './helpers/ai-leases.mts';   // C-1217-14
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewExpressions } from '../ai-enrichment-worker/expression-ai.ts';
@@ -64,7 +65,7 @@ test('risky items: one high call each, ordinary items one low call; evidence nam
   const ev = new Map<number, any>();
   const verdicts = inputs.map(i => verdict(i.ref, i.lemma, i.ref === 0 ? [{ ...pair(0), sense_ref: 's1' }] : [pair(0)]));
   await withModel({ verdicts }, async (log) => {
-    const d = await reviewExpressions(inputs as any, (r, e) => ev.set(r, e), (r, e) => ev.set(r, e), undefined, { deadlineAt: Date.now() + CALL_REVIEW_BUDGET_MS });
+    const d = await leased(reviewExpressions)(inputs as any, (r, e) => ev.set(r, e), (r, e) => ev.set(r, e), undefined, { deadlineAt: Date.now() + CALL_REVIEW_BUDGET_MS });
     assert.deepEqual([0, 1, 2, 3].map(r => d.get(r) ?? null), [null, null, null, null], JSON.stringify([...ev.values()].map(e => e.reason)));
     const low = log.calls.filter(c => c.effort === 'low'), high = log.calls.filter(c => c.effort === 'high');
     assert.equal(low.length, 1); assert.deepEqual(low[0].lemmas.sort(), ['gå som på egg', 'være blå for']);
@@ -77,7 +78,7 @@ test('risky items: one high call each, ordinary items one low call; evidence nam
 test('parallel high calls are limited (maxParallel), every risky item still gets its verdict', async () => {
   const inputs = [0, 1, 2, 3, 4].map(i => mk(i, `uttrykk ${i}`, { no_definition: true }));
   await withModel({ verdicts: inputs.map(i => verdict(i.ref, i.lemma)), delayMs: Object.fromEntries(inputs.map(i => [i.lemma, 20])) }, async (log) => {
-    const d = await reviewExpressions(inputs as any, undefined, undefined, undefined, { maxParallel: 2 });
+    const d = await leased(reviewExpressions)(inputs as any, undefined, undefined, undefined, { maxParallel: 2 });
     assert.equal(log.maxConcurrent, 2); assert.equal(log.calls.length, 5);
     assert.ok([...d.values()].every(v => v === null));
   });
@@ -87,7 +88,7 @@ test('budget exhausted before the call: no high request is sent (deferred, budge
   const inputs = [mk(0, 'ha godt av', twoSenses, { sense_refs: ['s1'] }), mk(1, 'gå som på egg')];
   let rejectedCalled = false;
   await withModel({ verdicts: inputs.map(i => verdict(i.ref, i.lemma)) }, async (log) => {
-    const d = await reviewExpressions(inputs as any, undefined, () => { rejectedCalled = true; }, undefined,
+    const d = await leased(reviewExpressions)(inputs as any, undefined, () => { rejectedCalled = true; }, undefined,
       { deadlineAt: Date.now() + RISK_REVIEW_MIN_START_MS - 1000 });
     assert.equal(reviewDeferral(d.get(0)), 'budget'); assert.equal(d.get(1), null);
     assert.equal(log.calls.filter(c => c.effort === 'high').length, 0);
@@ -101,7 +102,7 @@ test('a short-window timeout (not counted) and a model error are deferred; a par
   const inputs = [mk(0, 'fint skal det være', { no_definition: true }), mk(1, 'fare feil', {}, { kept_translation: true }), mk(2, 'x', { no_definition: true })];
   const accepted: number[] = [];
   await withModel({ verdicts: inputs.map(i => verdict(i.ref, i.lemma)), fail: { 'fint skal det være': 'timeout', x: 'http' } }, async () => {
-    const d = await reviewExpressions(inputs as any, (r) => accepted.push(r), undefined, undefined, { deadlineAt: Date.now() + 30000 });
+    const d = await leased(reviewExpressions)(inputs as any, (r) => accepted.push(r), undefined, undefined, { deadlineAt: Date.now() + 30000 });
     assert.equal(reviewDeferral(d.get(0)), 'short_timeout'); assert.equal(d.get(1), null); assert.equal(reviewDeferral(d.get(2)), 'error');
   });
   assert.deepEqual(accepted, [1]);
@@ -110,7 +111,7 @@ test('a short-window timeout (not counted) and a model error are deferred; a par
 test('kept: a requested kept translation is judged by pairs (no pair list -> refused); example-only kept needs no pairs', async () => {
   const requested = mk(0, 'fint skal det være', {}, { kept_translation: true });
   await withModel({ verdicts: [verdict(0, 'fint skal det være', [])] }, async () => {
-    const d = await reviewExpressions([requested] as any);
+    const d = await leased(reviewExpressions)([requested] as any);
     assert.match(String(d.get(0)), /^AI_REVIEW_PROTOCOL_ERROR$/);
   });
   let prompt = '';
@@ -120,7 +121,7 @@ test('kept: a requested kept translation is judged by pairs (no pair list -> ref
   (globalThis as any).Deno = { env: { get: () => 'k' } };
   globalThis.fetch = (async (_u: unknown, init: any) => { prompt = JSON.parse(init.body).input;
     return new Response(JSON.stringify({ status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: [verdict(0, 'fint skal det være', [])] }) }] }] })); }) as any;
-  try { await reviewExpressions([exampleOnly] as any); } finally { globalThis.fetch = fetch0; (globalThis as any).Deno = deno0; }
+  try { await leased(reviewExpressions)([exampleOnly] as any); } finally { globalThis.fetch = fetch0; (globalThis as any).Deno = deno0; }
   assert.match(prompt, /missing alone decides what is judged/);
   assert.match(prompt, /only the example is requested/);
 });
