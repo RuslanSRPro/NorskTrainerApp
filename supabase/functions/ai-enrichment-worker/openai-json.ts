@@ -1,5 +1,6 @@
 import { MAIN_SENSE_RULE_WORD, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
 import { SHORT_EQUIVALENT_RULE } from './translation-review-policy.ts';   // C-1216-05
+import { parseAnswerJson } from './stress-marks.ts';
 import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: cost of each call
 // D10 10.11.2026 (agreed): OpenAI structured call for the WORD retry (generation + review),
 // same model and settings as the expression path (expression-ai.ts). Key from OPENAI_API_KEY.
@@ -30,7 +31,7 @@ async function openAiJsonCall(prompt: string, schema: Record<string, unknown>, n
   if (data.status !== 'completed') throw new Error('WORD_OPENAI_INCOMPLETE');
   const text = (data.output ?? []).flatMap((x: any) => x.content ?? [])
     .filter((x: any) => x.type === 'output_text').map((x: any) => x.text).join('');
-  return JSON.parse(text);
+  return parseAnswerJson(text);   // C-1217-03
 }
 
 export const jsonObject = (properties: Record<string, unknown>) => ({ type: 'object', properties,

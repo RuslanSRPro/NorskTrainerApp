@@ -3,6 +3,7 @@ import { highlightReview } from '../_shared/example-highlights.ts';
 import { expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
+import { parseAnswerJson } from './stress-marks.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
 import { QUALITY_VERSION, sourceSenseError, listedDetail, type ReviewInput } from './pos-sense-guard.ts';
@@ -77,7 +78,7 @@ async function callModel(prompt: string, schema: Record<string, unknown>, name: 
     if (candidate?.finishReason !== 'STOP') throw new Error(`EXPRESSION_GEMINI_INCOMPLETE: ${candidate?.finishReason ?? 'missing_candidate'}`);
     const text = candidate?.content?.parts?.filter((x: any) => x.thought !== true).map((x: any) => x.text ?? '').join('') ?? '';
     run.onUsage?.({ provider: 'gemini', model: run.model, ms: Date.now() - started, usage: data?.usageMetadata ?? null });
-    return JSON.parse(text);
+    return parseAnswerJson(text);   // C-1217-03
   }
   const key = Deno.env.get('OPENAI_API_KEY');
   if (!key) throw new Error('EXPRESSION_REVIEW_OPENAI_KEY_REQUIRED');
@@ -94,7 +95,7 @@ async function callModel(prompt: string, schema: Record<string, unknown>, name: 
   const text = (data.output ?? []).flatMap((x: any) => x.content ?? [])
     .filter((x: any) => x.type === 'output_text').map((x: any) => x.text).join('');
   run.onUsage?.({ provider: 'openai', model: run.model, effort: run.effort ?? 'low', ms: Date.now() - started, usage: data?.usage ?? null });
-  return JSON.parse(text);
+  return parseAnswerJson(text);   // C-1217-03
 }
 const object = (properties: Record<string, unknown>) => ({ type: 'object', properties,
   required: Object.keys(properties), additionalProperties: false });

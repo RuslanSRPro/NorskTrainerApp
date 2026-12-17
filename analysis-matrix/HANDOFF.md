@@ -2,7 +2,7 @@
 
 Выложено: C-1216-13, 14, 16, 17. Последний коммит до пакета fe124af, SQL до 20261216230000 включительно применены. Функции: ai-enrichment-worker v288, lexical-worker v174, ai-review-experiment v26, lexin-example-translation-worker v53. `eas update` для C-1216-13 не подтверждён.
 
-C-1216-18 и C-1216-19 выложены 16.12 в 20:46 (ai-enrichment-worker v289, job-enrichment-batch-worker v155, lexin-enrichment-worker v139, pipeline-supervisor v181), SQL применены. Контрольные запуски 05bbbb0a и 519a8538: переводы выражений совпали, ухудшений нет. C-1216-23 (M335, только функции) не выложен.
+C-1216-18 и C-1216-19 выложены 16.12 в 20:46 (ai-enrichment-worker v289, job-enrichment-batch-worker v155, lexin-enrichment-worker v139, pipeline-supervisor v181), SQL применены. Контрольные запуски 05bbbb0a и 519a8538: переводы выражений совпали, ухудшений нет. C-1216-21, 22, 23 выложены 16.12 в 22:36, SQL 20261217130000 применён. C-1217-01…04 (M336–M339, только функции ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker) не выложены; контроль: spørre ut, spørre seg for, spørre seg selv, spør om, rangle, budsende.
 
 Не применены: C-1216-21 (две карточки, SQL 20261217130000), C-1216-22 (D115, только функции ai-enrichment-worker, lexical-worker, ai-review-experiment, lexin-example-translation-worker). После C-1216-22: henger, kalles, rangle, verdsette, foreta, gøy, umedgjørlig, selvtillit, tiltro, likefram, kosthold; затем остальные из 29 слов C-1216-20 и 88 карточек с перечислениями.
 

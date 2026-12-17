@@ -28,6 +28,7 @@ import {
 } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 import { loadSelectedContext, noArticleContext, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-worker/openai-json.ts';
+import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';   // C-1217-04
 import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
@@ -103,7 +104,22 @@ ${JSON.stringify(items)}`;
   return out;
 }
 
+// C-1217-04: the paid calls of this worker are counted like those of ai-enrichment-worker (they were in no account)
 Deno.serve(async (request) => {
+  const usage = newAiUsageScope();
+  const body = await request.clone().json().catch(() => ({}));
+  try { return await withAiUsage(usage, () => handleRequest(request)); }
+  finally {
+    if (usage.rows.length && body?.dry_run !== true && UUID.test(String(body?.job_id ?? ''))) try {
+      const { error } = await createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        { auth: { persistSession: false, autoRefreshToken: false } })
+        .rpc('d10_record_ai_usage_v1', { p_job_id: body.job_id, p_function: 'lexin-example-translation-worker', p_rows: usage.rows });
+      if (error) console.warn('lexin-example-translation-worker: AI usage not recorded', error.message);
+    } catch (e) { console.warn('lexin-example-translation-worker: AI usage not recorded', String(e)); }
+  }
+});
+
+async function handleRequest(request: Request): Promise<Response> {
   if (request.method !== 'POST') return json({ ok: false, error: 'USE_POST' }, 405);
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   if (!hasInternalSecretApiKey(request.headers.get('apikey'), Deno.env.get('SUPABASE_SECRET_KEYS')) &&
@@ -146,6 +162,15 @@ Deno.serve(async (request) => {
       if (b.language_code === 'en') basisEnOf.set(k, b);
     }
 
+    // C-1217-02 (rangle 16.12): the card shows an AI translation of «make a rattling sound», its Lexin entry is «be out at night»
+    // and is kept as another sense (C-1216-05). Its sentence was still translated with the card's word («вночі гуляли й
+    // дзвеніли»). A sentence of an entry proven to be of another sense is not an example of this card.
+    const otherEntries = new Map<string, Set<string>>();
+    await Promise.all([...basisOf].filter(([, b]) => b.language_code === 'uk' && b.source === 'ai_fallback').map(async ([id]) => {
+      const { data, error } = await supabase.rpc('d10_lexin_english_binding_get_v1', { p_entity_id: id });
+      if (error) throw new Error(`LEXIN_BINDING_READ_FAILED:${error.message}`);
+      otherEntries.set(id, new Set(Object.entries((data as any)?.verdicts ?? {}).filter(([, v]: any) => v?.verdict === 'other').map(([entry]) => entry)));
+    }));
     const skipped: Record<string, unknown>[] = [];
     const targets: Target[] = [];
     // R5: carried translations whose review saw exactly today's context (nothing to review again)
@@ -168,7 +193,8 @@ Deno.serve(async (request) => {
       const basis = basisOf.get(String(lexeme.id));
       const entryOnly = basis?.source === 'lexin' && basis?.entry_id != null ? String(basis.entry_id) : null;
       const nb = own.filter((e: any) => e.language_code === 'nb' && linguisticText(e.example_text) &&
-        !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly));
+        !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly) &&
+        !otherEntries.get(String(lexeme.id))?.has(String(e.source_entry_id)));
       const order = (e: any) => [Number(e.source_entry_id ?? 0), Number(e.enrichment_evidence?.source?.example?.index ?? 0)];
       const missing = shownCarried ? [shownCarried] : nb.slice().sort((a: any, b: any) => {
         const [ea, ia] = order(a), [eb, ib] = order(b);
@@ -380,4 +406,4 @@ Deno.serve(async (request) => {
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 200);
   }
-});
+}

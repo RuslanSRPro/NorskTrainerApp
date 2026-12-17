@@ -193,6 +193,22 @@ export function addressHeadword(slug: string): string {
   return normalizeWord(wrapped ? wrapped[1] : base);
 }
 const slugHeadword = addressHeadword;
+// C-1217-01 (control runs 16.12: spørre ut, spørre seg for, spørre seg selv, spør om): before 10.12 the paragraphs of ONE Ordbøkene
+// definition were kept as a plain list without senses, so the old answer could not name its sense and the card was never checked
+// again. Which paragraph it rendered does not matter when ALL of them, in their order, are exactly today's one explanation of the
+// same article (the rule of C-1215-04). One old source, not NAOB (its nodes are proven by identity); anything else stays lost.
+function unaddressedParagraphsJoined(oldContext: unknown, todayContext: unknown): Record<string, unknown> | null {
+  const c = contextObject(oldContext);
+  const sources = Array.isArray(c?.sources) ? c.sources : [];
+  const parts = (Array.isArray(c?.definitions) ? c.definitions : []).filter((d: unknown) => typeof d === 'string' && d.trim()).map((d: string) => d.trim());
+  if ((Array.isArray(c?.senses) && c.senses.length) || sources.length !== 1 || parts.length < 2) return null;
+  const key = basisIdentityKey(sources[0]), provider = String(sources[0]?.provider ?? '');
+  if (!key || provider === 'NAOB') return null;
+  const today = basisRecords(todayContext).filter((r) => r.key === key);
+  if (today.length !== 1 || comparableExplanation(parts.join('; ')) !== comparableExplanation(today[0].text)) return null;
+  return { provider, old: { provider, article_id: sources[0].article_id ?? null, key, explanation: parts.join('; ') },
+    today: { article_id: today[0].address?.article_id ?? null, hint: today[0].hint, explanation: today[0].text }, checks: ['all_old_explanations_joined'] };
+}
 /** Whether the basis one old row was approved with is today's basis, proven by identity or by content (see above). */
 export function basisContinuity(evidence: unknown, todayContext: unknown, facts: NaobBasisFacts = {},
   rowUpdatedAt: string | null = null, rank: number | null = null): BasisContinuity {
@@ -204,7 +220,10 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
   if (!contextHasBasis(todayContext)) return lose('no_basis_today');
   if (contextObject(oldContext)?.basis !== 'expression' || contextObject(todayContext)?.basis !== 'expression') return keep(null);
   const sel = selectedOldRecord(e, rank);
-  if (!sel) return lose('selected_sense_unaddressed', { rank });
+  if (!sel) {
+    const joined = unaddressedParagraphsJoined(oldContext, todayContext);   // C-1217-01
+    return joined ? keep('content', joined) : lose('selected_sense_unaddressed', { rank });
+  }
   const old = { provider: sel.provider, slug: sel.address?.slug ?? null, anchor_id: sel.address?.anchor_id ?? null,
     article_id: sel.address?.article_id ?? null, key: sel.key, explanation: sel.text };
   const today = basisRecords(todayContext);

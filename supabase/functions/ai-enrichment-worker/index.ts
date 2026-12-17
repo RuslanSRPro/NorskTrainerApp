@@ -23,6 +23,7 @@ import type { ReviewBudget } from './expression-ai.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';   // C-1211-01
 import { expressionReviewRisk, reviewDeferral, deferredDecision, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
 // C-1207-09: the cost of every AI call of the request, written once at its end
+import { parseAnswerJson } from './stress-marks.ts';
 import { newAiUsageScope, withAiUsage, currentAiUsage, recordAiUsage, type AiUsageScope } from './ai-usage.ts';
 import { continuationStore, continuationEnabled, canonicalJson, sha256Hex, type ContinuationStore } from './review-continuation.ts';
 import { resumeContinuation, settleContinuations, deferredItemError, rememberedRefusal, repeatedRefusal, confirmBeforePublish, publishBlockedError, guardDeferredError, afterGuardFailure, rememberExampleRefusal, rememberOldExampleRefusal, rememberedOldExampleRefusal, hasLiveContinuation, type KeptReview } from './review-continuation-flow.ts';
@@ -1340,14 +1341,14 @@ function parseJsonFromText(text: string): any {
   const objEnd = cleaned.lastIndexOf('}');
 
   if (arrStart !== -1 && arrEnd !== -1 && (objStart === -1 || arrStart < objStart)) {
-    return JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+    return parseAnswerJson(cleaned.slice(arrStart, arrEnd + 1));   // C-1217-03
   }
 
   if (objStart === -1 || objEnd === -1) {
     throw new Error(`AI returned non-JSON: ${text.slice(0, 500)}`);
   }
 
-  return JSON.parse(cleaned.slice(objStart, objEnd + 1));
+  return parseAnswerJson(cleaned.slice(objStart, objEnd + 1));
 }
 
 // D10 15.10.2026: AI evidence written by the current review policy
