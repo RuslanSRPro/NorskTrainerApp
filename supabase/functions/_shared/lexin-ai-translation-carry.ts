@@ -10,6 +10,7 @@
 // goes back to lexin-example-translation-worker as ai_translation_recheck - the worker first reviews that existing
 // translation (no new translation); accepted -> kept, refused -> translated anew. Tightening the review = raising
 // LEXIN_AI_TRANSLATION_VERSION -> every older translation is re-checked automatically on its card's next analysis.
+import { cardShowsRule } from './card-wording.ts';   // C-1218-09
 import { linguisticText } from './example-evidence.ts';
 
 // C-1201-03: unchanged content is reusable only under the current review rules.
@@ -147,9 +148,7 @@ export function withCardTranslation(context: string, uk: string | null, en: stri
     const u = String(uk).trim(), e = linguisticText(en) ? String(en).trim() : null;
     parsed.card_translation = { uk: u, ...(e ? { en: e } : {}) };
     parsed.translation_constraints = [...(Array.isArray(parsed.translation_constraints) ? parsed.translation_constraints : []),
-      `The card shows the translation «${u}»${e ? ` / «${e}»` : ''}: in the Ukrainian sentence render the target by «${u}» in a ` +
-      'suitable grammatical form; a close synonym of the same sense only where that would be unnatural. A sentence where the ' +
-      'target has another sense than the card\'s translation is not a translation of this card\'s example.'];
+      cardShowsRule(u, e)];
     return JSON.stringify(parsed);
   } catch { return context; }
 }

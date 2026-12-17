@@ -11,7 +11,6 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { reviewExpressions, type ReviewRunOptions } from '../ai-enrichment-worker/expression-ai.ts';
 import { leaseStore, withAiLeases } from '../ai-enrichment-worker/ai-lease.ts';
 import { reviewGenerated, sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
-import { exampleWording } from '../ai-enrichment-worker/translation-form.ts';
 import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';
 import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 
@@ -25,24 +24,7 @@ const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
 };
 // C-1218-06: the review of WORDS (reviewGenerated, the prompt and the code checks of the pipeline) with each of its two reviewers.
 // One call per batch, no retry; the raw answer of the model is returned for the audit.
-const WORD_VARIANTS: Record<string, 'gemini' | 'openai'> = { 'word-gemini': 'gemini', 'word-luna': 'openai', 'word-luna-draft': 'openai' };
-// C-1218-07: a DRAFT of the rule for an example beside a finished card translation, only here (the pipeline is unchanged). The
-// pipeline asks the question of example_wording only when the answer itself carries the translation, so the sentence of Lexin beside
-// the card's translation never gets it, and the wish to the TRANSLATOR («render the target by …») is read as a test of the answer.
-const CARD_WORDING = /^The card (?:shows the|keeps its) translation («[^»]*»(?: \/ «[^»]*»)?)/;
-export function draftInput(input: any): any {
-  let context: any;
-  try { context = JSON.parse(input.context); } catch { return input; }
-  const rules = Array.isArray(context?.translation_constraints) ? context.translation_constraints : [];
-  if (!input.missing.includes('example') || !rules.some((r: any) => CARD_WORDING.test(String(r)))) return input;
-  context.translation_constraints = rules.map((r: any) => { const m = CARD_WORDING.exec(String(r)); return !m ? r :
-    `The card shows the translation ${m[1]}. First decide which sense of the explanation it names, and in which sense the Norwegian word ` +
-    'stands in THIS sentence. The same sense: every natural and exact Ukrainian sentence is right, also with another word, part of speech ' +
-    'or an impersonal construction; it need not repeat the translation of the card. Another sense (a figurative use beside a physical ' +
-    'one is another sense): the sentence is no example of this card, also when its Ukrainian translation is right.'; });
-  const wording = input.answer?.translation_ua?.length ? null : exampleWording(input.answer, context.card_translation?.uk);
-  return { ...input, context: JSON.stringify(context), ...(wording ? { example_wording: wording } : {}) };
-}
+const WORD_VARIANTS: Record<string, 'gemini' | 'openai'> = { 'word-gemini': 'gemini', 'word-luna': 'openai', 'word-luna-links': 'openai' };   // links = C-1218-09, example-check.ts
 async function runWords(variant: string, cases: any[], batchSize: number, repeat: number): Promise<Response> {
   const results: any[] = [], calls: any[] = [], order = shuffled(cases, repeat);
   for (let at = 0; at < order.length; at += batchSize) {
@@ -51,14 +33,14 @@ async function runWords(variant: string, cases: any[], batchSize: number, repeat
     const note = (ref: number, e: Record<string, unknown>) => { evidence.set(ref, e); };
     try {
       decisions = await withAiUsage(usage, () => reviewGenerated(batch.map((c: any, ref: number) => ({ ref, lemma: c.input.lemma, pos: c.input.pos,
-        context: c.input.context, missing: c.input.missing, answer: c.input.answer })).map((x: any) => variant.endsWith('-draft') ? draftInput(x) : x), note, note, WORD_VARIANTS[variant], (a) => { raw = a; }));
+        context: c.input.context, missing: c.input.missing, answer: c.input.answer })), note, note, WORD_VARIANTS[variant], (a) => { raw = a; }, variant.endsWith('-links')));
     } catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
     calls.push({ repeat, cases: batch.map((c: any) => c.id), usage: usage.rows, error, raw });
     batch.forEach((c: any, ref: number) => { const e = evidence.get(ref), d = decisions.get(ref);
       results.push({ id: c.id, repeat, outcome: error ? 'call_failed' : d === null ? 'accepted' : e?.stage === 'review_protocol' || d === undefined ? 'no_verdict' : 'refused',
         decision: error ? `CALL_FAILED: ${error}` : d ?? null, stage: e?.stage ?? null, reason: e?.reason ?? null, expected: e?.review_notes?.expected_equivalents ?? null,
         refusal_kind: e?.review_notes?.refusal_kind ?? null, translation_supported: e?.translation_supported ?? null, example_supported: e?.example_supported ?? null,
-        translation_quality: e?.translation_quality ?? null, highlights: e?.highlight_checks ?? null }); });
+        translation_quality: e?.translation_quality ?? null, highlights: e?.highlight_checks ?? null, highlight_status: e?.highlight_review?.status ?? null, example_check: e?.example_check ?? null }); });
   }
   return json({ ok: true, variant, batch_size: batchSize, results, calls });
 }

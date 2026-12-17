@@ -21,6 +21,7 @@ import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } f
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';   // C-1211-01
+import { cardKeepsRule } from '../_shared/card-wording.ts';   // C-1218-09
 import { reviewWords, WORD_REVIEWER } from './word-review.ts';   // C-1218-08
 import { withCallDeadline, requireCallTime, failureDeferral, isBudgetStop, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { leaseStore, withAiLeases, WORK_LEASE_TTL_S, type Lease } from './ai-lease.ts';
@@ -4209,10 +4210,8 @@ function withKeptSense(context: string, uk: string[], en: string[]): string {
   let parsed: any;
   try { parsed = JSON.parse(context); } catch { throwIfSourceDeferred(); return context; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return context;
-  const constraint = `The card keeps its translation «${uk[0] ?? ''}» / «${en[0] ?? ''}»: the example and its Ukrainian translation must illustrate exactly that sense.`
-    // C-1123-35: the learner sees the card's translation next to the example (bry: «турбувати» on the card, «напружувати»
-    // in the example of another sense)
-    + ` In the Ukrainian example translation render the target by «${uk[0] ?? ''}» in a suitable grammatical form; a close synonym of the same sense only where that would be unnatural. A fixed phrase or another sense of the article is not an example of this card.`;
+  // C-1123-35: the learner sees the card's translation next to the example (the text: _shared/card-wording.ts)
+  const constraint = cardKeepsRule(uk[0] ?? '', en[0] ?? '');
   // C-1116-11: the kept sense is the sense of THIS lemma in THIS part of speech, not of a related word
   const posConstraint = parsed.lemma && parsed.pos
     ? `The Norwegian example must use «${parsed.lemma}» itself as ${parsed.pos}; a related word of another part of speech (for example a verb form for an adverb) is not allowed.`

@@ -4,6 +4,7 @@ import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemin
 import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE , wideHighlights } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
+import { applyExampleCheck, EXAMPLE_CHECK_RULE, exampleCheckProperties, withCardMeaning } from './example-check.ts';   // C-1218-09
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
 import { CONTENT_RULES_VERSION, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, EXAMPLE_WORDING_NOTE, PART_OF_SPEECH_NOTE, WIDE_HIGHLIGHT_NOTE, expectedEquivalentsProperty, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
@@ -1000,7 +1001,8 @@ export const questionNotes = (inputs: any[]): string => (inputs.some((x) => x.ex
   (inputs.some((x) => x.part_of_speech_question) ? PART_OF_SPEECH_NOTE : '') + (inputs.some((x) => x.highlight_question) ? WIDE_HIGHLIGHT_NOTE : '');
 // what the word reviewer wrote before its verdicts (an expression keeps it in checks); it was not stored for words
 const reviewNotes = (row: any) => ({ rules: CONTENT_RULES_VERSION, review_notes: { expected_equivalents: row?.expected_equivalents ?? null,
-  added_content: row?.added_content ?? null, refusal_kind: row?.refusal_kind ?? null } });
+  added_content: row?.added_content ?? null, refusal_kind: row?.refusal_kind ?? null },
+  ...(row?.example_check ? { example_check: row.example_check } : {}) });
 
 export const REVIEW_POLICY_VERSION = 'd10_review_source_example_v2';
 
@@ -1011,6 +1013,8 @@ export async function reviewGenerated(inputs: ReviewInput[],
   provider: 'gemini' | 'openai' = 'gemini',
   // C-1218-06: the raw answer of the model for the review experiment; the pipeline never passes it
   onRaw?: (answer: unknown) => void,
+  // C-1218-09: the link-by-link check of the example; only the experiment passes it until it is approved
+  linkCheck = false,
 ): Promise<Map<number, string | null>> {
   if (!inputs.length) return new Map();
   for (const input of inputs) {
@@ -1075,9 +1079,14 @@ parenthesis («bok (ei bok)», «boken (boka)», C-1119-02); that is not an extr
   // C-1123-36 (26.11.2026): the KEPT TRANSLATION rule only when an input carries a kept translation - as an always-on
   // paragraph it made the review of Lexin example translations refuse every example ("not supported by the article")
   // C-1207-10: what the model sees - a requested translation without marks of origin / earlier approval
-  const forModel = eligible.map(reviewInputForModel);
-  const keptNote = forModel.some(input => input.answer?.kept_translation === true)
-    ? `KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
+  const links = linkCheck && provider === 'openai' && eligible.some((x) => x.missing.includes('example'));
+  const forModel = eligible.map((x) => reviewInputForModel(links ? withCardMeaning(x) : x));
+  const keptNote = !forModel.some(input => input.answer?.kept_translation === true) ? '' : links
+    // C-1218-09: how its example is judged stands in EXAMPLE CHECK; the wish to render the word by the kept translation is for the translator
+    ? `KEPT TRANSLATION: missing alone decides what is judged. A kept translation that is not requested is not judged itself; one that is
+requested is judged exactly like a new one, with translation_pairs for every pair.
+`
+    : `KEPT TRANSLATION (C-1123-35): when answer.kept_translation is true and only the example is requested, the card shows
 that translation next to the example. The Norwegian example must use the lemma in exactly the sense of
 answer.translation_ua / translation_en, and the Ukrainian example translation must render the target by the kept
 Ukrainian translation (a suitable grammatical form) or, only where that would be unnatural, by a close synonym of the
@@ -1086,8 +1095,7 @@ example_supported false, and say which sense the example shows. Do not judge the
 C-1207-08: missing alone decides what is judged. When missing requests translation_ua / translation_en, a kept translation
 (an earlier AI translation reviewed again) is judged exactly like a new one, with translation_pairs for every pair; the
 kept mark never exempts a requested translation.
-`
-    : '';
+`;
   const prompt = `Independently review proposed dictionary enrichment; do not generate or repair it.
 ${TRANSLATION_QUALITY_RULE}
 ${TRANSLATION_PAIRS_RULE}
@@ -1141,7 +1149,7 @@ A source-attested Norwegian example with a wrong Ukrainian translation must stil
 If rejecting such a pair, identify whether the translation changes the meaning or the source
 identity is mismatched; a bare claim that the attested example lacks support is insufficient.
 Check its Ukrainian translation if provided, and notes if requested.
-${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${questionNotes(eligible)}${keptNote}Require semantic equivalence, not just related meanings: preserve a period versus a moment,
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${questionNotes(eligible)}${keptNote}${links ? EXAMPLE_CHECK_RULE : ''}Require semantic equivalence, not just related meanings: preserve a period versus a moment,
 a process versus a result, and whole versus part. A waxing/growing-moon period is not
 an exact equivalent of the astronomical instant of new moon. Check translation_constraints. An adjective use of
 ny or rask does not support a noun entry. Reject unsupported, ambiguous or uncertain answers.
@@ -1174,6 +1182,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
     reviewModel = OPENAI_WORD_MODEL;
     const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' }, ...expectedEquivalentsProperty('openai'),
+      ...(links ? exampleCheckProperties() : {}),
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
       highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
@@ -1222,9 +1231,10 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
     }
   }
   if (!Array.isArray(parsed)) throw new Error('AI_REVIEW_SCHEMA_INVALID: expected verdict array');
-  const verdicts = parsed.map((raw: any) => {
-    const input = inputs.find(input => input.ref === raw?.ref);
-    if (!input) return raw;
+  const verdicts = parsed.map((answered: any) => {
+    const input = inputs.find(input => input.ref === answered?.ref);
+    if (!input) return answered;
+    const raw = links ? applyExampleCheck(input, answered) : answered;   // C-1218-09
     // C-1207-06 (A): the pair verdicts decide the translations (see expression-ai): a failed later pair is dropped and
     // attributed to itself, the first pair failed or an incomplete pair list refuses the translation
     const pairs = translationPairsResult(input, raw);

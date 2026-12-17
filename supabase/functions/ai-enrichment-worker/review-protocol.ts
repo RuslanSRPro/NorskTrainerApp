@@ -25,6 +25,8 @@ export function reviewProtocolError(matches: readonly any[], input: { lemma: str
   if (pairs?.error && pairs.named_fault !== true) {
     return `verdict_pairs_incomplete: ${pairs.error}`;
   }
+  // C-1218-09: a link of the example check without an answer
+  if (v?.example_check_error) return `verdict_example_check_incomplete: ${v.example_check_error}`;
   if (typeof v?.reason !== 'string') return 'verdict_reason_missing: the verdict has no reason field';
   return null;
 }
