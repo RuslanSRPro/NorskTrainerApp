@@ -212,8 +212,13 @@ async function handleRequest(request: Request): Promise<Response> {
       // another sense and is never shown)
       const basis = basisOf.get(String(lexeme.id));
       const entryOnly = basis?.source === 'lexin' && basis?.entry_id != null ? String(basis.entry_id) : null;
-      const nb = own.filter((e: any) => e.language_code === 'nb' && linguisticText(e.example_text) &&
-        !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly) &&
+      // C-1218-10 (motvillig, 17.12.2026): the AI translation of a Lexin sentence is accepted for ONE translation of the card. The
+      // card got a better one («несхильно» -> «неохочий»), so the sentence is not shown - and it was no candidate either, because it
+      // «has Ukrainian»: the card stayed without its example. It is checked against today's translation, as a carried one.
+      const staleAi = (e: any) => !!(e.enrichment_evidence as any)?.ai_translation && linguisticText(e.translation_uk) && !lexinOwnPair(e) && !!shownFor &&
+        !pairAccepted(e, shownFor, CONTENT_RULES_VERSION);
+      const nb = own.filter((e: any) => e !== first && e.language_code === 'nb' && linguisticText(e.example_text) &&
+        (!linguisticText(e.translation_uk) || staleAi(e)) && (entryOnly === null || String(e.source_entry_id) === entryOnly) &&
         !otherEntries.get(String(lexeme.id))?.has(String(e.source_entry_id)));
       // C-1218-03 (D123): the shown sentence first, then the other pairs of the same Lexin entry, then at most two sentences
       // without Ukrainian - all in Lexin's order. The others are asked about only when the shown one is refused.
@@ -280,7 +285,7 @@ async function handleRequest(request: Request): Promise<Response> {
         const englishHints = own.filter((x: any) => x.language_code === 'en' && x.source_entry_id === e.source_entry_id &&
           linguisticText(x.example_text)).map((x: any) => String(x.example_text).trim()).slice(0, 6);
         const reserve = !!first && e !== first && !refusedHere(first);
-        if (e === shownCarried) {
+        if (e === shownCarried || staleAi(e)) {
           const ctx = withAttestedExample(context, String(e.example_text).trim());
           const state = carriedTranslationState(e.enrichment_evidence, ctx);
           // C-1218-03: a verdict of earlier content rules is no verdict of today's (as a verdict about another context)

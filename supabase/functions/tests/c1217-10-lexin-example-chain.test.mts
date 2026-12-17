@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { exampleNeed } from '../ai-enrichment-worker/card-example-need.ts';
+import { CONTENT_RULES_VERSION } from '../ai-enrichment-worker/translation-review-policy.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';
 import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
 
@@ -79,6 +80,14 @@ test('no verdict (503 of the translator or the reviewer, an empty answer) is rec
 test('C-1218-08: the review of one sentence fails beside others -> its card is open, not refused; the neighbour is written', async () => {
   fresh(); const r = await lexin({ review: (refs) => JSON.stringify(refs).includes('sving') ? yes(refs) : new Response('busy', { status: 503 }) }, [A, B]);
   assert.deepEqual([r.written_lexeme_ids, r.errors.map((e: any) => e.lexeme_id), rejected()], [[B], [A], []], JSON.stringify(r)); assert.match(String(r.errors[0].error), /^LEXIN_EXAMPLE_TECHNICAL:/);
+});
+test('C-1218-10: the card got another translation -> the Lexin sentence translated for the old one is checked again, not forgotten', async () => {
+  const old = () => { fresh(); db.entity_examples = [{ ...sentence('a1', A, 'en brå bevegelse'), translation_uk: 'різкий рух', enrichment_evidence: { ai_translation: { translation_value: 'різкий рух' },
+    card_sense_check: { status: 'accepted', rules: CONTENT_RULES_VERSION, card_translation: 'інший', card_sense_ref: null, example_nb: 'en brå bevegelse', translation_uk: 'різкий рух' } } }]; };
+  old(); let r = await lexin({}); assert.deepEqual([calls, r.kept_lexeme_ids, db.entity_examples[0].translation_uk], [['review'], [A], 'різкий рух'], JSON.stringify(r));
+  assert.deepEqual([db.entity_examples[0].enrichment_evidence.card_sense_check.status, db.entity_examples[0].enrichment_evidence.card_sense_check.card_translation], ['accepted', cardUk]);
+  r = await lexin({}); assert.deepEqual([calls, r.errors], [[], []], 'accepted for today: not paid again');
+  old(); let n = 0; r = await lexin({ review: (refs) => n++ ? yes(refs) : no(refs) }); assert.deepEqual([calls, r.written_lexeme_ids, db.entity_examples[0].translation_uk], [['review', 'translate', 'review'], [A], 'раптовий рух'], JSON.stringify(r));
 });
 test('a refused card does not hide behind a finished neighbour', async () => {
   fresh(); const r = await lexin({ review: (refs) => refs.map((x) => verdict(x, x.ref === Math.max(...refs.map((y) => y.ref)) && JSON.stringify(x).includes('sving'), 'another sense')) }, [A, B]);
