@@ -1429,7 +1429,9 @@ async function refusedLexinExampleCards(jobId: string, items: any[]): Promise<Se
   if (error) { console.warn('job-enrichment-batch-worker: refused Lexin examples unknown', safeStringify(error)); return new Set(); }
   const rows = (data ?? []) as any[];
   const translated = new Set(rows.filter((r) => r.translation_uk && r.enrichment_evidence?.ai_translation?.job_id === jobId).map((r) => String(r.lexeme_id)));
-  return new Set(rows.filter((r) => r.enrichment_evidence?.ai_translation_rejected?.job_id === jobId).map((r) => String(r.lexeme_id)).filter((id) => !translated.has(id)));
+  // C-1217-12: card_refused = the Lexin step has a refusal for EVERY candidate sentence of the card
+  return new Set(rows.filter((r) => r.enrichment_evidence?.ai_translation_rejected?.job_id === jobId &&
+    r.enrichment_evidence.ai_translation_rejected.card_refused === true).map((r) => String(r.lexeme_id)).filter((id) => !translated.has(id)));
 }
 
 // ----------------------------------------------------------------------------

@@ -79,8 +79,11 @@ test('a refused card does not hide behind a finished neighbour', async () => {
 });
 test('the AI example: while Lexin was not tried the word step waits for it; after the refusal it does not', () => {
   const row = (ev: any) => ({ id: 'x', source: 'lexin', example_text: 'en brå slutt', translation_uk: null, enrichment_evidence: ev });
-  const need = (ev: any) => exampleNeed([row(ev)], [{ id: 'x', sense_class: 'own', translated: false }], { revalidateAi: true, stale: () => false, translated: (r) => !!r.translation_uk, norwegian: () => true, cardIsWord: true });
-  assert.equal(need({}).waitForLexinTranslation, true); assert.equal(need({ ai_translation_rejected: { reason: 'x' } }).waitForLexinTranslation, false);
+  const need = (ev: any, jobId: string | null = JOB) => exampleNeed([row(ev)], [{ id: 'x', sense_class: 'own', translated: false }], { revalidateAi: true, stale: () => false, translated: (r) => !!r.translation_uk, norwegian: () => true, cardIsWord: true, jobId });
+  assert.equal(need({}).waitForLexinTranslation, true);
+  assert.equal(need({ ai_translation_rejected: { job_id: JOB } }).waitForLexinTranslation, true, 'one refusal is no decision about the card');
+  assert.equal(need({ ai_translation_rejected: { job_id: JOB, card_refused: true } }).waitForLexinTranslation, false);
+  assert.equal(need({ ai_translation_rejected: { job_id: 'old', card_refused: true } }).waitForLexinTranslation, true, 'an old refusal, a new audit: Lexin first');
 });
 
 // ---- the batch worker
@@ -96,7 +99,7 @@ test('batch: a refusal is an open item, a kept translation is «kept», not «no
   fresh(); assert.deepEqual(await page({ 'lexin-example-translation-worker': refusedAnswer }), { iA: 'retry/retryable_batch_error', iB: 'done/ai_kept' });
 });
 test('batch: after the refusal the card goes to the word step for an AI example, the neighbour stays with Lexin', async () => {
-  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB } };
+  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB, card_refused: true } };
   const lexinAnswer = { ok: true, written_lexeme_ids: [B], kept_lexeme_ids: [], errors: [] };
   const r = await page({ 'lexin-example-translation-worker': lexinAnswer, 'ai-enrichment-worker': { ok: true, errors: [], processed: [{ id: A, translations_written: 0, example_written: true }] } });
   assert.deepEqual(sent.sort(), [['ai-enrichment-worker', [A]], ['lexin-example-translation-worker', [B]]]); assert.deepEqual(r, { iA: 'done/ai_example_written', iB: 'done/ai_written' });
@@ -106,7 +109,48 @@ test('batch: after the refusal the card goes to the word step for an AI example,
   await page({ 'lexin-example-translation-worker': lexinAnswer }); assert.deepEqual(sent, [['lexin-example-translation-worker', [A, B]]], 'a new job tries Lexin first again');
 });
 test('batch: a card without a confirmed part of speech has no AI example: the refusal is its visible final outcome', async () => {
-  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB } };
+  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB, card_refused: true } };
   const r = await page({ 'lexin-example-translation-worker': refusedAnswer }, { card_pos_not_confirmed: true });
   assert.deepEqual([sent.map((x) => x[0]), r.iA], [['lexin-example-translation-worker'], 'no_data/ai_review_rejected']);
+});
+
+// C-1217-12 (the user's table, 17.12): the two sentences of ONE card in every combination, through both workers
+const who = (x: any) => JSON.stringify(x).includes('bevegelse') ? 1 : 2;   // the first / the second sentence
+const uk = (refs: any[]) => refs.map((x: any) => ({ ref: x.ref, example_translation_ua: 'раптовий рух', example_highlights_nb: ['brå'], example_highlights_uk: ['раптовий'] }));
+async function nextCalls() { const ai = { ok: true, errors: [], processed: [{ id: A, translations_written: 0, example_written: true }] };
+  await page({ 'lexin-example-translation-worker': { ok: true, written_lexeme_ids: [A, B], kept_lexeme_ids: [], errors: [] }, 'ai-enrichment-worker': ai });
+  return sent.filter((x) => x[1].includes(A)).map((x) => x[0]); }
+const AI = ['ai-enrichment-worker'], LEXIN = ['lexin-example-translation-worker'];
+const firstRefused = (second: 'refused' | 'accepted' | 'technical') => ({ translate: (refs: any[]) => uk(refs.filter((x) => second !== 'technical' || who(x) === 1)),
+  review: (refs: any[]) => refs.map((x) => verdict(x, who(x) === 2 && second === 'accepted', 'another sense')) }) as Model;
+test('refused + refused -> the AI example', async () => {
+  fresh(); const r = await lexin(firstRefused('refused'));
+  assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_REFUSED/); assert.deepEqual(await nextCalls(), AI);
+});
+test('refused + technical failure -> the second sentence is checked again, alone; only its verdict decides', async () => {
+  for (const [then, next] of [['accepted', null], ['refused', AI], ['technical', LEXIN]] as const) {
+    fresh(); const r = await lexin(firstRefused('technical'));
+    assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/); assert.deepEqual([rejected(), await nextCalls()], [['a1'], LEXIN], 'no AI example after one refusal');
+    let asked: number[] = []; const m = firstRefused(then); const b = await lexin({ ...m, translate: (refs) => { asked.push(...refs.map(who)); return m.translate!(refs); } });
+    assert.ok(asked.length > 0 && asked.every((x) => x === 2), 'the refused first sentence is not paid again');
+    if (next) assert.deepEqual(await nextCalls(), next, then); else assert.deepEqual([b.written_lexeme_ids, b.errors], [[A], []]);
+  }
+});
+test('refused + not checked yet (the call was cut between two writes) -> the second sentence is checked', async () => {
+  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB } };
+  assert.deepEqual(await nextCalls(), LEXIN); assert.deepEqual((await lexin(firstRefused('accepted'))).written_lexeme_ids, [A]);
+});
+test('refused + accepted -> Lexin is used, the card is finished', async () => {
+  fresh(); const r = await lexin(firstRefused('accepted'));
+  assert.deepEqual([r.written_lexeme_ids, r.errors, db.entity_examples[1].translation_uk], [[A], [], 'раптовий рух']); assert.deepEqual(await nextCalls(), LEXIN);
+});
+test('an old refusal and a new audit -> both sentences are checked again', async () => {
+  fresh(); for (const i of [0, 1]) db.entity_examples[i].enrichment_evidence = { ai_translation_rejected: { job_id: 'old', card_refused: true } };
+  assert.deepEqual(await nextCalls(), LEXIN); let n = 0; await lexin({ translate: (refs) => { n = Math.max(n, refs.length); return uk(refs); } }); assert.equal(n, 2);
+});
+test('the decision about the card could not be written -> no AI example, another attempt', async () => {
+  fresh(); const from = worker.from; worker.from = (name: string) => { const q = from(name); const up = q.update; q.update = (p: any) => p.enrichment_evidence?.ai_translation_rejected?.card_refused
+    ? { eq: () => ({ is: async () => ({ error: { message: 'connection reset' } }) }) } : up(p); return q; };
+  try { assert.match((await lexin(firstRefused('refused'))).errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/); } finally { worker.from = from; }
+  assert.deepEqual(await nextCalls(), LEXIN); assert.match((await lexin({})).errors[0].error, /^LEXIN_EXAMPLE_REFUSED/); assert.deepEqual([calls, await nextCalls()], [[], AI], 'written now, nothing paid again');
 });

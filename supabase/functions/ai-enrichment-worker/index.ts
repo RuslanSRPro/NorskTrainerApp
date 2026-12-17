@@ -2312,7 +2312,7 @@ async function checkCandidateMissing(
     if (stateError) throw new Error(`EXAMPLE_STATE_READ_FAILED: ${stateError.message}`);
     states = (stateRows ?? []) as any[];
     need = exampleNeed(allExamples as any[], states, { revalidateAi: candidate.revalidateAi === true,
-      stale: staleAi, translated: translatedNorwegianExample, norwegian: norwegianExample, cardIsWord: candidate.kind === 'lexeme' });
+      stale: staleAi, translated: translatedNorwegianExample, norwegian: norwegianExample, cardIsWord: candidate.kind === 'lexeme', jobId: candidate.jobId ?? null });
   }
   const hasUsableExample = need ? (need.usable || need.waitForLexinTranslation || await examplePublishedThisJob(supabase, candidate, allExamples, states)) : (allExamples ?? []).some(
     (e: any) => (!candidate.revalidateAi || String(e.source).toLowerCase() !== AI_SOURCE) && !staleAi(e) && translatedNorwegianExample(e),

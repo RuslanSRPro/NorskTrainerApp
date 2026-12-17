@@ -425,6 +425,16 @@ async function handleRequest(request: Request): Promise<Response> {
     // C-1217-10: each unfinished card is named - the others of the call are finished. (Was: one failed package next to one written
     // example counted as success for every card.) The texts are read by job-enrichment-batch-worker; the reviewer's words must not
     // look like one of its codes.
+    // C-1217-12 (D118): ONE place decides that Lexin has nothing for this card in this job: every candidate sentence has a verdict and
+    // all are refusals. A refusal next to a technical failure, or next to a sentence not checked yet, is no such decision - the
+    // next attempt checks the open sentence. The word step and the batch worker read this mark, never a single refusal.
+    for (const [id, o] of outcome) if (o.result === 'refused' && !cardDone.has(id) && jobId) {
+      const { data: rows, error } = await supabase.from('entity_examples').select('id, enrichment_evidence').eq('lexeme_id', id).eq('source', 'lexin').eq('language_code', 'nb');
+      const marked = error ? null : (rows ?? []).filter(refusedHere);
+      const writes = await Promise.all((marked ?? []).map((r: any) => supabase.from('entity_examples').update({ enrichment_evidence: { ...r.enrichment_evidence,
+        ai_translation_rejected: { ...r.enrichment_evidence.ai_translation_rejected, card_refused: true } } }).eq('id', r.id).is('translation_uk', null)));
+      if (!marked?.length || writes.some((w: any) => w.error)) outcome.set(id, { result: 'technical', reason: 'the refusal of the card could not be recorded' });
+    }
     const plain = (s: string) => s.replace(/[A-Z]{2,}_[A-Z_]+/g, (m) => m.toLowerCase().replace(/_/g, ' '));
     const errors = [...outcome].filter(([id]) => !cardDone.has(id)).map(([id, o]) => ({ lexeme_id: id,
       error: o.result === 'technical' ? `LEXIN_EXAMPLE_TECHNICAL: temporarily unavailable - ${plain(o.reason).slice(0, 200)}`

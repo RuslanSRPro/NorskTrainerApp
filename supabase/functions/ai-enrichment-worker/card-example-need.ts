@@ -16,7 +16,7 @@ export type ExampleNeed = { usable: boolean; authoritative: boolean; waitForLexi
 export const EXAMPLE_CANDIDATES_MAX = 2;
 
 export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { revalidateAi: boolean; stale: (r: ExampleRow) => boolean;
-  translated: (r: ExampleRow) => boolean; norwegian: (r: ExampleRow) => boolean; cardIsWord: boolean }): ExampleNeed {
+  translated: (r: ExampleRow) => boolean; norwegian: (r: ExampleRow) => boolean; cardIsWord: boolean; jobId?: string | null }): ExampleNeed {
   const byId = new Map(states.map((s) => [String(s.id), s]));
   const cls = (r: ExampleRow) => byId.get(String(r.id))?.sense_class ?? 'unknown';
   const ai = (r: ExampleRow) => String(r.source ?? '').toLowerCase() === 'ai_fallback';
@@ -29,7 +29,10 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   // words only) translates exactly that sentence - no AI example is made instead (Lexin first, 13.11)
   // C-1217-11: step 12 already tried and refused this card's sentences - waiting longer left it without a translated example
   const own = rows.filter((r) => String(r.source) === 'lexin' && cls(r) === 'own' && !opts.translated(r) && opts.norwegian(r));
-  const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !own.some((r) => r.enrichment_evidence?.ai_translation_rejected);
+  // C-1217-12: only a decision about the whole card, and of this job: an old refusal says nothing in a new analysis
+  const refused = (r: ExampleRow) => r.enrichment_evidence?.ai_translation_rejected?.card_refused === true &&
+    (!opts.jobId || r.enrichment_evidence.ai_translation_rejected.job_id === opts.jobId);
+  const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !own.some(refused);
   const candidates = rows.filter((r) => !ai(r) && cls(r) === 'unknown' && opts.translated(r))
     .sort((a, b) => Number(String(b.source) === 'lexin') - Number(String(a.source) === 'lexin') ||
       String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || String(a.id).localeCompare(String(b.id)))
