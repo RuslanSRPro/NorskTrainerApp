@@ -296,7 +296,7 @@ async function handleRequest(request: Request): Promise<Response> {
           }
           const oldUk = String(e.translation_uk).trim();
           targets.push({ ref: targets.length, exampleId: e.id, lexemeId: lexeme.id, lemma: lexeme.lemma, pos: lexeme.pos,
-            context: ctx, exampleNb: String(e.example_text).trim(), englishHints,
+            context: ctx, exampleNb: String(e.example_text).trim(), englishHints, reserve,   // C-1218-11: asked only after the shown one is refused
             evidence: (e.enrichment_evidence ?? {}) as Record<string, unknown>, replaceOf: oldUk, basis: cardBasis,
             recheck: recheckAnswer(String(e.example_text).trim(), { translation_value: oldUk,
               previous: (e.enrichment_evidence as any)?.ai_translation }) });
@@ -329,6 +329,9 @@ async function handleRequest(request: Request): Promise<Response> {
     const rejections = new Map<number, string>();
     // C-1123-38: the review's flags of a refusal (which check failed), kept with the refused example
     const rejectionChecks = new Map<number, Record<string, unknown>>();
+    // C-1218-11: the Norwegian sentence itself has another meaning than the card (a link of C-1218-09; the instruction of today does
+    // not name it): a new translation cannot help, the next sentence is taken
+    const otherMeaning = new Set<number>();
     const technical = new Set<number>();   // C-1217-10: the last answer about this sentence was no verdict
     const packageErrors: string[] = [];
     // review of proposals; used for new translations and (C-1123-47) for re-checking an existing one
@@ -338,6 +341,7 @@ async function handleRequest(request: Request): Promise<Response> {
             (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
               if ((review as any)?.stage === 'review_protocol') technical.add(ref); else technical.delete(ref);
               const r: any = review ?? {};
+              if (r.example_check?.same_as_card === false && r.stage !== 'review_protocol') otherMeaning.add(ref);
               rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
                 example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
                 form_supported: r.form_supported ?? null, highlights_supported: r.highlights_supported ?? null,
@@ -385,10 +389,13 @@ async function handleRequest(request: Request): Promise<Response> {
     // D123: the other sentences of a card only after a refusal of its shown one
     const refusedCards = new Set(targets.filter((t) => t.replaceOf && !t.reserve && rejections.has(t.ref) && !technical.has(t.ref) && !accepted.has(t.ref)).map((t) => t.lexemeId));
     const asked = (t: Target) => !t.reserve || refusedCards.has(t.lexemeId);
+    // C-1218-11: the translations that exist are judged before anything is made. Was: the check of a reserve sentence and the new
+    // translation of the same sentence started together (paid twice; a failed check was taken for a refusal).
+    await recheckAll(targets.filter((t) => t.recheck && t.reserve && asked(t)));
     const held = new Set(targets.filter((t) => t.recheck && technical.has(t.ref)).map((t) => t.ref));
-    const generates = (t: Target) => asked(t) && !t.pair && !accepted.has(t.ref) && !held.has(t.ref);
-    await Promise.all([recheckAll(targets.filter((t) => t.recheck && t.reserve && asked(t))),
-      ...packages(targets.filter(generates)).map((pack) => runPackage(pack, 1))]);
+    const finished = new Set(targets.filter((t) => accepted.has(t.ref)).map((t) => t.lexemeId));   // an existing translation fits: nothing new is made for the card
+    const generates = (t: Target) => asked(t) && !t.pair && !accepted.has(t.ref) && !held.has(t.ref) && !otherMeaning.has(t.ref) && !finished.has(t.lexemeId);
+    await Promise.all(packages(targets.filter(generates)).map((pack) => runPackage(pack, 1)));
     const retry = targets.filter(generates);
     let retried = false;
     if (retry.length && Date.now() - started < RETRY_START_BUDGET_MS) {

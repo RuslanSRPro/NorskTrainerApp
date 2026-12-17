@@ -231,6 +231,28 @@ test('D123: a carried AI translation accepted under earlier rules is judged agai
   const r = await carried(undefined, { review: (refs) => refs.map((x) => verdict(x, JSON.stringify(x).includes('slutt'), 'another sense')) });
   assert.deepEqual([r.errors, row('a1').enrichment_evidence.card_sense_check.status, row('a2').translation_uk], [[], 'refused', 'раптовий рух'], JSON.stringify(r));
 });
+// C-1218-11 (the user's independent check of C-1218-10): the shown pair a1 + the reserve a2 with an AI translation made for an earlier card
+const withReserve = () => { withPair(); Object.assign(row('a2'), { translation_uk: 'старий переклад', enrichment_evidence: { ...row('a2').enrichment_evidence, ai_translation: { translation_value: 'старий переклад' } } }); };
+test('C-1218-11: the shown pair fits -> the reserve translation is not even asked about', async () => {
+  withReserve(); const r = await lexin({}); assert.deepEqual([calls, r.errors, row('a2').translation_uk], [['review'], [], 'старий переклад'], JSON.stringify(r));
+});
+test('C-1218-11: the shown pair is refused, the reserve translation fits -> it is kept, nothing is translated again', async () => {
+  withReserve(); const r = await lexin({ review: judge(['Lexin a1']) });
+  assert.deepEqual([calls, r.errors, row('a1').enrichment_evidence.card_sense_check.status, row('a2').enrichment_evidence.card_sense_check.status, row('a2').translation_uk, row('a3').translation_uk],
+    [['review', 'review'], [], 'refused', 'accepted', 'старий переклад', null], JSON.stringify(r));
+});
+test('C-1218-11: no verdict about the reserve translation -> it is no refusal: not replaced, not marked', async () => {
+  withReserve(); const r = await lexin({ review: (refs) => JSON.stringify(refs).includes('Lexin a1') ? no(refs) : new Response('busy', { status: 503 }) });
+  assert.deepEqual([row('a2').translation_uk, row('a2').enrichment_evidence.ai_translation_rejected, row('a2').enrichment_evidence.card_sense_check], ['старий переклад', undefined, undefined]);
+  assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/);
+  const again = await lexin({}); assert.deepEqual([calls, again.errors, row('a2').translation_uk], [['review'], [], 'старий переклад'], 'the next attempt asks about it alone');
+});
+test('C-1218-11: the reserve translation is wrong -> made anew; the Norwegian sentence has another meaning -> not translated again', async () => {
+  withReserve(); let r = await lexin({ review: (refs) => refs.map((x) => verdict(x, !/Lexin a1|старий/.test(JSON.stringify(x)), 'wrong Ukrainian')) });
+  assert.deepEqual([r.errors, row('a2').translation_uk], [[], 'раптовий рух'], JSON.stringify(r));
+  withReserve(); r = await lexin({ review: (refs) => refs.map((x) => JSON.stringify(x).includes('старий') ? { ...verdict(x, false, 'another meaning'), example_check: { same_as_card: false } } : verdict(x, !JSON.stringify(x).includes('Lexin a1'), 'x')) });
+  assert.deepEqual([translatorPrompt.includes('en brå slutt'), row('a2').translation_uk, row('a2').enrichment_evidence.card_sense_check.status, row('a3').translation_uk, r.errors], [false, 'старий переклад', 'refused', 'раптовий рух', []], JSON.stringify([calls, r]));
+});
 test('D123: the order of Lexin, not the random row id', () => {
   const e = (id: string, sub: number | null, index: number | null = null, entry = 1) => ({ id, source_entry_id: entry, enrichment_evidence: { source: { example: { sub_id: sub, index } } } });
   assert.deepEqual([e('a', 178), e('b', 88), e('c', 118), e('d', 1, null, 2), e('0', null)].sort(lexinSentenceOrder).map((x) => x.id), ['b', 'c', 'a', '0', 'd']);
