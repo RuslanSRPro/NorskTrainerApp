@@ -17,6 +17,14 @@ export function cardMeaning(input: { answer?: any; context: string }): { uk: str
   const uk = first(input.answer?.translation_ua) ?? text(c?.card_translation?.uk);
   return uk ? { uk, en: first(input.answer?.translation_en) ?? text(c?.card_translation?.en) } : null;
 }
+/** the explanations of the article with the numbers the reviewer answers by (C-1218-12) */
+export function cardExplanations(context: string): Record<string, string> {
+  let c: any = {};
+  try { c = JSON.parse(context); } catch { return {}; }
+  const list = (Array.isArray(c?.senses) && c.senses.length ? c.senses.map((s: any) => s?.definition) : Array.isArray(c?.definitions) ? c.definitions : [])
+    .map(text).filter((x: string | null): x is string => x !== null);
+  return Object.fromEntries(list.map((d: string, i: number) => [String(i + 1), d]));
+}
 /** the input of the reviewer: the meaning of the card as data, without the wishes to the translator */
 export function withCardMeaning<T extends { answer?: any; context: string; missing: string[] }>(input: T): T & { card_meaning?: unknown } {
   if (!input.missing.includes('example')) return input;
@@ -25,15 +33,19 @@ export function withCardMeaning<T extends { answer?: any; context: string; missi
   const wishes = new Set([...(text(shown?.uk) ? [cardShowsRule(shown.uk, text(shown.en))] : []),
     ...(meaning ? [cardKeepsRule(meaning.uk, meaning.en ?? '')] : [])]);
   if (Array.isArray(c.translation_constraints)) c.translation_constraints = c.translation_constraints.filter((r: unknown) => !wishes.has(String(r)));
-  return { ...input, context: JSON.stringify(c), ...(meaning ? { card_meaning: meaning } : {}) };
+  return { ...input, context: JSON.stringify(c), ...(meaning ? { card_meaning: meaning } : {}), card_explanations: cardExplanations(input.context) };
 }
 
 export const EXAMPLE_CHECK_RULE = `EXAMPLE CHECK. When an example is requested, fill example_check before the verdicts, link by link, in this order:
 nb_meaning: what the studied word means in THIS Norwegian sentence, in a few words of your own. Read it from the sentence, not from the card.
+nb_sense: the number of the explanation in card_explanations that this use belongs to; 0 when none of them describes it.
+card_senses: the numbers of all explanations in card_explanations that card_meaning translates; [] when none of them. Judge the translation by
+itself, before you think of the sentence: an explanation the sentence uses is not there only because the sentence uses it.
 same_as_card: that is the meaning the card teaches. card_meaning is the translation the learner sees beside the example; the explanation of the
 selected sense says how to read it. A figurative use beside a physical one, another act, state or thing, a fixed phrase or another part of
 speech is another meaning, also when the sentence comes from the same article and is translated well. An inflected form, another object or
-subject, a narrower occasion of the same act is no difference.
+subject, a narrower occasion of the same act is no difference. When no explanation describes the sentence or card_meaning (a short or incomplete article),
+compare nb_meaning with card_meaning itself; the missing explanation is no fault of the example.
 uk_words: the exact words of the Ukrainian sentence that carry this meaning; "" when Ukrainian naturally has no separate words for it.
 uk_same_meaning: a Ukrainian reader understands by uk_words in this sentence what nb_meaning says: the same act, state or thing, the same
 quantity, degree, polarity and direction. Judge the words by what they mean in Ukrainian, not by their likeness to the Norwegian or English
@@ -41,7 +53,8 @@ word, and never by the fact that they repeat card_meaning. Another word than the
 impersonal sentence or several words for one are right when the meaning is the same. True when uk_words is "" for that natural reason.
 uk_natural: a careful Ukrainian editor would leave the sentence as it is: agreement, cases, word combination; no word-for-word copy of a
 Norwegian phrase, no meaning said twice. A wording you merely like better is no fault.
-rest_exact: every other word of the sentence keeps its meaning, nothing is added or left out.
+rest_exact: every other word of the sentence keeps its meaning, nothing is added or left out. A word that Ukrainian grammar needs (a subject, an
+object or a pronoun the Norwegian sentence leaves to be understood) is no addition.
 highlight_nb and highlight_uk, each: right | part_missing (a necessary part of the word or of its rendering is not marked) | extra_words (words
 of other parts of the sentence are marked too) | wrong_words (the marked words render something else). An empty Ukrainian array is right
 exactly when uk_words is "". The auxiliary, reflexive or particle belonging to the word may be marked or not. The second gender form in
@@ -51,24 +64,29 @@ example_supported is true only when same_as_card, uk_same_meaning, uk_natural an
 `;
 export function exampleCheckProperties(): Record<string, unknown> {
   const string = { type: 'string' }, boolean = { type: 'boolean' }, mark = { type: 'string', enum: [...HIGHLIGHT_VERDICTS, 'not_requested'] };
-  const properties = { nb_meaning: string, same_as_card: boolean, uk_words: string, uk_same_meaning: boolean, uk_natural: boolean, rest_exact: boolean,
+  const properties = { nb_meaning: string, nb_sense: { type: 'integer' }, card_senses: { type: 'array', items: { type: 'integer' } }, same_as_card: boolean, uk_words: string, uk_same_meaning: boolean, uk_natural: boolean, rest_exact: boolean,
     highlight_nb: mark, highlight_uk: mark, fault: string };
   return { example_check: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } };
 }
 const LINKS = ['same_as_card', 'uk_same_meaning', 'uk_natural', 'rest_exact'] as const;
 /** The code decides: one failed link refuses the example whatever the overall answer says; a missing link is no verdict at all. */
-export function applyExampleCheck(input: { missing: string[]; answer?: any }, row: any): any {
+export function applyExampleCheck(input: { missing: string[]; answer?: any; context?: string }, row: any): any {
   if (!input.missing.includes('example')) return row;
   const c = row?.example_check;
   const open = !c || typeof c !== 'object' ? ['example_check'] : [...(text(c.nb_meaning) ? [] : ['nb_meaning']), ...LINKS.filter((k) => typeof c[k] !== 'boolean'),
+    ...(Number.isInteger(c.nb_sense) ? [] : ['nb_sense']), ...(Array.isArray(c.card_senses) ? [] : ['card_senses']),
     ...(['highlight_nb', 'highlight_uk'] as const).filter((k) => !(HIGHLIGHT_VERDICTS as readonly string[]).includes(c[k]))];
   if (open.length) return { ...row, example_check_error: open.join(', ') };
-  const failed = LINKS.filter((k) => c[k] !== true);
+  // C-1218-12: the model named «export» for a card «perform» and still wrote same_as_card = true. The numbers are compared by the
+  // code; a number that is not in the article and an empty list say nothing.
+  const known = Object.keys(cardExplanations(input.context ?? '')), real = (n: unknown) => known.includes(String(n));
+  const taught = c.card_senses.filter(real), otherSense = real(c.nb_sense) && taught.length > 0 && !taught.includes(c.nb_sense);
+  const failed = LINKS.filter((k) => c[k] !== true || (k === 'same_as_card' && otherSense));
   // the words that carry the meaning and the marked words exclude each other: «no words» beside a mark, or an empty mark beside words
   const marked = (Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk : []).length > 0;
   const uk = c.highlight_uk === 'right' && marked === (text(c.uk_words) !== null), nb = c.highlight_nb === 'right';
-  const reason = [row.reason, failed.length ? `EXAMPLE_CHECK_FAILED: ${failed.join(', ')} - ${c.fault || 'no explanation'}` : ''].filter(Boolean).join(' ');
-  return { ...row, reason: typeof row.reason === 'string' ? reason : row.reason, example_supported: row.example_supported === true && !failed.length,
+  const reason = [row.reason, failed.length ? `EXAMPLE_CHECK_FAILED: ${failed.join(', ')} - ${c.fault || (otherSense ? `the sentence uses explanation ${c.nb_sense}, the card teaches ${taught.join(', ')}` : 'no explanation')}` : ''].filter(Boolean).join(' ');
+  return { ...row, ...(otherSense ? { example_check: { ...c, same_as_card: false, same_as_card_said: c.same_as_card } } : {}), reason: typeof row.reason === 'string' ? reason : row.reason, example_supported: row.example_supported === true && !failed.length,
     supported: row.supported === true && !failed.length, highlights_nb: row.highlights_nb === true && nb, highlights_uk: row.highlights_uk === true && uk,
     highlights_supported: row.highlights_supported === true && nb && uk };
 }
