@@ -31,9 +31,9 @@ test('refresh: the same variants keep their order, mark and canonical text', () 
   assert.deepEqual(order(r.rows), ['гасити', 'загасити', 'затамовувати']); assert.equal(r.kept, 1);
   assert.ok(r.rows.every((x) => x.aspect_reorder_run === REORDER_RUN_ID)); assert.equal(r.rows.find((x) => x.translation === 'гасити')!.canonical_translation, 'гасити');
 });
-test('refresh: a decision of an older version keeps the order but is asked again', () => {
+test('refresh: C-1218-05: a decision of an older version is asked again from the order of Lexin, not from the old one', () => {
   const r = carryLexinOrder(raw(), stored('aspect-reorder-v2-batched-2026-08-20'));
-  assert.deepEqual(order(r.rows), ['гасити', 'загасити', 'затамовувати']); assert.ok(r.rows.every((x) => x.aspect_reorder_run === null));
+  assert.deepEqual(order(r.rows), ['затамовувати', 'гасити', 'загасити']); assert.equal(r.kept, 0); assert.ok(r.rows.every((x) => x.aspect_reorder_run === null));
 });
 test('refresh: another set of variants, another sense or broken ranks -> the raw order of Lexin', () => {
   for (const old of [stored(REORDER_RUN_ID).slice(1), [...stored(REORDER_RUN_ID), row('4', 'тушити', 4)], stored(REORDER_RUN_ID).map((x) => ({ ...x, sense_rank: 2 })),
@@ -44,14 +44,14 @@ test('refresh: another set of variants, another sense or broken ranks -> the raw
 test('reorder: AI rows are never ranked, the dictionary rows are', async () => {
   const ai = [row('a1', 'надійний', 1, { source: 'ai_fallback', source_entry_id: null }), row('a2', 'традиційний', 2, { source: 'ai_fallback', source_entry_id: null })];
   const db = fakeTables({ entity_translations: [row('1', 'загасити', 1), row('2', 'гасити', 2), ...ai], lexemes }); use = db.client; calls = 0;
-  model = (items) => items.map((x) => ({ ref: x.ref, ordered_variants: [...x.variants].reverse(), is_synonym_cluster: false, reasoning: 'r' }));
+  model = (items) => items.map((x) => ({ ref: x.ref, aspect_pairs: [['гасити', 'загасити']], reasoning: 'r' }));
   const r = await (await reorder(post({ lexemeIds: ['L'] }))).json();
   assert.equal(r.processed_groups, 1);
   assert.deepEqual(order(db.tables.entity_translations.filter((x) => x.source === 'lexin')), ['гасити', 'загасити']);
   assert.deepEqual(db.tables.entity_translations.filter((x) => x.source === 'ai_fallback').map((x) => [x.translation_rank, x.aspect_reorder_run]), [[1, null], [2, null]]);
 });
 test('reorder: a failed model call or a failed write changes nothing and is reported; the next run finishes it', async () => {
-  const start = () => [row('1', 'загасити', 1), row('2', 'гасити', 2), row('3', 'тушити', 3)]; const answer = (items: any[]) => items.map((x) => ({ ref: x.ref, ordered_variants: ['гасити', 'тушити', 'загасити'], is_synonym_cluster: false, reasoning: 'r' }));
+  const start = () => [row('1', 'загасити', 1), row('2', 'гасити', 2), row('3', 'тушити', 3)]; const answer = (items: any[]) => items.map((x) => ({ ref: x.ref, aspect_pairs: [['гасити', 'загасити']], reasoning: 'r' }));
   let n = 0;
   for (const [m, fail] of [[() => new Response('busy', { status: 503 }), null], [answer, (_t: string, p: any) => 'translation_rank' in p && ++n === 2 ? 'connection reset' : null],
     [answer, (_t: string, p: any) => 'aspect_reorder_run' in p ? 'connection reset' : null]] as const) {
@@ -61,7 +61,7 @@ test('reorder: a failed model call or a failed write changes nothing and is repo
     assert.ok(db.tables.entity_translations.every((x) => x.aspect_reorder_run === null), 'the group stays open');
     if (!(m === answer && n === 0)) assert.deepEqual(order(db.tables.entity_translations), ['загасити', 'гасити', 'тушити'], 'no half-written order');
     opts.failUpdate = undefined; model = answer; await reorder(post({ lexemeIds: ['L'] }));
-    assert.deepEqual(order(db.tables.entity_translations), ['гасити', 'тушити', 'загасити']);
+    assert.deepEqual(order(db.tables.entity_translations), ['гасити', 'загасити', 'тушити']);
   }
 });
 test('canonical text: the approved text of an AI row is not cut; a decided Lexin row is not asked again by the forced pass', async () => {

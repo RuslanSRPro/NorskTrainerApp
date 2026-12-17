@@ -5,7 +5,7 @@ import { groupRanks, hasRankTies } from './ranks.ts';
 // C-1206-06: complete reads
 import { readAllIn } from '../_shared/paged-read.ts';
 // C-1216-18: the version of the order decision, shared with the Lexin refresh that keeps it
-import { REORDER_RUN_ID, fittingFirst } from '../_shared/lexin-order.ts';
+import { REORDER_RUN_ID, aspectPairsPlaced, fittingFirst } from '../_shared/lexin-order.ts';
 
 const WORKER_NAME = 'translation-aspect-reorder-worker';
 const RUN_ID = REORDER_RUN_ID;
@@ -60,6 +60,7 @@ type GroupInfo = {
 type BatchDecision = {
   ref: number;
   ordered_variants: string[];
+  aspect_pairs: unknown;
   other_sense: string[];
   is_synonym_cluster: boolean;
   reasoning: string;
@@ -262,10 +263,11 @@ serve(async (req) => {
       const { key, group } = info;
       // C-1218-03: the variants of another meaning go last, whatever the group is
       const current = group.slice().sort((a, b) => a.translation_rank - b.translation_rank || a.id.localeCompare(b.id)).map((r) => r.translation);
-      const base = decision.is_synonym_cluster ? current : decision.ordered_variants;
+      const base = aspectPairsPlaced(current, decision.aspect_pairs);
       const placed = info.entry?.explanation_nb.length ? fittingFirst(base, decision.other_sense) : base;
       if (placed !== base) decision.reasoning += ` [other meaning than the entry explains, placed last: ${decision.other_sense.join(', ')}]`;
       decision.ordered_variants = placed;
+      decision.is_synonym_cluster = placed.every((v, i) => v === current[i]);
       if (decision.is_synonym_cluster && placed === base) {
         leftAsIs++;
         results.push({ key, lemma: info.lemma, action: 'left_as_is', reason: decision.reasoning });
@@ -273,7 +275,7 @@ serve(async (req) => {
         if (!dryRun) {
           // C-1117-22: the order stays, but two rows with the same rank get distinct ranks (old order, then id)
           const fixed = hasRankTies(group) ? groupRanks(group, []) : new Map<string, number>();
-          const writeError = await writeGroup(supabase, group, fixed, 'synonym_cluster: ' + decision.reasoning);
+          const writeError = await writeGroup(supabase, group, fixed, 'order of Lexin kept: ' + decision.reasoning);
           if (writeError) { leftAsIs--; failed++; results.pop(); results.push({ key, lemma: info.lemma, action: 'failed', error: writeError }); }
 
         }
@@ -414,27 +416,13 @@ async function callAiReorderBatch(
 - "lemma": норвезька лема
 - "pos": частина мови (може бути null)
 - "language_code": мова перекладу ("uk" — українська, "en" — англійська)
-- "variants": варіанти перекладу цього слова зі словника, у довільному порядку
+- "variants": варіанти перекладу цього слова зі словника, у порядку словника
 
-Для КОЖНОЇ групи: якщо варіанти є формами ОДНОГО дієслова/поняття, що відрізняються
-видом (наприклад: базова недоконана форма "працювати" і похідна доконана форма
-"попрацювати"), розстав їх так, щоб БАЗОВА (найбільш нейтральна, словникова, зазвичай
-недоконана) форма йшла першою.
+Порядок варіантів НЕ змінюй і нічого не обирай: порядок визначає код. Поверни тільки факти про варіанти групи.
 
-Якщо варіанти групи — це РІЗНІ синоніми або різні значення слова (не видова пара
-одного кореня), НЕ переставляй їх — познач is_synonym_cluster=true для ЦІЄЇ групи і
-залиш ordered_variants у вихідному порядку.
-
-Якщо ОДИН з варіантів групи явно НЕ належить до видової пари інших (потрапив у цей
-список помилково, наприклад інше значення слова), можеш його виключити з
-ordered_variants ЦІЄЇ групи — головне, розглянь всі інші випадки що ЗАЛИШИЛИСЬ як
-видову пару і розстав їх правильно.
-
-ВАЖЛИВО (для кожної групи окремо): ordered_variants може містити МЕНШЕ слів, ніж у
-вхідному списку variants цієї групи (якщо ти виключив явно невідповідні), але
-НІКОЛИ не повинен містити слів, яких не було у variants цієї ж групи — НЕ вигадуй нові
-слова і НЕ підставляй типовіший переклад замість наданих варіантів, і НЕ переноси
-слова з ОДНІЄЇ групи в ІНШУ.
+ВИД: у "aspect_pairs" поверни пари дієслів ОДНОГО кореня й ОДНОГО значення, що відрізняються лише видом:
+[недоконана форма, доконана форма], наприклад ["працювати", "попрацювати"]. Синоніми, різні корені та різні значення —
+НЕ пара. Немає пар (або це не дієслова) — порожній масив. Слова бери дослівно з variants цієї групи.
 
 ЗНАЧЕННЯ (тільки для груп із полем "entry"): entry.explanation_nb — пояснення саме цієї статті словника, з якої взято варіанти
 (кілька значень у ньому можуть бути розділені «;»), entry.explanation_uk — його переклад, entry.examples_nb — приклади статті.
@@ -448,7 +436,7 @@ ${inputJson}
 Відповідай ЛИШЕ у форматі JSON-масиву, по одному об'єкту на кожну вхідну групу, без
 жодного іншого тексту:
 [
-  {"ref": <той самий ref>, "ordered_variants": ["...", "..."], "is_synonym_cluster": false, "other_sense": [], "reasoning": "коротке пояснення"}
+  {"ref": <той самий ref>, "aspect_pairs": [["...", "..."]], "other_sense": [], "reasoning": "коротке пояснення"}
 ]`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
@@ -525,51 +513,20 @@ ${inputJson}
 
   for (const entry of parsed) {
     if (!entry || typeof entry.ref !== 'number') continue;
-    if (!Array.isArray(entry.ordered_variants)) continue;
+    if (!Array.isArray(entry.aspect_pairs)) continue;
 
     const info = infos[entry.ref];
     if (!info) continue; // неизвестный ref — игнорируем, не роняем весь батч
 
-    // ФИКС (25.07.2026, v2 — та же логика anti-hallucination, что и в
-    // одиночной версии, применена per-группа): запрещено ДОБАВЛЯТЬ слова,
-    // которых не было во входе ЭТОЙ группы (output ⊄ input). Слова, которые
-    // AI законно исключил, дописываются в конец в исходном порядке.
-    function stripParenthetical(v: string): string {
-      return v.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    }
-
-    function isPresentInInput(outputWord: string): boolean {
-      const normalizedOutput = normalizeReorderText(outputWord);
-      return info.group.some((row) => {
-        const inputVariant = row.translation;
-        const normalizedInput = normalizeReorderText(inputVariant);
-        if (normalizedInput === normalizedOutput) return true;
-        const strippedInput = normalizeReorderText(stripParenthetical(inputVariant));
-        return strippedInput === normalizedOutput || strippedInput.includes(normalizedOutput) || normalizedOutput.includes(strippedInput);
-      });
-    }
-
-    const outputWords: string[] = entry.ordered_variants.map((v: string) => String(v));
-    const outputSet = new Set(outputWords.map(normalizeReorderText));
-    const inventedWords = outputWords.filter((v) => !isPresentInInput(v));
-
-    if (inventedWords.length > 0) {
-      // Эта конкретная группа отбрасывается как failed — не роняет весь батч.
-      continue;
-    }
-
+    // C-1218-05: the model names pairs and foreign variants only; a word that is not a variant of the group is ignored by the code
     const inputVariants = info.group.map((r) => r.translation);
-    const droppedWords = inputVariants.filter((v) => !outputSet.has(normalizeReorderText(v)));
-    const finalOrderedVariants = [...outputWords, ...droppedWords];
-
     byRef.set(entry.ref, {
       ref: entry.ref,
-      ordered_variants: finalOrderedVariants,
+      ordered_variants: inputVariants,
+      aspect_pairs: entry.aspect_pairs,
       other_sense: (Array.isArray(entry.other_sense) ? entry.other_sense : []).map(String).filter((v: string) => inputVariants.some((x) => normalizeReorderText(x) === normalizeReorderText(v))),
-      is_synonym_cluster: Boolean(entry.is_synonym_cluster),
-      reasoning: String(entry.reasoning ?? '') + (droppedWords.length > 0
-        ? ` [Примітка: AI виключив зі зіставлення видової пари: ${droppedWords.join(', ')} — залишено в кінці списку без зміни.]`
-        : ''),
+      is_synonym_cluster: false,
+      reasoning: String(entry.reasoning ?? ''),
     });
   }
 

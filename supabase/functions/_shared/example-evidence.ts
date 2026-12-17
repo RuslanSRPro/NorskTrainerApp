@@ -23,15 +23,32 @@ export function pairLexinExample(example: any, norwegian: any[], ukrainian: any[
   const own=validIndex?norwegian.filter(e=>e.id===example.id && e.index===index):[];
   const matches=validIndex?ukrainian.filter(e=>e.id===example.id && e.index===index):[];
   const matched=own.length===1 && matches.length===1 && linguisticText(matches[0].text);
+  // C-1218-05: Lexin numbers its Ukrainian sentences (0, 1 ..) by the place of the Norwegian one in the entry, and gives the
+  // Norwegian ones without a number (2450 of 2564 were «missing_index»: the ready translation was dropped and an AI one paid for).
+  if(!validIndex) return pairByPlace(example,norwegian,ukrainian);
   return {entry:matched?matches[0]:null,
     status:!validIndex?'missing_index':own.length!==1||matches.length>1?'ambiguous_index':matched?'matched':'missing_translation'};
 }
-export function lexinExampleEvidence(identity: {lexemeId:string|null;expressionId:string|null;lemma:string;pos:string|null;entryPos:string|null;url:string}, example:any, pair:{entry:any;status:string}) {
+/** The place in the order of sub_id. Only when the whole entry proves it: every place is known, no number contradicts its place, and no
+ *  Ukrainian number is beyond the sentences; a number with two different texts is ambiguous. A missing number = no translation. */
+function pairByPlace(example: any, norwegian: any[], ukrainian: any[]): {entry:any;status:string;method?:string} {
+  const unique=(rows:any[],key:(e:any)=>string)=>[...new Map(rows.map(e=>[key(e),e])).values()];
+  const own=unique(norwegian.filter(e=>e.id===example.id && linguisticText(e.text)),e=>String(e.sub_id)).sort((a,b)=>a.sub_id-b.sub_id);
+  const uk=unique(ukrainian.filter(e=>e.id===example.id && linguisticText(e.text)),e=>`${e.index}|${e.text.trim()}`);
+  const whole=(v:unknown)=>typeof v==='number' && Number.isInteger(v) && v>=0;
+  if(!uk.length) return {entry:null,status:'missing_translation'};
+  if(!own.every((e,i)=>whole(e.sub_id) && (e.index==null || e.index===i)) || !uk.every(e=>whole(e.index) && e.index<own.length))
+    return {entry:null,status:'missing_index'};
+  const matches=uk.filter(e=>e.index===own.findIndex(x=>x.sub_id===example.sub_id));
+  return {entry:matches.length===1?matches[0]:null,method:'same_entry_place',
+    status:matches.length===1?'matched':matches.length?'ambiguous_index':'missing_translation'};
+}
+export function lexinExampleEvidence(identity: {lexemeId:string|null;expressionId:string|null;lemma:string;pos:string|null;entryPos:string|null;url:string}, example:any, pair:{entry:any;status:string;method?:string}) {
   const capture=(e:any)=>e?{id:e.id,sub_id:e.sub_id??null,type:e.type,index:e.index??null,text:e.text.trim()}:null;
   return {version:EXAMPLE_EVIDENCE_VERSION,status:'source_extracted',
     source:{provider:'Lexin',url:identity.url,lemma:identity.lemma,pos:identity.pos,
       detected_pos:identity.entryPos,entry_id:example.id,example: capture(example),
-      translation: capture(pair.entry),pairing_status:pair.status,pairing_method:'same_entry_unique_index'},
+      translation: capture(pair.entry),pairing_status:pair.status,pairing_method:pair.method??'same_entry_unique_index'},
     content_binding:{version:EXAMPLE_EVIDENCE_VERSION,kind:'source_example',
       lexeme_id:identity.lexemeId,expression_id:identity.expressionId,lemma:identity.lemma,pos:identity.pos,
       language_code:'nb',value:example.text.trim(),translation_language_code:'uk',

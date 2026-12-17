@@ -54,8 +54,8 @@ const run = async (tables: any, opts: any = {}) => { const db = fakeTables({ ent
 const entry = { entity_definitions: [{ lexeme_id: 'L', source_entry_id: 7, source: 'lexin', language_code: 'nb', definition: 'ødelegge' }, { lexeme_id: 'L', source_entry_id: 8, source: 'lexin', language_code: 'nb', definition: 'ANOTHER ENTRY' }],
   entity_examples: [{ id: 'e', lexeme_id: 'L', source_entry_id: 7, source: 'lexin', language_code: 'nb', example_text: 'bryte grener' }] };
 test('the order step gets the meaning of its own Lexin entry and puts a variant of another meaning last, also among synonyms', async () => {
-  for (const is_synonym_cluster of [true, false]) {
-    answer = (items) => items.map((x) => ({ ref: x.ref, ordered_variants: x.variants, other_sense: ['розривати'], is_synonym_cluster, reasoning: 'r' }));
+  for (const aspect_pairs of [[], [['ламати', 'зламати']]]) {
+    answer = (items) => items.map((x) => ({ ref: x.ref, aspect_pairs, other_sense: ['розривати'], reasoning: 'r' }));
     const x = await run(entry); assert.deepEqual(x.order, ['ламати', 'зламати', 'розривати']); assert.ok(prompt.includes('ødelegge') && prompt.includes('bryte grener') && !prompt.includes('ANOTHER ENTRY'));
     assert.deepEqual((await run({ entity_definitions: [], entity_examples: [] })).order, ['розривати', 'ламати', 'зламати'], 'no explanation - nothing to compare with');
   }

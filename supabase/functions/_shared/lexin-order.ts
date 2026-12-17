@@ -13,8 +13,23 @@ export function fittingFirst(ordered: string[], otherSense: unknown): string[] {
   return fits.length === 0 || fits.length === ordered.length ? ordered : [...fits, ...ordered.filter((v) => no.has(norm(v)))];
 }
 
-/** The version of the order decision; a new one (another prompt) asks for every group again, the old order stays until then. */
-export const REORDER_RUN_ID = 'aspect-reorder-v4-2026-12-17';
+/** C-1218-05: only an aspect pair changes the order: both forms stand at the earlier of the two places, the imperfective first.
+ *  Was: the model returned the whole list and its order was taken (burde «повинен, слід» -> «слід», skifte likewise). */
+export function aspectPairsPlaced(raw: string[], pairs: unknown): string[] {
+  let out = [...raw]; const used = new Set<string>();
+  for (const p of Array.isArray(pairs) ? pairs : []) {
+    if (!Array.isArray(p) || p.length !== 2) continue;
+    const [first, second] = p.map((v) => raw.find((r) => norm(r) === norm(v)));
+    if (!first || !second || first === second || used.has(first) || used.has(second)) continue;
+    used.add(first); used.add(second);
+    const at = Math.min(out.indexOf(first), out.indexOf(second));
+    out = out.filter((v) => v !== first && v !== second); out.splice(at, 0, first, second);
+  }
+  return out;
+}
+
+/** The version of the order decision; a new one (another prompt) asks for every group again, from the order of Lexin. */
+export const REORDER_RUN_ID = 'aspect-reorder-v5-2026-12-17';
 
 type Row = Record<string, any>;
 const norm = (v: unknown) => String(v ?? '').toLowerCase().trim();
@@ -30,17 +45,18 @@ export function carryLexinOrder(fresh: Row[], previous: Row[]): { rows: Row[]; k
     const ranks = new Set(before.map((r) => Number(r.translation_rank)));
     const same = before.length === group.length && by.size === group.length && group.every((r) => by.has(norm(r.translation))) &&
       ranks.size === group.length && group.every((_, i) => ranks.has(i + 1));
-    if (same) kept++;
+    if (same && before.every((x) => x.aspect_reorder_run === REORDER_RUN_ID)) kept++;
     return group.map((r) => {
       const p = by.get(norm(r.translation));
       if (!p) return r;
       // the canonical text depends on the row's own text only; the canonicalization step still decides it again
       const own = p.translation === r.translation
         ? { canonical_translation: p.canonical_translation ?? null, canonicalization_metadata: p.canonicalization_metadata ?? null } : {};
-      if (!same) return { ...r, ...own };
       const current = before.every((x) => x.aspect_reorder_run === REORDER_RUN_ID);
+      // C-1218-05: an order decided by earlier rules is not the start of the new decision (it was: the raw order was lost for good)
+      if (!same || !current) return { ...r, ...own };
       return { ...r, ...own, translation_rank: p.translation_rank,
-        ...(current ? { aspect_reorder_run: p.aspect_reorder_run, aspect_reorder_note: p.aspect_reorder_note ?? null } : {}) };
+        aspect_reorder_run: p.aspect_reorder_run, aspect_reorder_note: p.aspect_reorder_note ?? null };
     });
   });
   return { rows, kept };

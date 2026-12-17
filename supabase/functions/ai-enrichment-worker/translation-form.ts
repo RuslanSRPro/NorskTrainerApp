@@ -46,7 +46,8 @@ const VERB_WITHOUT_INFINITIVE = new Set('слід треба варто можн
 export function translationPosReason(answer: any, missing: readonly string[], pos?: string | null, lemma?: unknown, forms?: any): string | null {
   const line = oddForm(answer, missing, pos);
   if (!line || line.words > 1) return null;
-  if (pos === 'adjective' && !(Array.isArray(forms) && forms.some((f: any) => /^positive_(?:plural|singular_definite)$/.test(String(f?.form_key)) &&
+  // C-1218-05 (motvillig «несхильно» accepted again: a translation reviewed alone has no table of forms): these endings always decline
+  if (pos === 'adjective' && !/(?:ig|som|sk|full|løs|bar|iv|ell|al|ent|ant)$/.test(String(lemma ?? '')) && !(Array.isArray(forms) && forms.some((f: any) => /^positive_(?:plural|singular_definite)$/.test(String(f?.form_key)) &&
     String(f?.value ?? '').toLowerCase() !== String(lemma ?? '').toLowerCase()))) return null;
   return `TRANSLATION_QUALITY_FAILED: uk_well_formed — «${line.value.slice(0, 120)}» is not ${pos === 'adjective'
     ? 'an adjective in its dictionary form (masculine nominative singular, -ий / -ій)' : 'a verb (its dictionary form is the infinitive, -ти / -тися)'}; ` +

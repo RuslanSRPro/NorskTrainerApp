@@ -55,9 +55,8 @@ test('the prompts reach the model in readable Ukrainian and Norwegian', async ()
   assert.deepEqual(brokenRuns(prompt), []); assert.match(prompt, /Bokmål definition/); assert.match(prompt, /prefer "досягати"/); assert.match(prompt, /"få fatt i"/);
   assert.equal(db.tables.entity_translations[0].canonical_translation, 'здавати');
   const two = fakeTables({ entity_translations: [row('a', 'здати', 1), row('b', 'здавати', 2)], lexemes: [{ id: 'L', lemma: 'x', pos: 'verb' }] }); (globalThis as any).__fakeSupabase = two.client;
-  answer = [{ ref: 0, ordered_variants: ['здавати'], is_synonym_cluster: false, reasoning: 'r' }];
+  answer = [{ ref: 0, aspect_pairs: [['здавати', 'здати']], reasoning: 'r' }];
   await reorder(post({ lexemeIds: ['L'], dryRun: false }));
-  assert.deepEqual(brokenRuns(prompt), []); assert.match(prompt, /базова недоконана форма "працювати"/);
+  assert.deepEqual(brokenRuns(prompt), []); assert.match(prompt, /недоконана форма, доконана форма\], наприклад \["працювати"/);
   assert.deepEqual(two.tables.entity_translations.map((t) => [t.translation, t.translation_rank]), [['здати', 2], ['здавати', 1]]);
-  assert.match(two.tables.entity_translations[0].aspect_reorder_note, /Примітка: AI виключив/);
 });

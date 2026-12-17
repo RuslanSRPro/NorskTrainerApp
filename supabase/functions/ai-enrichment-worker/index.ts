@@ -3958,7 +3958,7 @@ export async function reviewExistingTranslations(
       decisions.set(ref, null);
       eligible[ref].p.candidate.qualityReview = k.row.review_evidence;
     }
-    protocolErrorWaits(decisions);
+    protocolErrorWaits(decisions, (ref) => eligible[ref].p.candidate.qualityDiagnostic);
     for (const [ref, r] of g7Remembered) {
       decisions.set(ref, r.code);
       eligible[ref].p.candidate.qualityDiagnostic = r.evidence as any;
@@ -4182,9 +4182,11 @@ export async function reviewExistingTranslations(
 
 // C-1217-08: an unreadable answer about an OLD translation is a technical failure: the item waits for its next attempt and the old
 // translation keeps its status. It went to a new generation, which could replace a confirmed translation because of no verdict.
-function protocolErrorWaits(decisions: Map<number, string | null>): void {
+function protocolErrorWaits(decisions: Map<number, string | null>, seen?: (ref: number) => unknown): void {
   for (const [ref, d] of decisions) if (String(d ?? '').startsWith(AI_REVIEW_PROTOCOL_ERROR)) {
-    decisions.set(ref, deferredDecision('error', 'the answer of the reviewer holds no verdict about the old translation'));
+    decisions.set(ref, deferredDecision('error', 'the answer of the reviewer holds no verdict about the old translation' +
+      // C-1218-05: what was unreadable - three cards of one job stopped here with no way to tell why
+      ((r) => typeof r === 'string' && r ? ` (${r.slice(0, 160)})` : '')((seen?.(ref) as any)?.reason)));
   }
 }
 

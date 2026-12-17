@@ -7,7 +7,7 @@
 //              manual) ;  checked - no address, but THIS pair was accepted against THIS card translation and sense;
 //   refused  - THIS pair was refused for THIS card translation (it stays a good example elsewhere);
 //   other    - another sense is established;  unknown - nothing known yet (a candidate for the review).
-import { lexinOwnPair, pairAccepted } from '../_shared/lexin-example-order.ts';
+import { lexinOwnPair, lexinSentenceOrder, pairAccepted } from '../_shared/lexin-example-order.ts';
 import { CONTENT_RULES_VERSION } from './translation-review-policy.ts';
 export type ExampleState = { basis_value?: string | null; basis_sense_ref?: string | null; id: string; sense_class: 'own' | 'checked' | 'refused' | 'other' | 'unknown'; translated: boolean };
 export type ExampleRow = { id: string; source: string | null; example_text: string | null; translation_uk: string | null;
@@ -28,7 +28,8 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   // C-1218-03 (D123): Lexin's own pair of an expression counts after its check against the card's translation; the pairs of words
   // are judged by lexin-example-translation-worker. A card without a translation has nothing to compare with.
   const unchecked = (r: ExampleRow) => { const s = byId.get(String(r.id)), v = String(s?.basis_value ?? '').trim();
-    return !opts.cardIsWord && String(r.source) === 'lexin' && cls(r) === 'own' && lexinOwnPair(r) && !!v &&
+    // C-1218-05: a pair found fitting under earlier rules is judged again too («checked» without it hid behind the old AI example)
+    return String(r.source) === 'lexin' && opts.translated(r) && ((!opts.cardIsWord && cls(r) === 'own' && lexinOwnPair(r)) || cls(r) === 'checked') && !!v &&
       !pairAccepted(r, { uk: v, senseRef: s?.basis_sense_ref ?? null }, CONTENT_RULES_VERSION); };
   const usable = rows.some((r) => !unchecked(r) && (!opts.revalidateAi || !ai(r)) && !opts.stale(r) && opts.translated(r) && fits(r));
   const authoritative = rows.some((r) => !ai(r) && opts.norwegian(r) && fits(r));
@@ -42,6 +43,7 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !rows.some((r) => String(r.source) === 'lexin' && refused(r));
   const candidates = rows.filter((r) => !ai(r) && (cls(r) === 'unknown' || unchecked(r)) && opts.translated(r))
     .sort((a, b) => Number(String(b.source) === 'lexin') - Number(String(a.source) === 'lexin') ||
+      (String(a.source) === 'lexin' && String(b.source) === 'lexin' ? lexinSentenceOrder(a, b) : 0) ||   // C-1218-05 (D123)
       String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || String(a.id).localeCompare(String(b.id)))
     .slice(0, EXAMPLE_CANDIDATES_MAX)
     .map((r) => ({ id: String(r.id), example_nb: String(r.example_text ?? '').trim(), translation_uk: String(r.translation_uk ?? '').trim(),
