@@ -841,3 +841,24 @@ for (const kind of ['lexeme', 'expression'] as const) for (const good of [true, 
     assert.equal(db.ex[0].enrichment_evidence?.review?.saved_repair ?? null, null, 'only the memory of the job holds the mark');
   });
 }
+// C-1217-15 (the user's question, 17.12): the term ended, nobody took the place, and the earlier holder extends it
+for (const kind of ['lexeme', 'expression'] as const) for (const other of ['nobody', 'running', 'finished'] as const) {
+  test(`C-1217-15 ${kind}: the generation outlives its term, meanwhile ${other === 'nobody' ? 'nobody came' : `another handler is ${other}`} -> one publication, nothing paid twice for the same content`, async () => {
+    const db = database(); const t = concurrent(db);
+    try {
+      const a = t.run([candidate(kind)]); const slow = await t.next('generation'); t.later(130);
+      let b: Promise<any> | null = null, second: Held | null = null;
+      if (other !== 'nobody') { b = t.run([candidate(kind)]); second = await t.next('generation'); }   // its own place: the term of the first one is over
+      if (other === 'finished') { second!.answer(); (await t.next('review')).answer(); assert.deepEqual((await b!).errors, []); }
+      const before = JSON.stringify([db.tr, db.ex, db.verdictRows]), reviews = paid(t.calls, 'review');
+      slow.answer(); const late = await a;
+      assert.equal(continuationWaitOf(aiErrors(late))?.kind, other === 'nobody' ? 'budget' : 'claimed', say(late.errors));
+      assert.equal(paid(t.calls, 'review'), reviews, 'the late handler starts no review');
+      if (other !== 'nobody') assert.equal(JSON.stringify([db.tr, db.ex, db.verdictRows]), before, 'it was told that the card is not its own');
+      else assert.deepEqual([db.tr.length, db.verdictRows.map((r: any) => r.status)], [0, ['open']], 'its paid proposal is stored, nothing is published');
+      if (other === 'running') { second!.answer(); (await t.next('review')).answer(); assert.deepEqual((await b!).errors, []); }
+      if (other === 'nobody') { const c = t.run([candidate(kind)]); (await t.next('review')).answer(); assert.deepEqual((await c).errors, []); }
+      assert.deepEqual([paid(t.calls, 'generation'), paid(t.calls, 'review'), db.tr.length], [other === 'nobody' ? 1 : 2, 1, 2]);
+    } finally { t.end(); }
+  });
+}

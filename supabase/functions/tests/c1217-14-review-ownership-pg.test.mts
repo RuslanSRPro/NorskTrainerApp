@@ -46,3 +46,16 @@ test('an unknown kind, an empty key or a wrong term is an error, never a place',
   prepare();
   for (const q of [acquire('other', 'x', uuid(1)), acquire('work', '', uuid(1)), acquire('work', null, uuid(1)), acquire('work', 'x', uuid(1), 0)]) assert.throws(() => run(q));
 });
+test('C-1217-15: the earlier holder extends an expired term only while nobody has had the place since; a race has one winner', { skip }, async () => {
+  prepare();
+  const expire = () => run(`update private.d10_ai_lease_v1 set leased_until = clock_timestamp() - interval '1 second'`);
+  const key = JSON.parse(run(acquire('work', 'card', uuid(1)))).key, keep = `select d10_ai_lease_keep_v1('${key}', '${uuid(1)}', 60)`;
+  expire(); assert.equal(run(keep), 't'); assert.equal(JSON.parse(run(acquire('work', 'card', uuid(2)))).acquired, false, 'then the place is taken again');
+  for (let i = 0; i < 25; i++) {
+    run('truncate private.d10_ai_lease_v1'); run(acquire('work', 'card', uuid(1))); expire();
+    const [kept, taken] = await Promise.all([at(keep), at(acquire('work', 'card', uuid(2)))]);
+    assert.notEqual(kept === 't', JSON.parse(taken).acquired, `round ${i}: exactly one of the two holds the place`);
+  }
+  run('truncate private.d10_ai_lease_v1'); run(acquire('work', 'card', uuid(1))); expire(); run(acquire('work', 'card', uuid(2))); run(`select d10_ai_lease_release_v1('${key}', '${uuid(2)}')`);
+  assert.equal(run(keep), 'f', 'the other one came and finished: the earlier holder learns it');
+});
