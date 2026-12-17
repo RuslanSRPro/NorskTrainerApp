@@ -1,7 +1,7 @@
 // lexin-example-translation-worker — D10 13.11.2026, C-1113-23 (agreed with the user 13.11).
 // A Norwegian Lexin example (source 'lexin', language 'nb') without a Ukrainian translation gets one from AI:
 // OpenAI translates (with the selected Ordbøkene sense and the English Lexin examples of the same entry as a hint),
-// Gemini reviews (reviewGenerated: same review and highlight rules as other AI examples); rejected -> OpenAI once
+// gpt-6-luna reviews (reviewWords, C-1218-08: same review and highlight rules as other AI examples); rejected -> OpenAI once
 // more with the rejection reason, Gemini again; still rejected -> no translation, reason in the answer.
 // The example text and its source stay Lexin; the translation is marked in enrichment_evidence.ai_translation.
 // Lexin first: lexin-enrichment-worker rewrites its examples on every analysis; when Lexin itself has the
@@ -26,7 +26,7 @@ import {
   hasInternalSecretApiKey,
   hasInternalServiceAuthorization,
 } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
-import { loadSelectedContext, noArticleContext, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
+import { loadSelectedContext, noArticleContext } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-worker/openai-json.ts';
 import { technicalAiFailure } from '../ai-enrichment-worker/job-verdict.ts';   // C-1217-10
 import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';   // C-1217-04
@@ -34,6 +34,7 @@ import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
 // C-1123-47: one review version for the worker and the carry-over in lexin-enrichment-worker; re-check of old translations
+import { reviewWords, WORD_REVIEWER } from '../ai-enrichment-worker/word-review.ts';   // C-1218-08
 import { CONTENT_RULES_VERSION, EXAMPLE_SENTENCE_RULE } from '../ai-enrichment-worker/translation-review-policy.ts';
 import { lexinSentenceOrder, lexinOwnPair, pairAccepted } from '../_shared/lexin-example-order.ts';   // C-1218-03
 import { LEXIN_AI_TRANSLATION_VERSION, recheckAnswer, carriedTranslationState, withCardTranslation } from '../_shared/lexin-ai-translation-carry.ts';
@@ -41,7 +42,7 @@ import { LEXIN_AI_TRANSLATION_VERSION, recheckAnswer, carriedTranslationState, w
 const VERSION = LEXIN_AI_TRANSLATION_VERSION;
 const PACKAGE_SIZE = 10;
 const CANDIDATES_PER_CARD = 2;
-const RETRY_START_BUDGET_MS = 15_000;
+const RETRY_START_BUDGET_MS = 20_000;   // C-1218-08: was 15 s; check + translation + check by gpt-6-luna take 15-17 s, the second attempt about 11
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -325,9 +326,9 @@ async function handleRequest(request: Request): Promise<Response> {
     const rejectionChecks = new Map<number, Record<string, unknown>>();
     const technical = new Set<number>();   // C-1217-10: the last answer about this sentence was no verdict
     const packageErrors: string[] = [];
-    // review (Gemini) of proposals; used for new translations and (C-1123-47) for re-checking an existing one
+    // review of proposals; used for new translations and (C-1123-47) for re-checking an existing one
     const review = async (inputs: any[], attempt: number) => {
-      await reviewGenerated(inputs,
+      const decisions = await reviewWords(inputs,
             (ref, review) => accepted.set(ref, { proposal: inputs.find((i) => i.ref === ref)!.answer, review, attempt }),
             (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
               if ((review as any)?.stage === 'review_protocol') technical.add(ref); else technical.delete(ref);
@@ -335,10 +336,11 @@ async function handleRequest(request: Request): Promise<Response> {
               rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
                 example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
                 form_supported: r.form_supported ?? null, highlights_supported: r.highlights_supported ?? null,
-                example_target: r.example_target?.status ?? null, morphology: r.example_target?.morphology?.status ?? null }); },
-            'gemini');
+                example_target: r.example_target?.status ?? null, morphology: r.example_target?.morphology?.status ?? null }); });
+      // C-1218-08: one call failed beside others - no verdict about this sentence only
+      for (const [ref, d] of decisions) if (d?.startsWith('AI_REVIEW_DEFERRED')) { rejections.set(ref, `AI_CALL_FAILED:${d}`); technical.add(ref); }
     };
-    // one package: translate (OpenAI) + review (Gemini); errors of one package do not stop the others
+    // one package: translate + review; errors of one package do not stop the others
     const runPackage = async (pack: Target[], attempt: number) => {
       try {
         const proposals = await translate(pack, rejections);
@@ -412,14 +414,14 @@ async function handleRequest(request: Request): Promise<Response> {
             checks: rejectionChecks.get(t.ref) ?? null, job_id: jobId, checked_at: new Date().toISOString() } };
           const { data: marked, error: markError } = await supabase.from('entity_examples').update({ enrichment_evidence: { ...t.evidence, ...(ai ? { ai_translation: ai } : {}),
             ...(check ? { card_sense_check: check } : {}),
-            ai_translation_rejected: { version: VERSION, reason, checks: rejectionChecks.get(t.ref) ?? null, kept_text: true, reviewer: 'gemini', job_id: jobId, rejected_at: new Date().toISOString() } } })
+            ai_translation_rejected: { version: VERSION, reason, checks: rejectionChecks.get(t.ref) ?? null, kept_text: true, reviewer: WORD_REVIEWER, job_id: jobId, rejected_at: new Date().toISOString() } } })
             .eq('id', t.exampleId).eq('translation_uk', t.replaceOf).select('id');
           if (markError || marked?.length !== 1) outcome.set(t.lexemeId, { result: 'technical', reason: 'the refusal could not be recorded' });
           continue;
         }
         const rejectedEvidence = { ...t.evidence, ai_translation_rejected: { version: VERSION, reason,
           checks: rejectionChecks.get(t.ref) ?? null,
-          translator: 'openai', reviewer: 'gemini', job_id: jobId, rejected_at: new Date().toISOString() } };
+          translator: 'openai', reviewer: WORD_REVIEWER, job_id: jobId, rejected_at: new Date().toISOString() } };
         await supabase.from('entity_examples').update({ enrichment_evidence: rejectedEvidence })
           .eq('id', t.exampleId).is('translation_uk', null);
         continue;
@@ -431,7 +433,7 @@ async function handleRequest(request: Request): Promise<Response> {
       const check = cardCheck(t.basis, t.exampleNb, uk, jobId);
       const previousAi: any = (t.evidence as any).ai_translation ?? {};
       const evidence = t.pair ? { ...baseEvidence, ...(check ? { card_sense_check: check } : {}) } : { ...baseEvidence, ai_translation: { version: VERSION, rechecked: ok.attempt === 0, provider: 'openai', model: OPENAI_WORD_MODEL,
-        reviewer: 'gemini', attempt: ok.attempt, translation_value: uk, review: ok.review, example_highlights: highlights,
+        reviewer: WORD_REVIEWER, attempt: ok.attempt, translation_value: uk, review: ok.review, example_highlights: highlights,
         job_id: jobId, translated_at: new Date().toISOString(),
         // R5: a carried translation checked again: kept after its review (re_reviewed) or replaced by a new one
         ...(t.replaceOf ? { carried_over_at: previousAi.carried_over_at ?? null, carry_check: { status: ok.attempt === 0 ? 're_reviewed' : 'replaced',

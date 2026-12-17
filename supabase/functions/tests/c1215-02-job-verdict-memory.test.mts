@@ -44,7 +44,7 @@ const gemini = (list: unknown[]) => new Response(JSON.stringify({ candidates: [{
 let entryMatch: (entry: any, item: any) => string = () => 'same'; let matchCalls = 0; let matchInput = '';
 const matched = (body: any) => { matchCalls++; matchInput = String(body.input); const list = JSON.parse(matchInput.slice(matchInput.lastIndexOf('\n[{') + 1));
   return openAi(list.map((x: any) => ({ ref: x.ref, entries: x.entries.map((e: any) => ({ entry_id: e.entry_id, verdict: entryMatch(e, x), reason: 'r' })) }))); };
-const reply = (c: Call, list: unknown[]) => /generation_batch/.test(c.stage) || (c.stage === 'word_review' && !lastOpenAi) ? gemini(list) : openAi(list);
+const reply = (c: Call, list: unknown[]) => /generation_batch/.test(c.stage) ? gemini(list) : openAi(list);   // C-1218-08: every review is OpenAI
 let lastOpenAi = false;
 type Opinion = { uk?: boolean; en?: boolean; example?: boolean };
 // the reviewer: what it thinks about the translations and the example of each input
@@ -520,7 +520,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
   const spoiled = (c: Call, own: boolean, really: boolean) => otherSense(c, () => true).map((v, i) => !c.refs[i].missing.includes('translation_ua') ? v
     : !sees(c.refs[i]) ? verdicts({ ...c, refs: [c.refs[i]] }, () => ({ uk: really }))[0]
     : { ...v, translation_supported: false, meaning_uk: false, ...(own ? { uk_scope_supported: false, uk_well_formed: false, translation_pairs: v.translation_pairs.map((p: any) => ({ ...p, uk_supported: false })) } : {}) });
-  const owns = kind === 'lexeme' ? [true, false] : [false];   // an expression is never reviewed by Gemini
+  const owns = [false];   // C-1218-08: no Gemini review any more; the named checks of gpt-6-luna are a clear answer (below)
   for (const own of owns) {
     test(`C-1216-03, ${kind}: a refusal spoiled by the English (${own ? 'named checks' : 'overall flag'}) -> one review without it, the earlier Ukrainian is kept`, async () => {
       const db = await oldContent(kind, ['uk'], true); const before = shown(db, 'uk');
@@ -535,6 +535,11 @@ for (const kind of ['lexeme', 'expression'] as const) {
       assert.notEqual(r.end, 'done', say(r)); assert.equal(conflictOf(db), undefined); assert.ok(r.paid <= 8, say(r));
     });
   }
+  test(`C-1218-08, ${kind}: gpt-6-luna names the fault of the Ukrainian itself -> a clear answer, no second review`, async () => {
+    const db = await oldContent(kind, ['uk'], true);
+    const r = await step(db, kind, (c) => c.kind === 'review' ? reply(c, spoiled(c, true, true)) : new Response('busy', { status: 503 }));
+    assert.equal(r.review, 1, say(r.calls)); assert.equal(conflictOf(db), undefined);
+  });
   test(`C-1216-03, ${kind}: the review without the English answers 503 -> the item waits, nothing is retired or generated`, async () => {
     const db = await oldContent(kind, ['uk'], true); const before = say(db.tr);
     const r = await step(db, kind, (c) => c.kind === 'review' && c.refs.some((x) => !sees(x)) ? new Response('busy', { status: 503 })
@@ -716,7 +721,7 @@ type Held = { c: Call; answer: (r?: Response) => void };
 function concurrent(db: DB, opinion: (x: any) => Opinion = () => ({})) {
   const held: Held[] = [], calls: Call[] = []; let shift = 0;
   Date.now = () => realNow() + shift; generated = () => ({});
-  const answerOf = (c: Call) => /generation_batch|word_review/.test(c.stage) ? gemini(c.kind === 'review' ? verdicts(c, opinion) : proposals(c)) : openAi(c.kind === 'review' ? verdicts(c, opinion) : proposals(c));
+  const answerOf = (c: Call) => /generation_batch/.test(c.stage) ? gemini(c.kind === 'review' ? verdicts(c, opinion) : proposals(c)) : openAi(c.kind === 'review' ? verdicts(c, opinion) : proposals(c));
   model = (c) => new Promise<Response>((ok) => { calls.push(c); held.push({ c, answer: (r) => ok(r ?? answerOf(c)) }); });
   const tick = async (until: () => boolean, what: string) => { for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 3)); assert.ok(until(), what + ': ' + say(calls.map((c) => [c.stage, c.high]))); };
   // a handler that still waits for the model after 3 s paid for a call the test does not expect
@@ -773,7 +778,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
       const a = t.run([candidate(kind)]); const hung = await t.next('review'); t.later(200);
       const b = t.run([candidate(kind)]); (await t.next('review')).answer(); assert.deepEqual((await b).errors, []);
       const after = JSON.stringify([db.tr, db.ex, db.verdictRows]);
-      const no = verdicts(hung.c, () => ({ uk: false, en: false })); hung.answer(hung.c.stage === 'word_review' ? gemini(no) : openAi(no));
+      const no = verdicts(hung.c, () => ({ uk: false, en: false })); hung.answer(openAi(no));
       await Promise.race([a, (async () => { for (;;) (await t.next('generation')).answer(); })().catch(() => null)]);
       assert.equal(JSON.stringify([db.tr, db.ex, db.verdictRows]), after); assert.equal(paid(t.calls, 'generation'), 0, 'and it generates nothing');
     } finally { t.end(); }

@@ -97,7 +97,8 @@ export function continuationIdentityFor(c: { jobId?: string | null; kind: string
 function verdictRules(kind: string): { policy: string; reviewer: Record<string, unknown> } {
   return kind === 'lexeme'
     ? { policy: `${QUALITY_VERSION}/${REVIEW_POLICY_VERSION}`, reviewer: { kind: 'word',
-        first: (globalThis as any).Deno?.env?.get?.('GEMINI_MODEL') ?? 'gemini-2.5-flash-lite', retry: OPENAI_WORD_MODEL } }
+        first: OPENAI_WORD_MODEL, retry: OPENAI_WORD_MODEL }   // C-1218-08 (a kept verdict of Gemini is no verdict of today's reviewer)
+      }
     : { policy: EXPRESSION_POLICY,
         reviewer: { provider: RISK_REVIEWER.provider, model: RISK_REVIEWER.model, effort: RISK_REVIEWER.effort ?? null } };
 }

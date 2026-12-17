@@ -38,14 +38,14 @@ async function lexin(model: Model, ids = [A]) {
   calls = [];
   net = async (u: any, init: any) => {
     if (String(u).includes('ord.uib.no')) return new Response(JSON.stringify(article));
-    const body = JSON.parse(init.body), openai = String(u).includes('openai');
-    const text = openai ? body.input : body.contents[0].parts[0].text, at = text.indexOf('[{"ref"'), refs = openai ? list(text) : JSON.parse(text.slice(at, text.lastIndexOf(']') + 1));
+    const body = JSON.parse(init.body); assert.ok(String(u).includes('openai'), 'C-1218-08: no Gemini in this worker');
+    const openai = body.text.format.name !== 'word_review';   // translate, not review
+    const text = body.input, at = text.indexOf('[{"ref"'), refs = openai ? list(text) : JSON.parse(text.slice(at, text.lastIndexOf(']') + 1));
     if (openai) translatorPrompt = text;
     calls.push(openai ? 'translate' : 'review');
     const out = openai ? (model.translate ?? ((r) => r.map((x: any) => ({ ref: x.ref, example_translation_ua: 'раптовий рух', example_highlights_nb: ['brå'], example_highlights_uk: ['раптовий'] }))))(refs) : (model.review ?? yes)(refs);
     if (out instanceof Response) return out;
-    return new Response(JSON.stringify(openai ? { status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: out }) }] }] }
-      : { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+    return new Response(JSON.stringify({ status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: out }) }] }] }));
   };
   return (await (await served(new Request('https://x', { method: 'POST', headers: { authorization: 'Bearer k' }, body: JSON.stringify({ lexeme_ids: ids, job_id: JOB }) }))).json());
 }
@@ -75,6 +75,10 @@ test('no verdict (503 of the translator or the reviewer, an empty answer) is rec
     assert.equal(isResidueRetryable(200, [JSON.stringify(r.errors[0])]), true);
     assert.deepEqual((await lexin({})).written_lexeme_ids, [A], 'the next attempt translates it');
   }
+});
+test('C-1218-08: the review of one sentence fails beside others -> its card is open, not refused; the neighbour is written', async () => {
+  fresh(); const r = await lexin({ review: (refs) => JSON.stringify(refs).includes('sving') ? yes(refs) : new Response('busy', { status: 503 }) }, [A, B]);
+  assert.deepEqual([r.written_lexeme_ids, r.errors.map((e: any) => e.lexeme_id), rejected()], [[B], [A], []], JSON.stringify(r)); assert.match(String(r.errors[0].error), /^LEXIN_EXAMPLE_TECHNICAL:/);
 });
 test('a refused card does not hide behind a finished neighbour', async () => {
   fresh(); const r = await lexin({ review: (refs) => refs.map((x) => verdict(x, x.ref === Math.max(...refs.map((y) => y.ref)) && JSON.stringify(x).includes('sving'), 'another sense')) }, [A, B]);

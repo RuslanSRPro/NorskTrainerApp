@@ -21,6 +21,7 @@ import { reviewExpressions, generateExpressions, EXPRESSION_GENERATION_MODEL } f
 // C-1207-08: effort high for the risky expression groups, the time budget of the call, the review continuation
 import type { ReviewBudget } from './expression-ai.ts';
 import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';   // C-1211-01
+import { reviewWords, WORD_REVIEWER } from './word-review.ts';   // C-1218-08
 import { withCallDeadline, requireCallTime, failureDeferral, isBudgetStop, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { leaseStore, withAiLeases, WORK_LEASE_TTL_S, type Lease } from './ai-lease.ts';
 import { expressionReviewRisk, reviewDeferral, deferredDecision, CALL_REVIEW_BUDGET_MS, CONTINUATION_CALL_BUDGET_MS, withRiskWindow, currentRiskWindowMaxMs } from './review-risk.ts';
@@ -48,7 +49,7 @@ import type { ReviewInput, SubArticleUsage } from './pos-sense-guard.ts';
 import { cardTranslationFromBasis, fallbackTranslationBasis, withCardTranslation } from './card-translation-anchor.ts';
 
 async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidence: Record<string, unknown>) => void,
-  rejected?: (ref: number, evidence: Record<string, unknown>) => void, wordProvider: 'gemini' | 'openai' = 'gemini',
+  rejected?: (ref: number, evidence: Record<string, unknown>) => void, wordProvider: 'gemini' | 'openai' = WORD_REVIEWER,
   // C-1207-08: the deadline of the outer call and the parallel limit of the high reviews (expressions only)
   budget: ReviewBudget = {}) {
   const expressions = inputs.filter(x => JSON.parse(x.context).basis === 'expression');
@@ -64,7 +65,7 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   const known = new Map([...(budget.interim ?? [])].filter(([ref, i]) => original.has(ref) &&
     blindInput(original.get(ref)!, i.decision, i.evidence, isWord(ref) ? wordProvider : 'openai') !== null));
   for (const [ref, i] of known) refuse(ref, i.evidence);
-  const results = await Promise.all([wordReview(words.filter(x => !known.has(x.ref)), accepted, refuse, wordProvider, inner),
+  const results = await Promise.all([wordReview(words.filter(x => !known.has(x.ref)), accepted, refuse, inner),
     reviewExpressions(expressions.filter(x => !known.has(x.ref)), accepted, refuse, undefined, inner)]);
   const decisions = new Map<number, string | null>(results.flatMap(x => [...x]));
   for (const [ref, i] of known) decisions.set(ref, i.decision);
@@ -72,13 +73,11 @@ async function reviewAll(inputs: ReviewInput[], accepted?: (ref: number, evidenc
   return decisions;
 }
 
-// the words of one call, with every verdict reported at once (one model call for all of them)
+// the words of one call, every verdict reported the moment it arrives
 async function wordReview(words: ReviewInput[], accepted: ((ref: number, evidence: Record<string, unknown>) => void) | undefined,
-  rejected: ((ref: number, evidence: Record<string, unknown>) => void) | undefined, provider: 'gemini' | 'openai', budget: ReviewBudget) {
-  const evidence = new Map<number, Record<string, unknown>>();
-  const decisions = await reviewGenerated(words, (ref, e) => { evidence.set(ref, e); accepted?.(ref, e); }, (ref, e) => { evidence.set(ref, e); rejected?.(ref, e); }, provider);
-  for (const [ref, e] of evidence) if (decisions.has(ref)) budget.onVerdict?.(ref, decisions.get(ref)!, e);
-  return decisions;
+  rejected: ((ref: number, evidence: Record<string, unknown>) => void) | undefined, budget: ReviewBudget) {
+  // C-1218-08: one reviewer for every word (word-review.ts)
+  return await reviewWords(words, accepted, rejected, budget.onVerdict);
 }
 
 // C-1216-03 (R-EN): a Ukrainian refused together with a Lexin English of another sense gets ONE review without that English
@@ -101,7 +100,7 @@ async function reviewWithoutEnglish(inputs: ReviewInput[], decisions: Map<number
       for (const x of group) decisions.set(x.ref, failureDeferral(e, `review without the English failed: ${safeStringify(e).slice(0, 200)}`)); }
   };
   await Promise.all([
-    part(blind.filter((x) => !isExpression(x)), (g) => wordReview(g, take(true, accepted), take(false, rejected), 'openai', own)),
+    part(blind.filter((x) => !isExpression(x)), (g) => wordReview(g, take(true, accepted), take(false, rejected), own)),
     part(blind.filter(isExpression), (g) => reviewExpressions(g, take(true, accepted), take(false, rejected), undefined, own))]);
 }
 
@@ -216,7 +215,7 @@ function withRepairTrace(review: any, trace: Record<string, unknown> | undefined
   return { ...review, highlight_review: { ...review.highlight_review, repair: trace } };
 }
 import { norwegianExample, translatedNorwegianExample, createAiExampleBinding } from '../_shared/example-evidence.ts';
-import { QUALITY_VERSION, REVIEW_POLICY_VERSION, loadSelectedContext, reviewGenerated, buildEnrichmentEvidence,
+import { QUALITY_VERSION, REVIEW_POLICY_VERSION, loadSelectedContext, buildEnrichmentEvidence,
   noArticleBlocker, noArticleContext, isNoArticleContext, selectedArticle,
   ARTICLE_WITHOUT_EXPLANATION, answerSenseRefs, twoTranslationsAllowed, secondTranslationPossible,
   blockingUndecidedLabels, previousMainSenseSkip, senseDiagnosticLine, normalizeSenseAnswer, singleAddressedExplanation, basisSenses,
@@ -3629,7 +3628,7 @@ export async function reviewGeneratedChunk(chunk: Array<GenerationItem & { candi
           ? { gender_alternatives: genderAlternativeLabels(p.candidate.genderRule) } : {}) }]),
       (ref, evidence) => { chunk[ref].candidate.qualityReview = evidence; },
       (ref, evidence) => { chunk[ref].candidate.qualityDiagnostic = evidence; },
-      attempt > 0 ? 'openai' : 'gemini', { deadlineAt, onVerdict: saver.onVerdict, interim: interimOf(kept) }).finally(saver.done);
+      WORD_REVIEWER, { deadlineAt, onVerdict: saver.onVerdict, interim: interimOf(kept) }).finally(saver.done);
   } catch (e) { throwIfSourceDeferred();
     // C-1215-02: a failed review call is a deferral with its proposal kept, not a refusal of the proposal (the text
     // «Error: AI_POS_SENSE_REVIEW_HTTP_503» was final for the item: not retried, no translation)
@@ -3952,7 +3951,7 @@ export async function reviewExistingTranslations(
         [{ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
         context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer }]),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
-      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, 'gemini',
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, WORD_REVIEWER,
       { deadlineAt: ctx.deadlineAt, onVerdict: saverG7.onVerdict, interim: interimOf(g7Kept) }).finally(saverG7.done);
     for (const [ref, k] of g7Kept) if (k.row.status === 'reviewed') {
       decisions.set(ref, null);
@@ -4023,7 +4022,7 @@ export async function reviewExistingTranslations(
         const second = await reviewAll(toReview.map(({ x }, i) => ({ ref: i, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
             context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
           (i, evidence) => { toReview[i].x.p.candidate.qualityReview = evidence; },
-          (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt,
+          (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, WORD_REVIEWER, { deadlineAt: ctx.deadlineAt,
             onVerdict: (i, d, e, provisional) => saverG7.onVerdict(toReview[i].ref, d, e, provisional),
             interim: new Map(toReview.flatMap(({ ref }, i) => g7Kept.get(ref)?.interim ? [[i, g7Kept.get(ref)!.interim!] as const] : [])) }).finally(saverG7.done);
         protocolErrorWaits(second);
@@ -4451,7 +4450,7 @@ async function anchorExampleToCardTranslation(
         kept.get(ref)?.row.status === 'reviewed' ? [] : [{ ref, lemma: x.p.candidate.lemma, pos: x.p.candidate.pos,
         context: x.p.candidate.selectedContext!, missing: ['example'], answer: x.answer }]),
       (ref, evidence) => { eligible[ref].p.candidate.qualityReview = evidence; },
-      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, 'gemini',
+      (ref, evidence) => { eligible[ref].p.candidate.qualityDiagnostic = evidence; }, WORD_REVIEWER,
       { ...(ctx ? { deadlineAt: ctx.deadlineAt } : {}), onVerdict: saver?.onVerdict, interim: interimOf(kept) }).finally(() => saver?.done());
   } catch (e) { throwIfSourceDeferred();
     // C-1215-02: a failed review call is no verdict about any of these examples: they wait for the next attempt and the

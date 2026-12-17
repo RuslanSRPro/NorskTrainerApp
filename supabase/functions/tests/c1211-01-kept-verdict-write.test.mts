@@ -146,14 +146,14 @@ async function g7Call(db: ReturnType<typeof store>, publish: (args: any) => { da
   model = async (body) => {
     calls++;
     if (rejectExample && String(body.input).includes(EX_NB)) return answer([verdict(false)]);
-    if (kind === 'lexeme') return new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify([
+    if (kind === 'lexeme') return answer([   // C-1218-08: the word review is OpenAI
       { ref: 0, lemma: 'fare', pos: 'verb', translation_supported: !rejected, supported: !rejected,
         example_supported: true, language_pair_supported: true, uk_well_formed: true, uk_scope_supported: true,
         en_scope_supported: true, same_selected_sense: true, target_realized: true, form_supported: true,
         highlights_supported: true, highlights_nb: true, highlights_uk: true,
         reason: rejected ? 'wrong meaning' : '', translation_reason: rejected ? 'wrong meaning' : '',
         translation_pairs: [{ ...yes, sense_ref:senses?.[0]?.sense_id ?? '', uk_supported: !rejected, en_supported: !rejected }] }
-    ]) }] } }] }));
+    ]);
     return answer([{ ...verdict(true), translation_pairs:[{...yes,sense_ref:senses?.[0]?.ref ?? ""}], ...(rejected ? { meaning_uk: false, meaning_en: false,
       translation_pairs: [{ ...yes, uk_supported: false, en_supported: false }], reason: 'wrong meaning' } : {}) }]);
   };
