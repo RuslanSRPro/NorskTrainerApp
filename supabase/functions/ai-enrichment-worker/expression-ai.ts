@@ -1,13 +1,13 @@
 import { exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { highlightReview } from '../_shared/example-highlights.ts';
-import { CONTENT_RULES_VERSION, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, EXAMPLE_WORDING_NOTE, GENERATE_WORDING_RULE,   // C-1218-02
+import { CONTENT_RULES_VERSION, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, GENERATE_WORDING_RULE,   // C-1218-02
   expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { parseAnswerJson } from './stress-marks.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
-import { QUALITY_VERSION, sourceSenseError, listedDetail, wordingOf, type ReviewInput } from './pos-sense-guard.ts';
+import { QUALITY_VERSION, sourceSenseError, listedDetail, wordingOf, questionNotes, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
@@ -177,7 +177,7 @@ kept mark never exempts a requested translation.
 Use ONLY the expression's own supplied definitions, usage labels and source examples.
 ${TRANSLATION_QUALITY_RULE}
 ${EXPRESSION_SCOPE_RULE}
-${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${eligible.some((x: any) => x.example_wording) ? EXAMPLE_WORDING_NOTE : ''}
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${questionNotes(eligible)}
 ${TRANSLATION_PAIRS_RULE}
 ${RETAINED_ENGLISH_RULE}
 Check Ukrainian and English meanings SEPARATELY, natural Ukrainian (reject literal calques),

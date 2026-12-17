@@ -5,7 +5,7 @@ import { groupRanks, hasRankTies } from './ranks.ts';
 // C-1206-06: complete reads
 import { readAllIn } from '../_shared/paged-read.ts';
 // C-1216-18: the version of the order decision, shared with the Lexin refresh that keeps it
-import { REORDER_RUN_ID } from '../_shared/lexin-order.ts';
+import { REORDER_RUN_ID, fittingFirst } from '../_shared/lexin-order.ts';
 
 const WORKER_NAME = 'translation-aspect-reorder-worker';
 const RUN_ID = REORDER_RUN_ID;
@@ -53,11 +53,14 @@ type GroupInfo = {
   group: TranslationRow[];
   lemma: string;
   pos: string | null;
+  // C-1218-03: what the Lexin entry of the group says about its meaning (explanations nb / uk, examples)
+  entry?: { explanation_nb: string[]; explanation_uk: string[]; examples_nb: string[] };
 };
 
 type BatchDecision = {
   ref: number;
   ordered_variants: string[];
+  other_sense: string[];
   is_synonym_cluster: boolean;
   reasoning: string;
 };
@@ -220,6 +223,8 @@ serve(async (req) => {
 
       groupInfos.push({ key, group, lemma: meta.lemma, pos: meta.pos });
     }
+    try { await attachEntryMeaning(supabase, groupInfos); }
+    catch (e) { return jsonResponse({ ok: false, error: `entry meaning read failed (temporarily unavailable): ${safeErrorStringify(e)}` }, 500); }
   }
 
   // ФИКС (20.08.2026): группы отправляются в Gemini ПАЧКАМИ по BATCH_SIZE,
@@ -255,7 +260,13 @@ serve(async (req) => {
       }
 
       const { key, group } = info;
-      if (decision.is_synonym_cluster) {
+      // C-1218-03: the variants of another meaning go last, whatever the group is
+      const current = group.slice().sort((a, b) => a.translation_rank - b.translation_rank || a.id.localeCompare(b.id)).map((r) => r.translation);
+      const base = decision.is_synonym_cluster ? current : decision.ordered_variants;
+      const placed = info.entry?.explanation_nb.length ? fittingFirst(base, decision.other_sense) : base;
+      if (placed !== base) decision.reasoning += ` [other meaning than the entry explains, placed last: ${decision.other_sense.join(', ')}]`;
+      decision.ordered_variants = placed;
+      if (decision.is_synonym_cluster && placed === base) {
         leftAsIs++;
         results.push({ key, lemma: info.lemma, action: 'left_as_is', reason: decision.reasoning });
 
@@ -353,6 +364,29 @@ async function loadCompleteGroups(supabase: any, candidates: TranslationRow[]): 
   return [...byId.values()];
 }
 
+// C-1218-03: the explanation and the sentences of the Lexin entry the variants come from
+async function attachEntryMeaning(supabase: any, infos: GroupInfo[]): Promise<void> {
+  for (const column of ['lexeme_id', 'expression_id'] as const) {
+    const ids = [...new Set(infos.map((i) => i.group[0][column]).filter((x): x is string => Boolean(x)))];
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const [defs, uk, ex] = await Promise.all([
+        supabase.from('entity_definitions').select('lexeme_id, expression_id, source_entry_id, definition').in(column, chunk).eq('source', 'lexin').eq('language_code', 'nb').limit(1000),
+        supabase.from('entity_translations').select('lexeme_id, expression_id, source_entry_id, translation').in(column, chunk).eq('source', 'lexin').eq('translation_type', 'definition').eq('language_code', 'uk').limit(1000),
+        supabase.from('entity_examples').select('id, lexeme_id, expression_id, source_entry_id, example_text').in(column, chunk).eq('source', 'lexin').eq('language_code', 'nb').order('id').limit(1000),
+      ]);
+      for (const r of [defs, uk, ex]) if (r.error) throw new Error(r.error.message);
+      for (const info of infos) {
+        const g = info.group[0];
+        if (!g[column]) continue;
+        const of = (rows: any[], field: string, max: number) => (rows ?? []).filter((r) => r[column] === g[column] &&
+          String(r.source_entry_id) === String(g.source_entry_id)).map((r) => String(r[field] ?? '').trim()).filter(Boolean).slice(0, max);
+        info.entry = { explanation_nb: of(defs.data, 'definition', 3), explanation_uk: of(uk.data, 'translation', 3), examples_nb: of(ex.data, 'example_text', 6) };
+      }
+    }
+  }
+}
+
 async function callAiReorderBatch(
   apiKey: string,
   model: string,
@@ -367,6 +401,8 @@ async function callAiReorderBatch(
       .slice()
       .sort((a, b) => a.translation_rank - b.translation_rank)
       .map((r) => r.translation),
+    // which of the meanings of the explanation the group is (Lexin separates them by «;»)
+    ...(info.entry?.explanation_nb.length ? { entry: info.entry, sense_no: info.group[0].sense_rank ?? 1 } : {}),
   }));
 
   const inputJson = JSON.stringify(items, null, 2);
@@ -400,13 +436,19 @@ ordered_variants ЦІЄЇ групи — головне, розглянь всі
 слова і НЕ підставляй типовіший переклад замість наданих варіантів, і НЕ переноси
 слова з ОДНІЄЇ групи в ІНШУ.
 
+ЗНАЧЕННЯ (тільки для груп із полем "entry"): entry.explanation_nb — пояснення саме цієї статті словника, з якої взято варіанти
+(кілька значень у ньому можуть бути розділені «;»), entry.explanation_uk — його переклад, entry.examples_nb — приклади статті.
+Поверни у "other_sense" ті варіанти, які НЕ передають ЖОДНОГО значення з пояснення (називають іншу дію, предмет чи ознаку).
+Синонім, вужче або рідше слово, інший вид чи стиль — НЕ інше значення. Не вирішуй, який варіант кращий або поширеніший.
+Якщо сумніваєшся або поля "entry" немає — порожній масив.
+
 Групи (масив JSON):
 ${inputJson}
 
 Відповідай ЛИШЕ у форматі JSON-масиву, по одному об'єкту на кожну вхідну групу, без
 жодного іншого тексту:
 [
-  {"ref": <той самий ref>, "ordered_variants": ["...", "..."], "is_synonym_cluster": false, "reasoning": "коротке пояснення"}
+  {"ref": <той самий ref>, "ordered_variants": ["...", "..."], "is_synonym_cluster": false, "other_sense": [], "reasoning": "коротке пояснення"}
 ]`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
@@ -523,6 +565,7 @@ ${inputJson}
     byRef.set(entry.ref, {
       ref: entry.ref,
       ordered_variants: finalOrderedVariants,
+      other_sense: (Array.isArray(entry.other_sense) ? entry.other_sense : []).map(String).filter((v: string) => inputVariants.some((x) => normalizeReorderText(x) === normalizeReorderText(v))),
       is_synonym_cluster: Boolean(entry.is_synonym_cluster),
       reasoning: String(entry.reasoning ?? '') + (droppedWords.length > 0
         ? ` [Примітка: AI виключив зі зіставлення видової пари: ${droppedWords.join(', ')} — залишено в кінці списку без зміни.]`

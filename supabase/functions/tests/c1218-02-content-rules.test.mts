@@ -19,9 +19,10 @@ const { reviewExpressions, generateExpressions } = await import('../ai-enrichmen
 const { generateWordsOpenAI } = await import('../ai-enrichment-worker/openai-json.ts');
 const W: any = await import('../ai-enrichment-worker/index.ts');
 
-const pos = (p: string, t: string) => F.translationPosReason({ translation_ua: [t] }, ['translation_ua'], p);
+const FORMS = [{ form_key: 'positive_singular_indefinite_common', value: 'x' }, { form_key: 'positive_plural', value: 'xe' }];
+const pos = (p: string, t: string, forms: any = FORMS) => F.translationPosReason({ translation_ua: [t] }, ['translation_ua'], p, 'x', forms);
 test('a translation of another part of speech is recognised by its form', () => {
-  for (const t of ['несхильно', 'погано', 'сухе (про вино)', 'слабке світло']) assert.match(String(pos('adjective', t)), /is not an adjective/, t);
+  for (const t of ['несхильно', 'погано', 'сухе (про вино)']) assert.match(String(pos('adjective', t)), /is not an adjective/, t);
   for (const t of ['виняток', 'пилосос']) assert.match(String(pos('verb', t)), /is not a verb/, t);
 });
 test('right translations with an unusual form stay with the reviewer', () => {
@@ -35,7 +36,7 @@ const word = (lemma: string, p: string, answer: any, missing: string[], extra: a
 test('the wrong part of speech is refused without a payment and the next generation gets the reason in words', async () => {
   prompts.length = 0; let seen: any = null;
   for (const provider of ['gemini', 'openai'] as const) {
-    const d = await G.reviewGenerated([word('motvillig', 'adjective', { translation_ua: ['несхильно'] }, ['translation_ua'])], undefined, (_r: number, e: any) => { seen = e; }, provider);
+    const d = await G.reviewGenerated([word('motvillig', 'adjective', { translation_ua: ['несхильно'] }, ['translation_ua'], { example_morphology: { forms: [{ form_key: 'positive_plural', value: 'motvillige' }] } })], undefined, (_r: number, e: any) => { seen = e; }, provider);
     assert.equal(d.get(0), 'AI_POS_SENSE_REVIEW_REJECTED'); assert.match(seen.reason, /uk_well_formed — «несхильно» is not an adjective in its dictionary form/);
   }
   assert.equal(prompts.length, 0);

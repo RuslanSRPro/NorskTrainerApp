@@ -7,7 +7,9 @@
 //              manual) ;  checked - no address, but THIS pair was accepted against THIS card translation and sense;
 //   refused  - THIS pair was refused for THIS card translation (it stays a good example elsewhere);
 //   other    - another sense is established;  unknown - nothing known yet (a candidate for the review).
-export type ExampleState = { id: string; sense_class: 'own' | 'checked' | 'refused' | 'other' | 'unknown'; translated: boolean };
+import { lexinOwnPair, pairAccepted } from '../_shared/lexin-example-order.ts';
+import { CONTENT_RULES_VERSION } from './translation-review-policy.ts';
+export type ExampleState = { basis_value?: string | null; basis_sense_ref?: string | null; id: string; sense_class: 'own' | 'checked' | 'refused' | 'other' | 'unknown'; translated: boolean };
 export type ExampleRow = { id: string; source: string | null; example_text: string | null; translation_uk: string | null;
   enrichment_evidence?: any; updated_at?: string | null };
 export type ExampleNeed = { usable: boolean; authoritative: boolean; waitForLexinTranslation: boolean;
@@ -23,7 +25,12 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   const fits = (r: ExampleRow) => cls(r) === 'own' || cls(r) === 'checked';
   // in the audit an earlier AI example does not count as present (it is reviewed again with the translation - G7 /
   // C-1123-35); a dictionary example of the card's sense counts
-  const usable = rows.some((r) => (!opts.revalidateAi || !ai(r)) && !opts.stale(r) && opts.translated(r) && fits(r));
+  // C-1218-03 (D123): Lexin's own pair of an expression counts after its check against the card's translation; the pairs of words
+  // are judged by lexin-example-translation-worker. A card without a translation has nothing to compare with.
+  const unchecked = (r: ExampleRow) => { const s = byId.get(String(r.id)), v = String(s?.basis_value ?? '').trim();
+    return !opts.cardIsWord && String(r.source) === 'lexin' && cls(r) === 'own' && lexinOwnPair(r) && !!v &&
+      !pairAccepted(r, { uk: v, senseRef: s?.basis_sense_ref ?? null }, CONTENT_RULES_VERSION); };
+  const usable = rows.some((r) => !unchecked(r) && (!opts.revalidateAi || !ai(r)) && !opts.stale(r) && opts.translated(r) && fits(r));
   const authoritative = rows.some((r) => !ai(r) && opts.norwegian(r) && fits(r));
   // a Lexin sentence of the card's own sense without its Ukrainian sentence: step 12 (lexin-example-translation-worker,
   // words only) translates exactly that sentence - no AI example is made instead (Lexin first, 13.11)
@@ -32,8 +39,8 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   // C-1217-12: only a decision about the whole card, and of this job: an old refusal says nothing in a new analysis
   const refused = (r: ExampleRow) => r.enrichment_evidence?.ai_translation_rejected?.card_refused === true &&
     (!opts.jobId || r.enrichment_evidence.ai_translation_rejected.job_id === opts.jobId);
-  const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !own.some(refused);
-  const candidates = rows.filter((r) => !ai(r) && cls(r) === 'unknown' && opts.translated(r))
+  const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !rows.some((r) => String(r.source) === 'lexin' && refused(r));
+  const candidates = rows.filter((r) => !ai(r) && (cls(r) === 'unknown' || unchecked(r)) && opts.translated(r))
     .sort((a, b) => Number(String(b.source) === 'lexin') - Number(String(a.source) === 'lexin') ||
       String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || String(a.id).localeCompare(String(b.id)))
     .slice(0, EXAMPLE_CANDIDATES_MAX)

@@ -34,7 +34,7 @@ limitation. "" when there is none. Check it against the explanation word by word
 expected_equivalents: they may add something too. Length, wordiness and repeating the explanation are not added content.`;
 // C-1218-02 (audit C1218_01, 17.12.2026): what the instructions did not say. One text for the generators and the reviewers, no
 // cards of the audit in it.
-export const CONTENT_RULES_VERSION = 'C-1218-02';
+export const CONTENT_RULES_VERSION = 'C-1218-03';
 // the explanation «la (x, y) ...» was rendered as something the unit does itself, and a word of the explanation with two
 // meanings was taken in the meaning its neighbours exclude; the reviewer expected the same wrong equivalent
 export const EXPLANATION_READING_RULE = `READING THE EXPLANATION: first establish from it WHO acts and ON WHAT.
@@ -49,7 +49,8 @@ the FIRST translation), with the same roles (who acts, on what) as the explanati
 it is a correct sentence and also when it comes from the same article.
 The Ukrainian sentence is checked word by word against the Norwegian one, not only at the highlighted word: every content word
 keeps the meaning it has in THIS sentence. A Ukrainian word that names another thing than the Norwegian word does here is an
-error of the example translation, also when the studied word itself is right. Natural changes of grammar and word order are fine.
+error of the example translation, also when the studied word itself is right; so is a degree, cause, person or fact that the Norwegian
+sentence does not state. Natural changes of grammar and word order are fine.
 `;
 export const GENERATE_WORDING_RULE = `ONE WORDING: write the Ukrainian example sentence first in natural language, then look at the word
 that renders the unit in it. If that word differs from your translation_ua and is itself a short dictionary equivalent of the
@@ -60,6 +61,15 @@ than the card translation. The difference alone is NOT an error: synonyms, collo
 Norwegian explanation: (1) both words name the selected sense - accept; (2) one of them names something else (another sound, act,
 thing or sense) - that part is wrong: the translation, or the example; (3) the card translation only retells the explanation and
 the word of the example is the short equivalent - the translation is retold (refusal_kind "retold"), name that word as expected.
+`;
+// C-1218-03: what the form alone does not prove is asked, not refused
+export const PART_OF_SPEECH_NOTE = `PART OF SPEECH: an input with part_of_speech_question has a translation whose form does not show the part of
+speech of the card. The form alone is NOT an error: a phrase («без грошей»), a predicative word or an indeclinable one can be the natural
+equivalent. Decide whether it can stand where the Norwegian word stands; if it names a thing, an action or a manner instead, uk_well_formed is false.
+`;
+export const WIDE_HIGHLIGHT_NOTE = `WIDE HIGHLIGHT: highlight_question lists fragments that hold more words than the target. Extra words are fine only when
+they belong to the form of the target (auxiliary, reflexive, particle, infinitive mark) or both languages can express it only together. An object,
+subject or adverb inside the fragment is a wrong highlight: the highlight verdict is false, the sentence itself is judged separately.
 `;
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.

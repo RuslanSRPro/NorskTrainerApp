@@ -5,7 +5,7 @@ import { latestExpressionCheck } from './expression-source-check.ts';
 import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview, highlightScopeEvidence } from './example-target.ts';
 // C-1207-06 (A): a write uses only the translation pairs the review accepted
-import { acceptedTranslations, SHORT_EQUIVALENT_RULE, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, GENERATE_WORDING_RULE } from './translation-review-policy.ts';
+import { CONTENT_RULES_VERSION, acceptedTranslations, SHORT_EQUIVALENT_RULE, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, GENERATE_WORDING_RULE } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
 import { naobArticlePage, naobSearchPage, lexinAnswer, lexinValue } from './source-page-recognition.ts';   // C-1207-19 stage B fix
@@ -4407,7 +4407,8 @@ async function anchorExampleToCardTranslation(
       c.keptTranslation = { uk: [t.uk], en: t.en ? [t.en] : [], senseRefs: t.senseRef ? [t.senseRef] : [] };
       c.selectedContext = withKeptSense(c.selectedContext, [t.uk], t.en ? [t.en] : []);
       // in the audit the old AI example does not count as present; it is reviewed with the card's translation first
-      const oldExample = c.revalidateAi ? await existingAiExample(supabase, c) : null;
+      // C-1218-03 (D123): a dictionary pair is judged before an AI example
+      const oldExample = c.revalidateAi && !c.exampleCandidates?.length ? await existingAiExample(supabase, c) : null;
       if (oldExample) {
         const { stored, ...pair } = oldExample;
         eligible.push({ p, oldExample, answer: withCardTranslation({ lemma: c.lemma, kept_example: true, ...pair }, p) });
@@ -4586,7 +4587,7 @@ async function checkExampleCandidates(
     }
     if (!isVerdict(reason)) continue;
     const check = cardSenseCheck(reason === null ? 'accepted' : 'refused', basis, cand,
-      { ...(reason ? { reason: String(reason).slice(0, 300) } : {}), review_version: QUALITY_VERSION, card_id: p.candidate.kind === 'expression' ? p.candidate.lexemeId : p.candidate.id });
+      { ...(reason ? { reason: String(reason).slice(0, 300) } : {}), review_version: QUALITY_VERSION, rules: CONTENT_RULES_VERSION, card_id: p.candidate.kind === 'expression' ? p.candidate.lexemeId : p.candidate.id });
     if (p.candidate.reviewDeferred) continue;
     try {
       const { data, error } = await supabase.from('entity_examples')

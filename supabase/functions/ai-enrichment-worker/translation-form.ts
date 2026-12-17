@@ -37,11 +37,27 @@ export function listedEquivalentsReason(answer: any, missing: readonly string[],
 
 // C-1218-02 (audit C1218_01): the part of speech of a Ukrainian translation, where its form alone proves it wrong. Measured on
 // every AI word translation of the database on 17.12.2026: adjective 4 of 200 («несхильно», «погано», «сухе», «слабке світло»),
-// verb 2 («виняток», «пилосос»), no correct one caught. What the form does not prove is left to the reviewer: a genitive or
-// prepositional phrase for an adjective («без грошей», «великої статури»), every noun («мати», «дебати» end like an infinitive).
-const ADJECTIVE_WITHOUT_ENDING = new Set('багато небагато мало чимало кілька декілька досить забагато замало інакше обидва обоє троє двоє'.split(' '));
-const VERB_WITHOUT_INFINITIVE = new Set('слід треба варто можна потрібно необхідно належить годиться доводиться хочеться здається щастить'.split(' '));
-export function translationPosReason(answer: any, missing: readonly string[], pos?: string | null): string | null {
+// verb 2 («виняток», «пилосос»). C-1218-03: the same rule on the 3000 translations of Lexin (independent of the audit) caught right
+// ones too: gratis «безкоштовно», gøy «весело», burde «повинен». Proof is now only: ONE word, and for an adjective a card whose source
+// declines it. A phrase («на підпитку», «поза законом», «слабке світло») and the rest go to the reviewer with a question.
+const ADJECTIVE_WITHOUT_ENDING = new Set('багато небагато мало чимало кілька декілька досить забагато замало інакше обидва обоє троє двоє бордо індиго екстра'.split(' '));
+const VERB_WITHOUT_INFINITIVE = new Set('слід треба варто можна потрібно необхідно належить годиться доводиться хочеться здається щастить повинен мусить може має'.split(' '));
+/** forms: the source forms of the card (context.example_morphology.forms); an adjective without other forms is not judged by code. */
+export function translationPosReason(answer: any, missing: readonly string[], pos?: string | null, lemma?: unknown, forms?: any): string | null {
+  const line = oddForm(answer, missing, pos);
+  if (!line || line.words > 1) return null;
+  if (pos === 'adjective' && !(Array.isArray(forms) && forms.some((f: any) => /^positive_(?:plural|singular_definite)$/.test(String(f?.form_key)) &&
+    String(f?.value ?? '').toLowerCase() !== String(lemma ?? '').toLowerCase()))) return null;
+  return `TRANSLATION_QUALITY_FAILED: uk_well_formed — «${line.value.slice(0, 120)}» is not ${pos === 'adjective'
+    ? 'an adjective in its dictionary form (masculine nominative singular, -ий / -ій)' : 'a verb (its dictionary form is the infinitive, -ти / -тися)'}; ` +
+    `the card is ${pos === 'adjective' ? 'an adjective' : 'a verb'}. Return an equivalent of that part of speech.`;
+}
+/** A translation whose form does not show the part of speech of the card: a question for the reviewer, never a refusal. */
+export const posToCheck = (answer: any, missing: readonly string[], pos?: string | null): { translation: string; card_pos: string } | null => {
+  const line = oddForm(answer, missing, pos);
+  return line ? { translation: line.value, card_pos: String(pos) } : null;
+};
+function oddForm(answer: any, missing: readonly string[], pos?: string | null): { value: string; words: number } | null {
   if (!missing.includes('translation_ua') || !Array.isArray(answer?.translation_ua) || !['adjective', 'verb'].includes(String(pos))) return null;
   for (const value of answer.translation_ua) {
     const w = words(String(value ?? '').replace(/\s*\([^)]*\)/g, '').replace(/[«»"„“”,.;:!?]/g, ' ').replace(/\u0301/g, ''));
@@ -49,9 +65,7 @@ export function translationPosReason(answer: any, missing: readonly string[], po
     const bad = pos === 'adjective'
       ? !ADJECTIVE_WITHOUT_ENDING.has(w[0]) && !w.some((x) => /(?:ий|ій|їй)$/u.test(x)) && /[оеєая]$/u.test(w[0])
       : !w.some((x) => ukInfinitive(x) || VERB_WITHOUT_INFINITIVE.has(x));
-    if (bad) return `TRANSLATION_QUALITY_FAILED: uk_well_formed — «${String(value).slice(0, 120)}» is not ${pos === 'adjective'
-      ? 'an adjective in its dictionary form (masculine nominative singular, -ий / -ій)' : 'a verb (its dictionary form is the infinitive, -ти / -тися)'}; ` +
-      `the card is ${pos === 'adjective' ? 'an adjective' : 'a verb'}. Return an equivalent of that part of speech.`;
+    if (bad) return { value: String(value), words: w.length };
   }
   return null;
 }

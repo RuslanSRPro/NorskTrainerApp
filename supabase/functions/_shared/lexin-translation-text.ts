@@ -69,6 +69,10 @@ export function normalizeTranslationSegment(segment: string): string[] {
 // одного смысла distinct on (source_entry_id) в sync-функции и так
 // выбирает только translation_rank=1 — значит хранить все варианты здесь
 // безопасно, лишнее просто не попадёт в lexemes.translation_ua.
+// C-1218-03: Lexin writes «розбиватися;|руйнуватися;|вибухати» and «припинити;»: a separator left at the edge of ONE variant is no
+// part of the word. Inside a variant («так би мовити; практично, майже») nothing changes; the raw text stays in surface_form / evidence.
+const withoutEdgeSeparators = (v: string): string => v.replace(/^[\s;,|]+|[\s;,|]+$/g, '');
+
 export function cleanTranslationVariants(text: string): string[] {
   const normalized = String(text ?? '')
     .replace(/\u00a0/g, ' ')
@@ -85,10 +89,9 @@ export function cleanTranslationVariants(text: string): string[] {
   const unique: string[] = [];
 
   for (const candidate of candidates) {
-    const cleaned = candidate
+    const cleaned = withoutEdgeSeparators(candidate
       .replace(/\s+/g, ' ')
-      .replace(/\s+([,.;:!?])/g, '$1')
-      .trim();
+      .replace(/\s+([,.;:!?])/g, '$1'));
 
     if (!cleaned) continue;
 
@@ -184,10 +187,9 @@ export function cleanTranslationSenseGroups(text: string): string[][] {
       const unique: string[] = [];
 
       for (const candidate of candidates) {
-        const cleaned = candidate
+        const cleaned = withoutEdgeSeparators(candidate
           .replace(/\s+/g, ' ')
-          .replace(/\s+([,.;:!?])/g, '$1')
-          .trim();
+          .replace(/\s+([,.;:!?])/g, '$1'));
 
         if (!cleaned) continue;
 

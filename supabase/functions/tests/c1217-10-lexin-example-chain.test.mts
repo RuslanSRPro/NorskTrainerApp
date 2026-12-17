@@ -24,8 +24,10 @@ const table = (name: string) => { const f: ((r: any) => boolean)[] = []; let pat
     is: (k: string, v: any) => { f.push((r) => (r[k] ?? null) === v); return q; },
     then: (ok: any) => { const rows = (db[name] ?? []).filter((r) => f.every((x) => x(r))); if (patch) for (const r of rows) Object.assign(r, patch); return Promise.resolve(ok({ data: rows.map((r) => ({ ...r })), error: null })); } };
   return q; };
+let translatorPrompt = '';
+let shownRows: any[] = [], cardUk = 'раптовий';   // what the card shows (C-1218-03)
 let outcomes: any[] = []; let sent: any[] = []; let pageItems: any[] = [];
-const worker = { from: (name: string) => name === 'lexeme_processing_items' ? items() : table(name), rpc: async (name: string, a?: any) => /enrichment/.test(name) ? batchRpc(name, a) : ({ data: name === 'd10_card_translation_basis_v1' ? [A, B].map((lexeme_id) => ({ lexeme_id, language_code: 'uk', value: 'раптовий', source: 'lexin', entry_id: '5' })) : [], error: null }) };
+const worker = { from: (name: string) => name === 'lexeme_processing_items' ? items() : table(name), rpc: async (name: string, a?: any) => /enrichment/.test(name) ? batchRpc(name, a) : ({ data: name === 'd10_card_translation_basis_v1' ? [A, B].map((lexeme_id) => ({ lexeme_id, language_code: 'uk', value: cardUk, source: 'lexin', entry_id: '5' })) : name === 'get_canonical_lexeme_examples_v1' ? shownRows : [], error: null }) };
 const items = () => { const q: any = new Proxy({}, { get: (_o, k) => k === 'then' ? (ok: any) => ok({ data: pageItems, error: null, count: pageItems.length }) : () => q }); return q; };
 const batchRpc = (name: string, a: any) => { if (name === 'd10_record_enrichment_outcome_v1') outcomes.push([a.p_item_id, a.p_status, a.p_outcome_code]);
   return { data: name === 'd10_enrichment_residue_attempts_v1' ? [] : name === 'd10_claim_enrichment_budget_v1' ? a.p_item_ids.map((x: string) => ({ item_id: x, started_at: 't' })) : name === 'd10_enrichment_residue_summary_v1' ? { ok: true, waiting: 0, failed: 0 } : null, error: null }; };
@@ -38,6 +40,7 @@ async function lexin(model: Model, ids = [A]) {
     if (String(u).includes('ord.uib.no')) return new Response(JSON.stringify(article));
     const body = JSON.parse(init.body), openai = String(u).includes('openai');
     const text = openai ? body.input : body.contents[0].parts[0].text, at = text.indexOf('[{"ref"'), refs = openai ? list(text) : JSON.parse(text.slice(at, text.lastIndexOf(']') + 1));
+    if (openai) translatorPrompt = text;
     calls.push(openai ? 'translate' : 'review');
     const out = openai ? (model.translate ?? ((r) => r.map((x: any) => ({ ref: x.ref, example_translation_ua: 'раптовий рух', example_highlights_nb: ['brå'], example_highlights_uk: ['раптовий'] }))))(refs) : (model.review ?? yes)(refs);
     if (out instanceof Response) return out;
@@ -172,3 +175,53 @@ for (const [name, result] of [['an SQL error', { data: null, error: { message: '
     assert.deepEqual(await nextCalls(), LEXIN);
   });
 }
+
+// ---- C-1218-03 (D123): what the card shows is checked too; another Lexin sentence, then the AI example
+const { pairAccepted, lexinSentenceOrder } = await import('../_shared/lexin-example-order.ts');
+const { CONTENT_RULES_VERSION: RULES, EXAMPLE_SENTENCE_RULE } = await import('../ai-enrichment-worker/translation-review-policy.ts');
+const place = (e: any, sub: number) => { e.enrichment_evidence.source = { example: { index: null, sub_id: sub } }; return e; };
+const withPair = (ids = ['a1']) => { fresh(); db.entity_examples.forEach((e, i) => place(e, 10 + i)); for (const e of db.entity_examples) if (ids.includes(e.id)) e.translation_uk = `переклад Lexin ${e.id}`;
+  shownRows = [{ lexeme_id: A, ...db.entity_examples.find((e) => e.id === ids[0]) }]; };
+const row = (id: string) => db.entity_examples.find((e) => e.id === id)!;
+const judge = (bad: string[]) => (refs: any[]) => refs.map((x) => verdict(x, !bad.some((b) => JSON.stringify(x.answer).includes(b)), 'another sense'));
+test('D123: a right Lexin pair is checked once, kept word for word, and not paid again for the same card', async () => {
+  withPair(); let r = await lexin({}); assert.deepEqual([calls, r.errors, r.kept_lexeme_ids, row('a1').translation_uk], [['review'], [], [A], 'переклад Lexin a1']);
+  const c = row('a1').enrichment_evidence.card_sense_check; assert.deepEqual([c.status, c.card_translation, c.rules, row('a1').enrichment_evidence.ai_translation], ['accepted', 'раптовий', RULES, undefined]);
+  shownRows = [{ lexeme_id: A, ...row('a1') }]; await lexin({}); assert.deepEqual(calls, [], 'same translation, sense, pair, rules');
+  cardUk = 'різкий'; try { await lexin({}); assert.deepEqual(calls, ['review'], 'the card shows another translation'); } finally { cardUk = 'раптовий'; }
+  row('a1').enrichment_evidence.card_sense_check.rules = 'old'; shownRows = [{ lexeme_id: A, ...row('a1') }]; await lexin({}); assert.deepEqual(calls, ['review'], 'other rules');
+});
+test('D123: the pair does not fit -> the next pair of Lexin; the refused row keeps its text and is marked, nothing is translated', async () => {
+  withPair(['a1', 'a3']); const r = await lexin({ review: judge(['Lexin a1']) });
+  assert.deepEqual([r.errors, row('a1').translation_uk, row('a1').enrichment_evidence.card_sense_check.status, row('a3').enrichment_evidence.card_sense_check.status], [[], 'переклад Lexin a1', 'refused', 'accepted'], JSON.stringify(r));
+  assert.equal(row('a2').translation_uk, null, 'a pair of Lexin comes before a sentence the AI must translate');
+});
+test('D123: no pair fits -> a Lexin sentence translated by AI; that refused too -> the card goes to the AI example', async () => {
+  withPair(); let r = await lexin({ review: judge(['Lexin a1']) }); assert.deepEqual([r.errors, r.written_lexeme_ids, row('a2').translation_uk], [[], [A], 'раптовий рух']);
+  assert.ok(translatorPrompt.includes(EXAMPLE_SENTENCE_RULE), 'the translator of a Lexin sentence has the rule its reviewer judges by');
+  withPair(); r = await lexin({ review: no }); assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_REFUSED/); assert.deepEqual([await nextCalls(), row('a1').translation_uk], [AI, 'переклад Lexin a1']);
+  await lexin({}); assert.deepEqual(calls, [], 'not paid twice in one job');
+  const rows = db.entity_examples.filter((e) => e.lexeme_id === A);
+  const need = exampleNeed(rows as any, rows.map((e) => ({ id: e.id, sense_class: e.id === 'a1' ? 'refused' : 'own', translated: !!e.translation_uk })), { revalidateAi: true, stale: () => false, translated: (x) => !!x.translation_uk, norwegian: () => true, cardIsWord: true, jobId: JOB });
+  assert.deepEqual([need.usable, need.waitForLexinTranslation], [false, false], 'the third sentence does not hold the card for ever');
+});
+test('D123: no verdict about the shown pair -> nothing is replaced, marked or translated; the card is tried again', async () => {
+  for (const m of [{ review: () => new Response('busy', { status: 503 }) }, { review: () => [] }] as Model[]) {
+    withPair(); const r = await lexin(m); assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/);
+    assert.deepEqual([row('a1').enrichment_evidence.card_sense_check, row('a2').translation_uk, calls.includes('translate')], [undefined, null, false]); }
+});
+test('D123: a carried AI translation accepted under earlier rules is judged again; refused -> made anew, else the next sentence, and it is not shown', async () => {
+  const carried = async (rules: string | undefined, m: Model) => { fresh(); shownRows = []; await lexin({}); const e = row('a1'); e.enrichment_evidence.ai_translation = { ...e.enrichment_evidence.ai_translation, carried_over_at: 't', job_id: 'old' };
+    e.enrichment_evidence.ai_translation.review.rules = rules; shownRows = [{ lexeme_id: A, ...structuredClone(e) }]; return lexin(m); };
+  await carried(RULES, {}); assert.deepEqual(calls, [], 'the same context and rules: the result is kept');
+  await carried(undefined, {}); assert.deepEqual(calls, ['review']);
+  const r = await carried(undefined, { review: (refs) => refs.map((x) => verdict(x, JSON.stringify(x).includes('slutt'), 'another sense')) });
+  assert.deepEqual([r.errors, row('a1').enrichment_evidence.card_sense_check.status, row('a2').translation_uk], [[], 'refused', 'раптовий рух'], JSON.stringify(r));
+});
+test('D123: the order of Lexin, not the random row id', () => {
+  const e = (id: string, sub: number | null, index: number | null = null, entry = 1) => ({ id, source_entry_id: entry, enrichment_evidence: { source: { example: { sub_id: sub, index } } } });
+  assert.deepEqual([e('a', 178), e('b', 88), e('c', 118), e('d', 1, null, 2), e('0', null)].sort(lexinSentenceOrder).map((x) => x.id), ['b', 'c', 'a', '0', 'd']);
+  assert.deepEqual([e('a', 5, 1), e('b', 9, 0)].sort(lexinSentenceOrder).map((x) => x.id), ['b', 'a'], 'the pair number first');
+  assert.equal(pairAccepted({}, null, RULES), false);
+  shownRows = [];
+});

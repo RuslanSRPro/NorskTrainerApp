@@ -215,6 +215,14 @@ function targetIdentity(context: string): string {
   const s = JSON.parse(context);
   return JSON.stringify(stable({lemma:s.lemma,pos:s.pos,pattern:examplePattern(s.lemma,s.pos==='expression'),morphology:s.example_morphology ?? null}));
 }
+const FORM_WORDS = new Set('å har hadde ha er var være blir ble blitt bli skal skulle vil ville kan kunne må måtte seg meg deg oss dere ikke'.split(' '));
+/** C-1218-03: fragments of a word card with a content word beside the target; the code does not judge them. */
+export function wideHighlights(input: Parameters<typeof exampleTarget>[0]): string[] {
+  if (input.pos === 'expression' || !Array.isArray(input.answer?.example_highlights_nb)) return [];
+  const target = exampleTarget(input), own = new Set([norm(input.lemma), ...((target.morphology as SourceMorphology).forms ?? []).map((f) => norm(f.value))]);
+  return input.answer.example_highlights_nb.map(String).filter((h: string) => { const w = h.match(/[\p{L}\p{M}-]+/gu)?.map(norm) ?? [];
+    return w.some((x) => own.has(x)) && w.some((x) => !own.has(x) && !FORM_WORDS.has(x)); });
+}
 export function exampleTargetEvidence(input: Parameters<typeof exampleTarget>[0]) {
   const t = exampleTarget(input);
   return { version:EXAMPLE_TARGET_VERSION, identity:targetIdentity(input.context),status:t.status,reason:t.reason,

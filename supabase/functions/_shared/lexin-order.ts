@@ -4,8 +4,17 @@
 // a technical failure of the next step - or another answer of the model - changed the main translation of an unchanged card
 // and hid its example.
 
+/** C-1218-03: the variants that name another meaning than the explanation of their own Lexin entry go after the others; the order
+ *  is otherwise kept. A synonym that sounds better moves nothing: the model only says which variants do NOT fit, the code places
+ *  them. Nothing moves when no variant, or every variant, is named. */
+export function fittingFirst(ordered: string[], otherSense: unknown): string[] {
+  const no = new Set((Array.isArray(otherSense) ? otherSense : []).map(norm));
+  const fits = ordered.filter((v) => !no.has(norm(v)));
+  return fits.length === 0 || fits.length === ordered.length ? ordered : [...fits, ...ordered.filter((v) => no.has(norm(v)))];
+}
+
 /** The version of the order decision; a new one (another prompt) asks for every group again, the old order stays until then. */
-export const REORDER_RUN_ID = 'aspect-reorder-v3-2026-12-16';
+export const REORDER_RUN_ID = 'aspect-reorder-v4-2026-12-17';
 
 type Row = Record<string, any>;
 const norm = (v: unknown) => String(v ?? '').toLowerCase().trim();
