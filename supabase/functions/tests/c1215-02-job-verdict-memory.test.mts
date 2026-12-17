@@ -656,3 +656,45 @@ test('D108: which attempt is the last one of the job (3 counted attempts)', asyn
   const B = await import('../job-enrichment-batch-worker/index.ts');
   assert.deepEqual([undefined, 0, 1, 2, 3].map((n) => B.isLastAttempt(n)), [false, false, false, true, true]);
 });
+
+// ---- C-1217-08 / 09 (17.12.2026)
+for (const kind of ['lexeme', 'expression'] as const) {
+  const noVerdict = (c: Call) => c.kind === 'review' ? reply(c, verdicts(c, () => ({})).map((v) => ({ ...v, supported: false, example_supported: false,
+    reason: 'The Norwegian example is missing.', translation_pairs: [] }))) : brain(() => ({}))(c);
+  test(`C-1217-08 ${kind}: an answer that judges no translation replaces nothing: the old one waits (live: rangle)`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], false), before = JSON.stringify(db.tr);
+    const a = await step(db, kind, noVerdict);
+    assert.deepEqual([a.generation, a.writes, JSON.stringify(db.tr) === before, db.log.includes('MARK')], [0, 0, true, false], say(a.calls));
+    assert.ok(aiErrors(a).length === 1 && isResidueRetryable(200, aiErrors(a)), say(a.errors));
+    const b = await step(db, kind, brain(() => ({})));
+    assert.ok(b.translationReviews > 0 && shown(db, 'uk').some((t) => /старий/.test(t)), 'the next attempt gets a real verdict');
+  });
+  test(`C-1217-08 ${kind}: a named fault beside an incomplete list is still a refusal`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], false);
+    const a = await step(db, kind, (c) => c.kind === 'review' && /старий/.test(JSON.stringify(c.refs)) ? reply(c, verdicts(c, () => ({ uk: false })).map((v) => ({ ...v, translation_pairs: [] }))) : brain(() => ({}))(c));
+    assert.ok(a.generation > 0, say(a.calls));
+  });
+  test(`C-1217-09 ${kind}: everything of the card was published in this job -> a repeated call asks the model nothing`, async () => {
+    for (const langs of [['uk', 'en'], ['uk']] as ('uk' | 'en')[][]) {
+      const db = await oldContent(kind, langs, true);
+      const a = await step(db, kind, brain(() => ({})));
+      assert.ok(a.review > 0 && db.ex[0]?.enrichment_evidence?.job_publication, say([a.calls, a.errors]));
+      const before = JSON.stringify([db.tr, db.ex]);
+      const b = await step(db, kind, brain(() => ({ uk: false, en: false, example: false })));
+      assert.deepEqual([b.calls.length, b.errors.length, JSON.stringify([db.tr, db.ex]) === before], [0, 0, true], say([b.calls, b.errors]));
+      db.ex[0].enrichment_evidence.job_publication.job_id = uuid(902);   // a new audit: a deliberate new check
+      for (const t of db.tr) if (t.enrichment_evidence?.job_publication) t.enrichment_evidence.job_publication.job_id = uuid(902);
+      for (const t of db.tr) delete t.enrichment_evidence?.g7_publication;
+      db.verdictRows.length = 0;   // the kept verdicts belong to the job as well
+      const c = await step(db, kind, brain(() => ({})));
+      assert.ok(c.review > 0, 'a new job reviews again');
+    }
+  });
+  test(`C-1217-09 ${kind}: the card shows another translation now -> the example of this job is asked again`, async () => {
+    const db = await oldContent(kind, ['uk', 'en'], true);
+    await step(db, kind, brain(() => ({})));
+    db.ex[0].enrichment_evidence.job_publication.card_translation = 'інший переклад';
+    const b = await step(db, kind, brain(() => ({})));
+    assert.ok(b.calls.length > 0 && b.translationReviews === 0, say(b.calls));
+  });
+}

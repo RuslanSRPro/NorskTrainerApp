@@ -221,6 +221,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
       // attributed to it, so the overall criteria are taken from the first pair); the first pair failed or an
       // incomplete pair list -> the translation is refused.
       const pairs = translationPairsResult(input, raw);
+      const requestedUk = !Array.isArray(input.missing) || input.missing.includes('translation_ua'), requestedEn = !Array.isArray(input.missing) || input.missing.includes('translation_en');
       const pairRefusal = pairsRefusal(pairs);
       const trimmed = pairRefusal === null && pairs.dropped.length > 0 && pairs.first !== null;
       const verdict = trimmed ? { ...raw, uk_scope_supported: pairs.first!.uk_supported, uk_well_formed: pairs.first!.uk_well_formed,
@@ -236,7 +237,9 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
         translation_reason: [verdict.translation_reason, quality.reason, pairRefusal ?? ''].filter(Boolean).join(' '),
         // C-1206-07: the code quality rule result travels with the verdict, so the refusal names it
         translation_quality: pairRefusal ? { ...quality, uk: false, en: false, reason: [quality.reason, pairRefusal].filter(Boolean).join(' ') } : quality,
-        translation_pairs_result: pairs, translation_pairs_trimmed: trimmed };
+        // C-1217-08: named_fault = the reviewer failed the translation itself beside an unreadable pair list
+        translation_pairs_result: { ...pairs, named_fault: !own.uk || !own.en || !own.pair || (requestedUk && (raw.meaning_uk === false || raw.natural_uk === false)) ||
+          (requestedEn && raw.meaning_en === false) }, translation_pairs_trimmed: trimmed };
     });
     const v = matches[0];
     // C-1119-02: the decision itself is expressionReviewDecision (below), so it is tested without the AI call

@@ -2,7 +2,7 @@
 // node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test <this file>
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basisContinuity, retireReasonOf, G7_DOUBLE_REFUSAL } from '../ai-enrichment-worker/retire-policy.ts';
+import { basisContinuity, retireReasonOf, wordSenseMoved, G7_DOUBLE_REFUSAL } from '../ai-enrichment-worker/retire-policy.ts';
 import { currentExpressionEvidence, expressionEvidence, EXPRESSION_SEMANTIC_REVIEW_VERSION } from '../ai-enrichment-worker/expression-quality.ts';
 import { basisReadFromTables } from './helpers/basis-read-from-tables.mts';
 
@@ -35,11 +35,11 @@ test('one article may hold several senses: the number of the article proves no s
   assert.deepEqual(kind(one('9', 'a b'), twice), [true, null, 'ambiguous_candidates']);
 });
 
-const row = (lang: string, translation: string, context: any) => ({ id: `r-${lang}`, language_code: lang, translation, source: 'ai_fallback',
-  translation_type: 'expression_primary', translation_rank: 1, enrichment_evidence: old(context), updated_at: '2026-11-12T20:28:37Z' });
-async function g7(before: any, today: any, model: () => Response) {
+const row = (lang: string, translation: string, context: any, ref?: string) => ({ id: `r-${lang}`, language_code: lang, translation, source: 'ai_fallback',
+  translation_type: 'expression_primary', translation_rank: 1, enrichment_evidence: old(context, ref), updated_at: '2026-11-12T20:28:37Z' });
+async function g7(before: any, today: any, model: () => Response, ref?: string) {
   const writes: string[] = []; let asked = 0;
-  const rows = [row('uk', 'займатися чимось', before), row('en', 'do', before)];
+  const rows = [row('uk', 'займатися чимось', before, ref), row('en', 'do', before, ref)];
   const from: any = (table: string) => { const b: any = { then: (ok: any) => ok({ data: table === 'entity_translations' ? rows : [], error: null }) };
     for (const m of ['select', 'eq', 'in', 'limit', 'order', 'is', 'or']) b[m] = () => b;
     for (const m of ['insert', 'update', 'upsert', 'delete']) b[m] = () => { writes.push(table); return b; }; return b; };
@@ -76,4 +76,34 @@ test('C-1217-06: an accepted translation stays current when the article was only
   assert.equal(currentExpressionEvidence(r, 'e1', today('2026-12-18T08:00:00+00:00')), true);
   assert.equal(currentExpressionEvidence(r, 'e1', today('2026-12-18T08:00:00+00:00', 'noe annet')), false);
   assert.equal(currentExpressionEvidence(r, 'e1', today('2026-12-18T08:00:00+00:00', undefined, 's2')), false);
+});
+
+// C-1217-07 (the user's remark on D116): the selected sense is gone, the article keeps several others
+const stop = () => new Response('stop', { status: 503 });
+test('no address, one explanation then, several today: bound only when its own explanation is the offered sense', async () => {
+  const before = one('9', 'ta seg til');
+  for (const [name, defs] of [['gone', ['gå bort', 'reise']], ['another, not the main one', ['gå bort', 'ta seg til']]] as [string, string[]][]) {
+    const r = await g7(before, many('9', defs), stop);
+    assert.equal(r.asked, 0, `${name}: no paid review binds it to the first sense`);
+    assert.deepEqual([r.c.g7Old?.code, r.c.g7Old?.rows.length, r.c.reviewDeferred, r.errors, r.writes], ['AI_SENSE_REF_UNKNOWN', 2, undefined, [], []], name);
+    assert.match(r.c.g7Old.reason, name === 'gone' ? /^OLD_SENSE_GONE: .*«ta seg til»/ : /^OLD_SENSE_IS_ANOTHER: .*«ta seg til»/);
+    // the new translation is refused as well -> the old one stays, marked
+    assert.equal(retireReasonOf({ ...r.c, basisFacts: {} }, 'AI_POS_SENSE_REVIEW_REJECTED'), G7_DOUBLE_REFUSAL, name);
+  }
+  for (const defs of [['ta seg til', 'reise'], ['ta seg til; gjøre', 'reise']]) {
+    const r = await g7(before, many('9', defs), stop);
+    assert.ok(r.asked > 0 && !r.c.g7Old, `the main sense is its own explanation: ${defs}`);
+  }
+});
+test('an address that is in the article no longer: a new translation, and the old one is marked when it fails', async () => {
+  const r = await g7(many('9', ['a b', 'c d']), { ...many('9', ['x y', 'c d']), senses: many('9', ['x y', 'c d']).senses.map((s, i) => ({ ...s, ref: ['o:new', 'o:1'][i] })) }, stop, 'o:0');
+  assert.deepEqual([r.asked, r.c.g7Old?.code], [0, 'AI_SENSE_REF_UNKNOWN']);
+  assert.match(r.c.g7Old.reason, /^OLD_SENSE_GONE/);
+});
+test('a word: the numbers of its article moved -> not bound to the other sense; a rewording goes to the review', () => {
+  const article = (senses: [string, string][]) => ({ lemma: 'henger', pos: 'noun', definitions: senses.map((s) => s[1]), senses: senses.map(([sense_id, definition]) => ({ sense_id, definition })) });
+  const before = old(article([['1:2', 'krok til klær'], ['1:3', 'tilhenger til bil']]), '1:2');
+  const now = (senses: [string, string][]) => wordSenseMoved(JSON.stringify(article(senses)), before);
+  assert.match(String(now([['1:2', 'tilhenger til bil'], ['1:3', 'krok til klær']])), /^OLD_SENSE_MOVED: .*«krok til klær», today that is sense 1:3, not 1:2$/);
+  for (const same of [[['1:2', 'krok til klær'], ['1:3', 'ny']], [['1:2', 'krok eller stativ til klær']], [['1:2', 'Krok til klær.']]] as [string, string][][]) assert.equal(now(same), null);
 });

@@ -111,7 +111,7 @@ test('kept: a requested kept translation is judged by pairs (no pair list -> ref
   const requested = mk(0, 'fint skal det være', {}, { kept_translation: true });
   await withModel({ verdicts: [verdict(0, 'fint skal det være', [])] }, async () => {
     const d = await reviewExpressions([requested] as any);
-    assert.match(String(d.get(0)), /AI_POS_SENSE_REVIEW_REJECTED|TRANSLATION_PAIRS/);
+    assert.match(String(d.get(0)), /^AI_REVIEW_PROTOCOL_ERROR$/);
   });
   let prompt = '';
   const exampleOnly = mk(0, 'fint skal det være', {}, { kept_translation: true, example_nb: 'De valgte suiten – fint skal det være.',

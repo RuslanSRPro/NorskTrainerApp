@@ -370,6 +370,40 @@ export function basisContinuityOf(candidate: { selectedContext?: string | null; 
   return proven;
 }
 export type BasisLoss = BasisContinuity;
+/** C-1217-07 for a WORD: the senses of its article are named by numbers the dictionary may move. Refused only on proof: the
+ *  explanation the old translation was approved with stands under ANOTHER number today and not under the offered one. A mere
+ *  rewording is left to the review (the explanations of words were rendered differently before: no proof of another sense). */
+export function wordSenseMoved(todayContext: unknown, oldEvidence: unknown): string | null {
+  const ref = oldSenseRefs(oldEvidence)[0];
+  const list = (c: unknown): any[] => { const s = contextObject(c)?.senses; return Array.isArray(s) ? s : []; };
+  const before = list(oldContextOf(oldEvidence)).find((s) => s?.sense_id === ref), senses = list(todayContext);
+  const key = comparableExplanation(before?.definition);
+  if (!ref || !key || !senses.length) return null;
+  const now = senses.filter((s) => comparableExplanation(s?.definition) === key);
+  return now.length && !now.some((s) => s.sense_id === ref)
+    ? `OLD_SENSE_MOVED: the old translation was made for «${String(before.definition).slice(0, 120)}», today that is sense ${now[0].sense_id}, not ${ref}` : null;
+}
+// C-1217-07 (user's remark on D116, 17.12.2026): an old translation is never bound silently to another sense of its article.
+// A translation approved while the article had ONE explanation carries no address; with several senses today the plan offers it as
+// the expected main sense (R8) and only the reviewer stood between it and a replaced meaning (henger: a trailer beside a hanger).
+// Its own explanation decides: found in the sense it is offered for -> reviewed as before; found in another one, or gone -> no
+// review of this translation, a new one is made for today's main sense. Returns the reason in words, null = bound.
+export function senseNotProven(todayContext: unknown, oldEvidence: unknown, continuity: BasisContinuity, offeredRef: string | null | undefined): string | null {
+  const senses = (contextObject(todayContext)?.senses ?? []) as any[];
+  if (!Array.isArray(senses) || senses.length < 2) return null;
+  const own = oldSenseRefs(oldEvidence)[0];
+  if (own && senses.some((s) => s?.ref === own || (Array.isArray(s?.legacy_refs) && s.legacy_refs.includes(own)))) return null;
+  const before = String((continuity.evidence?.old as any)?.explanation ?? ''), now = (continuity.evidence?.today as any)?.explanation;
+  // identity path: NAOB may have reworded the proven node - today's wording of that node is the sense
+  const wanted = continuity.mode !== 'changed' && typeof now === 'string' ? now : before;
+  if (!wanted) return null;   // no explanation to compare (the card had none): the ordinary rules
+  const same = senses.filter((s) => comparableExplanation(s?.definition) === comparableExplanation(wanted));
+  const found = same.length ? same : senses.filter((s) => explanationChange(wanted, [String(s?.definition ?? '')]) !== 'rewritten');
+  if (found.length === 1 && found[0].ref === offeredRef) return null;
+  const q = `«${wanted.length > 120 ? wanted.slice(0, 119) + '…' : wanted}»`;
+  return found.length === 1 ? `OLD_SENSE_IS_ANOTHER: the old translation was made for ${q}, today that is not the main sense of the article`
+    : `OLD_SENSE_GONE: the old translation was made for ${q}; the article has several senses today and none is proven to be this one`;
+}
 /** The first old row whose basis is not proven today (null = none). */
 export function basisLossOf(candidate: { selectedContext?: string | null; g7Old?: unknown; basisFacts?: NaobBasisFacts },
   oldRows?: unknown, facts?: NaobBasisFacts): BasisContinuity | null {

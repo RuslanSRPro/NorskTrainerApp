@@ -18,6 +18,13 @@ export function reviewProtocolError(matches: readonly any[], input: { lemma: str
   if (options.checkPos && v?.pos !== input.pos) {
     return `verdict_pos_mismatch: expected "${String(input.pos ?? '')}", the verdict names "${String(v?.pos ?? '')}"`;
   }
+  // C-1217-08 (rangle, 17.12.2026: «дзвеніти» refused with «The Norwegian example is missing» - no example was asked - and no pair
+  // judged; a worse word replaced it): the pair list decides the translations. A list that does not judge the asked pairs, with no
+  // failed criterion named beside it, says nothing about the translation.
+  const pairs = v?.translation_pairs_result;
+  if (pairs?.error && pairs.named_fault !== true) {
+    return `verdict_pairs_incomplete: ${pairs.error}`;
+  }
   if (typeof v?.reason !== 'string') return 'verdict_reason_missing: the verdict has no reason field';
   return null;
 }

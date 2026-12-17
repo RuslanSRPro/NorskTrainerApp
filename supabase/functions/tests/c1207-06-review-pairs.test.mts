@@ -95,7 +95,7 @@ test('A: overall flags positive but no pair list / a wrong sense / a missing pai
     let rejected: any = null;
     await withResponse(verdict(pairs), async () => {
       const d = await reviewExpressions([input], undefined, (_r, e) => { rejected = e; });
-      assert.equal(d.get(0), 'AI_POS_SENSE_REVIEW_REJECTED');
+      assert.equal(d.get(0), 'AI_REVIEW_PROTOCOL_ERROR');   // C-1217-08: not accepted as before, but no verdict about the translation
     });
     assert.match(rejected.reason, code);
   }
@@ -134,7 +134,7 @@ test('A, words: a second translation that is not the second sense is dropped; th
 test('A, words: no pair list -> refused', async () => {
   await withResponse(wordVerdict(undefined), async () => {
     const d = await reviewGenerated([word]);
-    assert.equal(d.get(0), 'AI_POS_SENSE_REVIEW_REJECTED');
+    assert.equal(d.get(0), 'AI_REVIEW_PROTOCOL_ERROR');   // C-1217-08
   });
 });
 

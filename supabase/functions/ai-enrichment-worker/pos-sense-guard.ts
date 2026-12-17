@@ -1217,7 +1217,8 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
       language_pair_supported: row.language_pair_supported !== false && quality.pair,
       supported: row.supported === true && quality.uk && quality.en && pairRefusal === null,
       reason: [row.reason, quality.reason, pairRefusal ?? ''].filter(Boolean).join(' '),
-      translation_pairs_result: pairs, translation_pairs_trimmed: trimmed };
+      // C-1217-08: named_fault = a criterion of the translation itself failed beside an unreadable pair list
+      translation_pairs_result: { ...pairs, named_fault: !own.uk || !own.en || !own.pair }, translation_pairs_trimmed: trimmed };
   });
   const decisions = reviewDecisions(inputs, verdicts);
   for (const input of inputs) {

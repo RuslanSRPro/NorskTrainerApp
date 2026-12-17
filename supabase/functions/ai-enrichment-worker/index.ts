@@ -177,7 +177,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { aiContextReviewCode } from '../_shared/d10-review-decisions.ts';
 import { withNaobNodeExamples } from './naob-node-examples.ts';   // C-1216-16
-import { retireReasonOf, G7_DOUBLE_REFUSAL, basisContinuityOf, basisFactRequests, basisLossText, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
+import { retireReasonOf, G7_DOUBLE_REFUSAL, basisContinuityOf, basisFactRequests, basisLossText, senseNotProven, wordSenseMoved, type BasisContinuity, type NaobBasisFacts } from './retire-policy.ts';   // C-1201-07, C-1207-11..13
 import { naobIdentityOf } from '../_shared/naob-article-identity.ts';   // C-1207-14
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): Russian Lexin hint for "≈" translations.
 import { cardPosForLexin, lexinNodes, lexinUrl, russianHint, LEXIN_RU_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -2202,6 +2202,27 @@ async function publishedThisJob(supabase: ReturnType<typeof createEnrichmentClie
   }
 }
 
+// C-1217-09 (control run 17.12: foreta seg, spørre ut, spørre seg for): the call was cut at 40 s after everything was published;
+// the next call found the translation of this job and paid a second review of its example. The same proof as for a translation:
+// published in this job, bound to its accepted review, still shown next to the same translation, the basis unchanged.
+async function examplePublishedThisJob(supabase: ReturnType<typeof createEnrichmentClient>, candidate: EntityCandidate,
+  rows: any[], states: any[]): Promise<boolean> {
+  const jobId = candidate.jobId;
+  if (!candidate.revalidateAi || candidate.diagnoseOnly || !jobId) return false;
+  const row = rows.find((x) => x.source === AI_SOURCE && x.enrichment_evidence?.job_publication?.job_id === jobId && translatedNorwegianExample(x) &&
+    ['own', 'checked'].includes(states.find((s) => String(s.id) === String(x.id))?.sense_class) &&
+    (candidate.kind === 'expression' ? currentExpressionEvidence(x, candidate.id) : hasCurrentAiEvidence(x)));
+  if (!row) return false;
+  const mark = row.enrichment_evidence.job_publication;
+  try {
+    const shown = (await currentTranslationBasis(supabase, { ...candidate, basisManifest: [] })).find((t: any) => t?.language_code === 'uk');
+    return !!mark.basis_sha && Array.isArray(mark.basis_missing) && String(shown?.value ?? '').trim() === mark.card_translation &&
+      await basisUnchanged(supabase, { ...candidate, basisManifest: [], basisSha: mark.basis_sha, basisMissing: mark.basis_missing });
+  } catch (e) { throwIfSourceDeferred();
+    throw new Error(deferredDecision('error', `the example of this job could not be verified: ${safeStringify(e).slice(0, 200)}`));
+  }
+}
+
 async function checkCandidateMissing(
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
@@ -2285,14 +2306,15 @@ async function checkCandidateMissing(
   // a Lexin sentence of the card's sense without its Ukrainian sentence is translated by step 12 (no AI example).
   // A catalog entry without a card yet: the earlier rule (any translated example).
   const cardId = candidate.kind === 'expression' ? candidate.lexemeId : candidate.id;
-  let need: ExampleNeed | null = null;
+  let need: ExampleNeed | null = null, states: any[] = [];
   if (cardId) {
-    const { data: states, error: stateError } = await supabase.rpc('d10_card_example_state_v1', { p_lexeme_ids: [cardId] });
+    const { data: stateRows, error: stateError } = await supabase.rpc('d10_card_example_state_v1', { p_lexeme_ids: [cardId] });
     if (stateError) throw new Error(`EXAMPLE_STATE_READ_FAILED: ${stateError.message}`);
-    need = exampleNeed(allExamples as any[], (states ?? []) as any[], { revalidateAi: candidate.revalidateAi === true,
+    states = (stateRows ?? []) as any[];
+    need = exampleNeed(allExamples as any[], states, { revalidateAi: candidate.revalidateAi === true,
       stale: staleAi, translated: translatedNorwegianExample, norwegian: norwegianExample, cardIsWord: candidate.kind === 'lexeme' });
   }
-  const hasUsableExample = need ? (need.usable || need.waitForLexinTranslation) : (allExamples ?? []).some(
+  const hasUsableExample = need ? (need.usable || need.waitForLexinTranslation || await examplePublishedThisJob(supabase, candidate, allExamples, states)) : (allExamples ?? []).some(
     (e: any) => (!candidate.revalidateAi || String(e.source).toLowerCase() !== AI_SOURCE) && !staleAi(e) && translatedNorwegianExample(e),
   );
   const hasAuthoritativeExample = need ? need.authoritative : (allExamples ?? []).some(
@@ -2405,6 +2427,9 @@ async function writeAiResult(
     }
   }
   const publication = jobPublicationOf(candidate);   // C-1215-02: stored with the rows, in their transaction
+  // C-1217-09: the example too, with the translation it was approved for
+  const exampleFor = missing.includes('translation_ua') ? (ai.translation_ua as string[])?.[0] : candidate.keptTranslation?.uk?.[0];
+  const exampleMark = publication && typeof exampleFor === 'string' && exampleFor.trim() ? { ...publication, card_translation: exampleFor.trim() } : null;
   if (candidate.kind === 'expression') {
     // C-1117-29 (agreed 17.11.2026): the translations were kept by the review of old translations (G7) and only the
     // example was asked: the example is published ALONE (d10_publish_expression_example_v1), bound to its review; the
@@ -2417,7 +2442,7 @@ async function writeAiResult(
       const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
         candidate.id, { example_text, translation_uk }), example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) };
       const { error } = await publishExpressionGuarded(supabase, candidate, 'example_v1', null,
-        { example_text, translation_uk, enrichment_evidence });   // C-1207-19
+        withJobPublication({ example_text, translation_uk, enrichment_evidence }, exampleMark));   // C-1207-19
       if (error) throw new Error('EXPRESSION_EXAMPLE_PUBLISH_FAILED: ' + error.message);
       return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
         translations_written:0,example_written:true,translations_kept:true,quality_version:QUALITY_VERSION,
@@ -2439,9 +2464,9 @@ async function writeAiResult(
       const example = missing.includes('example') ? (() => {
         const example_text = String(ai.example_nb ?? '').trim();
         const translation_uk = String(ai.example_translation_ua ?? '').trim();
-        return { example_text, translation_uk, enrichment_evidence: { ...expressionEvidence(candidate.selectedContext!,
+        return withJobPublication({ example_text, translation_uk, enrichment_evidence: { ...expressionEvidence(candidate.selectedContext!,
           candidate.qualityReview, candidate.id, { example_text, translation_uk }),
-          example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
+          example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } }, exampleMark);
       })() : null;
       const { error } = await publishExpressionGuarded(supabase, candidate, 'v5', payload, example);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: ' + error.message);
@@ -2462,9 +2487,9 @@ async function writeAiResult(
       const example = missing.includes('example') ? (() => {
         const example_text = String(ai.example_nb ?? '').trim();
         const translation_uk = String(ai.example_translation_ua ?? '').trim();
-        return { example_text, translation_uk, enrichment_evidence: { ...expressionEvidence(candidate.selectedContext!,
+        return withJobPublication({ example_text, translation_uk, enrichment_evidence: { ...expressionEvidence(candidate.selectedContext!,
           candidate.qualityReview, candidate.id, { example_text, translation_uk }),
-          example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } };
+          example_highlights: reviewedHighlights(candidate.qualityReview, example_text, translation_uk) } }, exampleMark);
       })() : null;
       const { error } = await publishExpressionGuarded(supabase, candidate, 'v4', translations, example);   // C-1207-19
       if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
@@ -2487,7 +2512,7 @@ async function writeAiResult(
     const enrichment_evidence = { ...expressionEvidence(candidate.selectedContext!, candidate.qualityReview,
       candidate.id, {example_text,translation_uk}), example_highlights: reviewedHighlights(candidate.qualityReview,example_text,translation_uk) };
     const { error } = await publishExpressionGuarded(supabase, candidate, 'v2', translations,
-      { example_text, translation_uk, enrichment_evidence });   // C-1207-19
+      withJobPublication({ example_text, translation_uk, enrichment_evidence }, exampleMark));   // C-1207-19
     if (error) throw new Error('EXPRESSION_ATOMIC_PUBLISH_FAILED: '+error.message);
     return {kind:candidate.kind,id:candidate.id,lexeme_id:candidate.lexemeId,lemma:candidate.lemma,
       translations_written:2,example_written:true,quality_version:QUALITY_VERSION,
@@ -2560,12 +2585,12 @@ async function writeAiResult(
   const actions: Record<string, unknown> = {};
   if (translationRowsToWrite.length) actions.translations = { action: 'replace', rows: translationRowsToWrite.map(row => withJobPublication(withSources(row), publication)) };
   if (missing.includes('example') && ai.example_nb && String(ai.example_nb).trim()) {
-    actions.example = { action: 'replace', row: withSources(buildWordExampleRow(candidate, {
+    actions.example = { action: 'replace', row: withJobPublication(withSources(buildWordExampleRow(candidate, {
       exampleNb: String(ai.example_nb),
       exampleTranslationUa: (ai.example_translation_ua as string | null) ?? null,
       writeLexemeId,
       writeExpressionId,
-    })) };
+    })), exampleMark) };
   }
   // D10 27.10.2026 (agreed, a2): in the Audit an AI example is rewritten with its translation. A path that makes no
   // example (no Ordbøkene article, R12 / NAOB-bound) removes the earlier AI example instead, which was made for another
@@ -3640,7 +3665,15 @@ export async function reviewExistingTranslations(
         if (translationFields[0] === 'translation_ua') plan.en = source.kept_english_translation ? [source.kept_english_translation] : [];
         else plan.uk = source.kept_ukrainian_translation ? [source.kept_ukrainian_translation] : [];
       }
-      if (plan.action === 'regenerate') { c.g7Outcome = `regenerated:${plan.reason}`; queueExample(); continue; }
+      if (plan.action === 'regenerate') {
+        c.g7Outcome = `regenerated:${plan.reason}`;
+        // C-1217-07: the sense this translation names is in the article no longer - when the new one is refused too, the old one
+        // stays with the mark of D108 (it stayed as if it were confirmed)
+        if (c.kind === 'expression' && plan.reason === 'expected_sense_missing' && ukRows[0]?.sense && !plan.expected.offered.includes(ukRows[0].sense)) {
+          c.g7Old = g7OldOf(old, `OLD_SENSE_GONE: the sense of the old translation («${ukRows[0].sense}») is not in the article today`, 'AI_SENSE_REF_UNKNOWN');
+        }
+        queueExample(); continue;
+      }
       c.g7Outcome = plan.action === 'reorder' ? 'reordered' : old.rank1Only ? 'kept:rank1_of_unbound_rows' : 'kept';
       // C-1118-03: a card with homograph cards keeps an old AI translation only if it carries its clarification in
       // parentheses (rule: always); otherwise a new translation is made (bok II «бук» -> «бук (дерево)»)
@@ -3720,6 +3753,10 @@ export async function reviewExistingTranslations(
   }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
+    if (c.kind === 'lexeme') {   // C-1217-07
+      const moved = wordSenseMoved(c.selectedContext, oldRowsOf(x)[0]?.evidence);
+      if (moved) g7Remembered.set(ref, { code: 'AI_SENSE_REF_UNKNOWN', evidence: { status: 'rejected', stage: 'code', reason: moved } });
+    }
     if (c.kind !== 'expression' || g7Out.has(ref)) continue;
     const rows = oldRowsOf(x);
     if (factsFailed && basisFactRequests(rows, c.selectedContext).length) {
@@ -3730,7 +3767,14 @@ export async function reviewExistingTranslations(
     }
     c.basisFacts = basisFacts;
     const continuity = basisContinuityOf(c, rows, basisFacts);
-    if (continuity && !continuity.lost) { c.basisContinuity = continuity; continue; }
+    if (continuity && !continuity.lost) {
+      // C-1217-07: refused by code, without a paid review; then as any refused old translation: a new one is made, the old one
+      // stays and is marked (D108) when the new one is refused too
+      const unproven = senseNotProven(c.selectedContext, rows[0]?.evidence, continuity, (x.answer.sense_refs as string[] | undefined)?.[0]);
+      if (unproven) g7Remembered.set(ref, { code: 'AI_SENSE_REF_UNKNOWN', evidence: { status: 'rejected', stage: 'code', reason: unproven } });
+      else c.basisContinuity = continuity;
+      continue;
+    }
     if (!continuity) continue;
     g7Out.add(ref);
     errors.push({ kind: c.kind, id: c.id, lemma: c.lemma, error: basisLossText(continuity.reason, continuity.evidence),
@@ -3738,7 +3782,7 @@ export async function reviewExistingTranslations(
   }
   for (const [ref, x] of eligible.entries()) {
     const c = x.p.candidate;
-    if (g7Out.has(ref) || !continuationEnabled(c, ctx.dryRun)) continue;   // C-1215-02: words too
+    if (g7Out.has(ref) || g7Remembered.has(ref) || !continuationEnabled(c, ctx.dryRun)) continue;   // C-1215-02: words too
     try {
       // the refusal may have been kept after the translation-only second review (C-1117-36: the old example failed)
       const translationOnly = { ...x.answer };
@@ -3774,6 +3818,7 @@ export async function reviewExistingTranslations(
       decisions.set(ref, null);
       eligible[ref].p.candidate.qualityReview = k.row.review_evidence;
     }
+    protocolErrorWaits(decisions);
     for (const [ref, r] of g7Remembered) {
       decisions.set(ref, r.code);
       eligible[ref].p.candidate.qualityDiagnostic = r.evidence as any;
@@ -3831,6 +3876,7 @@ export async function reviewExistingTranslations(
             context: x.p.candidate.selectedContext!, missing: x.reviewed, answer: x.answer })),
           (i, evidence) => { toReview[i].x.p.candidate.qualityReview = evidence; },
           (i, evidence) => { toReview[i].x.p.candidate.qualityDiagnostic = evidence; }, 'gemini', { deadlineAt: ctx.deadlineAt });
+        protocolErrorWaits(second);
         toReview.forEach(({ ref }, i) => decisions.set(ref, second.has(i) ? second.get(i)! : 'AI_POS_SENSE_REVIEW_MISSING'));
         refusePromotionOverConflict(eligible, decisions);   // C-1216-02
       }
@@ -3962,9 +4008,7 @@ export async function reviewExistingTranslations(
         String(decisions.get(ref) ?? 'missing review').slice(0, 160) });
     } else {
       c.g7Outcome = `regenerated:review_rejected:${String(decisions.get(ref) ?? 'rejected').slice(0, 80)}`;
-      c.g7Old = { rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id), language_code: r.language_code, evidence: r.enrichment_evidence ?? {},
-          translation: typeof r.translation === 'string' ? r.translation : undefined, updated_at: r.updated_at ?? null,
-          translation_rank: r.translation_rank ?? null })),
+      c.g7Old = { ...g7OldOf(old, '', ''),
         // C-1216-22: the rule in words of a code check, then the reviewer's reason
         reason: String((c.qualityDiagnostic as any)?.detail ?? (c.qualityDiagnostic as any)?.reason ?? decisions.get(ref) ?? 'rejected').slice(0, 500),
         // C-1216-07: right in meaning, only too long - it stays until a better translation is accepted
@@ -3977,6 +4021,19 @@ export async function reviewExistingTranslations(
     c.qualityDiagnostic = undefined;
   }
 }
+
+// C-1217-08: an unreadable answer about an OLD translation is a technical failure: the item waits for its next attempt and the old
+// translation keeps its status. It went to a new generation, which could replace a confirmed translation because of no verdict.
+function protocolErrorWaits(decisions: Map<number, string | null>): void {
+  for (const [ref, d] of decisions) if (String(d ?? '').startsWith(AI_REVIEW_PROTOCOL_ERROR)) {
+    decisions.set(ref, deferredDecision('error', 'the answer of the reviewer holds no verdict about the old translation'));
+  }
+}
+
+// what a refused old translation leaves for the next generation, the retirement and the mark
+const g7OldOf = (old: { uk: any[]; en: any[] }, reason: string, code: string) => ({ rows: [...old.uk, ...old.en].map((r: any) => ({ id: String(r.id),
+  language_code: r.language_code, evidence: r.enrichment_evidence ?? {}, translation: typeof r.translation === 'string' ? r.translation : undefined,
+  updated_at: r.updated_at ?? null, translation_rank: r.translation_rank ?? null })), reason, code });
 
 // C-1216-02 (R-EN): the promotion of a second sense to the main one needs a confirmed pair (d10_m301_pair checks it at the
 // publication); a Ukrainian accepted next to an English of another sense is not enough - both stored senses stay as they are.
