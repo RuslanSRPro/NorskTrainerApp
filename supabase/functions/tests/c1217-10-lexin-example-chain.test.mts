@@ -150,7 +150,25 @@ test('an old refusal and a new audit -> both sentences are checked again', async
 });
 test('the decision about the card could not be written -> no AI example, another attempt', async () => {
   fresh(); const from = worker.from; worker.from = (name: string) => { const q = from(name); const up = q.update; q.update = (p: any) => p.enrichment_evidence?.ai_translation_rejected?.card_refused
-    ? { eq: () => ({ is: async () => ({ error: { message: 'connection reset' } }) }) } : up(p); return q; };
+    ? { eq: () => ({ is: () => ({ select: async () => ({ data: null, error: { message: 'connection reset' } }) }) }) } : up(p); return q; };
   try { assert.match((await lexin(firstRefused('refused'))).errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/); } finally { worker.from = from; }
   assert.deepEqual(await nextCalls(), LEXIN); assert.match((await lexin({})).errors[0].error, /^LEXIN_EXAMPLE_REFUSED/); assert.deepEqual([calls, await nextCalls()], [[], AI], 'written now, nothing paid again');
 });
+// C-1217-13 (the user's second remark, 17.12): the refusal of a sentence that was not really written is no refusal of the card
+const breakWrite = (hit: (p: any, id: string) => boolean, result: any) => { const from = worker.from; worker.from = (name: string) => { const q = from(name), up = q.update, eq = q.eq; let patch: any = null;
+  q.update = (p: any) => { patch = p; return up(p); };
+  q.eq = (k: string, v: any) => { if (patch && k === 'id' && hit(patch, v)) { const dead: any = new Proxy({}, { get: (_o, m) => m === 'then' ? (ok: any) => ok(result) : () => dead }); return dead; } return eq(k, v); };
+  return q; }; return () => { worker.from = from; }; };
+for (const [name, result] of [['an SQL error', { data: null, error: { message: 'connection reset' } }], ['no error, zero rows changed', { data: [], error: null }]] as const) {
+  test(`both refused, the second refusal is not written (${name}) -> no common mark, no AI example`, async () => {
+    fresh(); const undo = breakWrite((p, id) => id === 'a2' && !!p.enrichment_evidence?.ai_translation_rejected, result);
+    try { assert.match((await lexin(firstRefused('refused'))).errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/); } finally { undo(); }
+    assert.deepEqual([db.entity_examples.some((e) => e.enrichment_evidence.ai_translation_rejected?.card_refused), await nextCalls()], [false, LEXIN]);
+    const r = await lexin(firstRefused('refused')); assert.match(r.errors[0].error, /^LEXIN_EXAMPLE_REFUSED/); assert.deepEqual(await nextCalls(), AI, 'complete now');
+  });
+  test(`the common mark itself is not written (${name}) -> no AI example`, async () => {
+    fresh(); const undo = breakWrite((p) => p.enrichment_evidence?.ai_translation_rejected?.card_refused === true, result);
+    try { assert.match((await lexin(firstRefused('refused'))).errors[0].error, /^LEXIN_EXAMPLE_TECHNICAL/); } finally { undo(); }
+    assert.deepEqual(await nextCalls(), LEXIN);
+  });
+}

@@ -176,6 +176,7 @@ async function handleRequest(request: Request): Promise<Response> {
     // C-1217-10: what happened to each card of the call; a card not named here needed no translation. Was: a refusal, a failed
     // model call and a card that could not be read were all recorded as «not needed».
     const outcome = new Map<string, { result: 'refused' | 'technical'; reason: string }>();
+    const candidatesOf = new Map<string, string[]>();   // C-1217-13: the sentences whose verdicts decide about the card
     const refusedHere = (e: any) => !!jobId && e.enrichment_evidence?.ai_translation_rejected?.job_id === jobId;
     const targets: Target[] = [];
     // R5: carried translations whose review saw exactly today's context (nothing to review again)
@@ -201,10 +202,12 @@ async function handleRequest(request: Request): Promise<Response> {
         !linguisticText(e.translation_uk) && (entryOnly === null || String(e.source_entry_id) === entryOnly) &&
         !otherEntries.get(String(lexeme.id))?.has(String(e.source_entry_id)));
       const order = (e: any) => [Number(e.source_entry_id ?? 0), Number(e.enrichment_evidence?.source?.example?.index ?? 0)];
-      const missing = shownCarried ? [shownCarried] : nb.slice().sort((a: any, b: any) => {
+      const candidates = shownCarried ? [shownCarried] : nb.slice().sort((a: any, b: any) => {
         const [ea, ia] = order(a), [eb, ib] = order(b);
         return ea - eb || ia - ib || String(a.id).localeCompare(String(b.id));
-      }).slice(0, CANDIDATES_PER_CARD).filter((e: any) => !refusedHere(e));   // not paid twice in one job
+      }).slice(0, CANDIDATES_PER_CARD);
+      if (!shownCarried) candidatesOf.set(String(lexeme.id), candidates.map((e: any) => String(e.id)));
+      const missing = candidates.filter((e: any) => shownCarried || !refusedHere(e));   // not paid twice in one job
       if (!missing.length) {
         if (nb.some(refusedHere)) outcome.set(String(lexeme.id), { result: 'refused', reason: 'refused earlier in this job' });
         continue;
@@ -430,10 +433,14 @@ async function handleRequest(request: Request): Promise<Response> {
     // next attempt checks the open sentence. The word step and the batch worker read this mark, never a single refusal.
     for (const [id, o] of outcome) if (o.result === 'refused' && !cardDone.has(id) && jobId) {
       const { data: rows, error } = await supabase.from('entity_examples').select('id, enrichment_evidence').eq('lexeme_id', id).eq('source', 'lexin').eq('language_code', 'nb');
-      const marked = error ? null : (rows ?? []).filter(refusedHere);
-      const writes = await Promise.all((marked ?? []).map((r: any) => supabase.from('entity_examples').update({ enrichment_evidence: { ...r.enrichment_evidence,
-        ai_translation_rejected: { ...r.enrichment_evidence.ai_translation_rejected, card_refused: true } } }).eq('id', r.id).is('translation_uk', null)));
-      if (!marked?.length || writes.some((w: any) => w.error)) outcome.set(id, { result: 'technical', reason: 'the refusal of the card could not be recorded' });
+      // C-1217-13: read back, not assumed - an update can fail or change no row. Every expected sentence must hold its refusal of
+      // this job, and every mark must change exactly its row; otherwise the card gets another attempt and no AI example.
+      const expected = candidatesOf.get(id) ?? [];
+      const marked = error ? [] : (rows ?? []).filter((r: any) => expected.includes(String(r.id)) && refusedHere(r));
+      const complete = expected.length > 0 && marked.length === expected.length;
+      const writes = !complete ? [] : await Promise.all(marked.map((r: any) => supabase.from('entity_examples').update({ enrichment_evidence: { ...r.enrichment_evidence,
+        ai_translation_rejected: { ...r.enrichment_evidence.ai_translation_rejected, card_refused: true } } }).eq('id', r.id).is('translation_uk', null).select('id')));
+      if (!complete || writes.some((w: any) => w.error || w.data?.length !== 1)) outcome.set(id, { result: 'technical', reason: complete ? 'the refusal of the card could not be recorded' : 'not every sentence has its recorded refusal' });
     }
     const plain = (s: string) => s.replace(/[A-Z]{2,}_[A-Z_]+/g, (m) => m.toLowerCase().replace(/_/g, ' '));
     const errors = [...outcome].filter(([id]) => !cardDone.has(id)).map(([id, o]) => ({ lexeme_id: id,
