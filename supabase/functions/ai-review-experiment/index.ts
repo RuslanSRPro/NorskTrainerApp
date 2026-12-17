@@ -10,7 +10,8 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { reviewExpressions, type ReviewRunOptions } from '../ai-enrichment-worker/expression-ai.ts';
 import { leaseStore, withAiLeases } from '../ai-enrichment-worker/ai-lease.ts';
-import { sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
+import { reviewGenerated, sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
+import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';
 import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 
 const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
@@ -21,6 +22,28 @@ const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
   'gemini-3.1-pro': { provider: 'gemini', model: 'gemini-3.1-pro-preview' },
   'gemini-3.7-flash': { provider: 'gemini', model: 'gemini-3.7-flash' },
 };
+// C-1218-06: the review of WORDS (reviewGenerated, the prompt and the code checks of the pipeline) with each of its two reviewers.
+// One call per batch, no retry; the raw answer of the model is returned for the audit.
+const WORD_VARIANTS: Record<string, 'gemini' | 'openai'> = { 'word-gemini': 'gemini', 'word-luna': 'openai' };
+async function runWords(variant: string, cases: any[], batchSize: number, repeat: number): Promise<Response> {
+  const results: any[] = [], calls: any[] = [], order = shuffled(cases, repeat);
+  for (let at = 0; at < order.length; at += batchSize) {
+    const batch = order.slice(at, at + batchSize), usage = newAiUsageScope(), evidence = new Map<number, any>();
+    let raw: unknown = null, error: string | null = null, decisions = new Map<number, string | null>();
+    const note = (ref: number, e: Record<string, unknown>) => { evidence.set(ref, e); };
+    try {
+      decisions = await withAiUsage(usage, () => reviewGenerated(batch.map((c: any, ref: number) => ({ ref, lemma: c.input.lemma, pos: c.input.pos,
+        context: c.input.context, missing: c.input.missing, answer: c.input.answer })), note, note, WORD_VARIANTS[variant], (a) => { raw = a; }));
+    } catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
+    calls.push({ repeat, cases: batch.map((c: any) => c.id), usage: usage.rows, error, raw });
+    batch.forEach((c: any, ref: number) => { const e = evidence.get(ref), d = decisions.get(ref);
+      results.push({ id: c.id, repeat, outcome: error ? 'call_failed' : d === null ? 'accepted' : e?.stage === 'review_protocol' || d === undefined ? 'no_verdict' : 'refused',
+        decision: error ? `CALL_FAILED: ${error}` : d ?? null, stage: e?.stage ?? null, reason: e?.reason ?? null, expected: e?.review_notes?.expected_equivalents ?? null,
+        refusal_kind: e?.review_notes?.refusal_kind ?? null, translation_supported: e?.translation_supported ?? null, example_supported: e?.example_supported ?? null,
+        translation_quality: e?.translation_quality ?? null, highlights: e?.highlight_checks ?? null }); });
+  }
+  return json({ ok: true, variant, batch_size: batchSize, results, calls });
+}
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 
@@ -66,7 +89,8 @@ async function handle(req: Request): Promise<Response> {
   const repeats = Number(body?.repeats ?? 1);
   const batchSize = Number(body?.batch_size ?? 3);
   const firstRepeat = Number(body?.first_repeat ?? 1); // lets one run be split into several calls (the time limit of a call)
-  if (!variant && body?.dry_run !== true) return json({ ok: false, error: 'UNKNOWN_VARIANT', allowed: Object.keys(VARIANTS) }, 400);
+  const words = Object.hasOwn(WORD_VARIANTS, String(body?.variant ?? ''));
+  if (!variant && !words && body?.dry_run !== true) return json({ ok: false, error: 'UNKNOWN_VARIANT', allowed: [...Object.keys(VARIANTS), ...Object.keys(WORD_VARIANTS)] }, 400);
   if (!cases || cases.length < 1 || cases.length > 30 || !Number.isInteger(repeats) || repeats < 1 || repeats > 3 ||
       !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 5 || !Number.isInteger(firstRepeat) || firstRepeat < 1 || firstRepeat > 3) return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
   const edits: Edit[] = Array.isArray(body?.edits) ? body.edits : [];
@@ -86,6 +110,7 @@ async function handle(req: Request): Promise<Response> {
       source_error: sourceSenseError({ ref: 0, lemma: c.input.lemma, pos: c.input.pos ?? 'expression', context: c.input.context,
         missing: c.input.missing, answer: c.input.answer }) })) });
   }
+  if (words) return edits.length || repeats !== 1 ? json({ ok: false, error: 'WORDS_ONE_REPEAT_NO_EDITS' }, 400) : await runWords(String(body.variant), selected, batchSize, firstRepeat);
   const results: any[] = [];
   const calls: any[] = [];
   for (let r = 0; r < repeats; r++) {

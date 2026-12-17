@@ -1009,6 +1009,8 @@ export async function reviewGenerated(inputs: ReviewInput[],
   onRejected?: (ref: number, evidence: Record<string, unknown>) => void,
   // D10 10.11.2026 (agreed): the retry of a word is reviewed by OpenAI (as expressions)
   provider: 'gemini' | 'openai' = 'gemini',
+  // C-1218-06: the raw answer of the model for the review experiment; the pipeline never passes it
+  onRaw?: (answer: unknown) => void,
 ): Promise<Map<number, string | null>> {
   if (!inputs.length) return new Map();
   for (const input of inputs) {
@@ -1175,7 +1177,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
       highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
-      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review', eligible.length);
+      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review', eligible.length, onRaw);
     parsed = result?.items;
   } else {
     requireCallTime(GEMINI_MIN_START_MS, 'word_review');   // C-1217-14
@@ -1203,6 +1205,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
     const usageMeta = { stage: 'word_review', items: eligible.length, provider: 'gemini' as const, model };
     if (!res.ok) { recordAiUsage(usageMeta, aiAt, 'http_error'); throw new Error(`AI_POS_SENSE_REVIEW_HTTP_${res.status}`); }
     const data = await res.json();
+    onRaw?.(data);
     recordAiUsage(usageMeta, aiAt, 'ok', data);
     const candidate = data?.candidates?.[0];
     if (candidate?.finishReason !== 'STOP') {

@@ -33,10 +33,12 @@ export function pairLexinExample(example: any, norwegian: any[], ukrainian: any[
  *  Ukrainian number is beyond the sentences; a number with two different texts is ambiguous. A missing number = no translation. */
 function pairByPlace(example: any, norwegian: any[], ukrainian: any[]): {entry:any;status:string;method?:string} {
   const unique=(rows:any[],key:(e:any)=>string)=>[...new Map(rows.map(e=>[key(e),e])).values()];
-  const own=unique(norwegian.filter(e=>e.id===example.id && linguisticText(e.text)),e=>String(e.sub_id)).sort((a,b)=>a.sub_id-b.sub_id);
+  const own=unique(norwegian.filter(e=>e.id===example.id && linguisticText(e.text)),e=>`${e.sub_id}|${e.text.trim()}`).sort((a,b)=>a.sub_id-b.sub_id);
   const uk=unique(ukrainian.filter(e=>e.id===example.id && linguisticText(e.text)),e=>`${e.index}|${e.text.trim()}`);
   const whole=(v:unknown)=>typeof v==='number' && Number.isInteger(v) && v>=0;
   if(!uk.length) return {entry:null,status:'missing_translation'};
+  // C-1218-06: one place with two different sentences proves no place in this entry (the same sentence twice is one)
+  if(new Set(own.map(e=>e.sub_id)).size!==own.length) return {entry:null,status:'ambiguous_place'};
   if(!own.every((e,i)=>whole(e.sub_id) && (e.index==null || e.index===i)) || !uk.every(e=>whole(e.index) && e.index<own.length))
     return {entry:null,status:'missing_index'};
   const matches=uk.filter(e=>e.index===own.findIndex(x=>x.sub_id===example.sub_id));

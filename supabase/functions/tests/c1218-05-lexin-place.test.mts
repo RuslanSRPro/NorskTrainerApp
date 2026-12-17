@@ -28,6 +28,11 @@ test('nothing is paired when the entry does not prove the places', () => {
   assert.deepEqual(pairs(two, [uk(0, 'а'), uk(0, 'інше', 301)]), ['ambiguous_index', 'missing_translation']);
   assert.deepEqual(pairs(two, []), ['missing_translation', 'missing_translation']); assert.deepEqual(pairs(two, [uk(0, 'а', 300, 2)]), ['missing_translation', 'missing_translation'], 'another entry');
 });
+test('C-1218-06: one place with two different sentences pairs nothing in the entry; the same sentence twice is one', () => {
+  assert.deepEqual(pairs([nb(90, 'Bilen går.'), nb(90, 'Barnet sover.')], [uk(0, 'Дитина спить.')]), ['ambiguous_place', 'ambiguous_place']);
+  assert.deepEqual(pairs([nb(90, 'a'), nb(90, 'b'), nb(120, 'c')], [uk(0, 'а'), uk(1, 'в')]), ['ambiguous_place', 'ambiguous_place', 'ambiguous_place']);
+  assert.deepEqual(pairs([nb(90, 'a'), nb(90, ' a '), nb(120, 'c')], [uk(0, 'а'), uk(1, 'в')]), ['а', 'а', 'в']);
+});
 test('the sentence of Lexin replaces an earlier AI translation of the same sentence, with its proof', () => {
   const n = [nb(111, 'blir det servering i selskapet?', null, 'N-eks')], pair = pairLexinExample(n[0], n, [uk(0, 'чи будуть на вечірці закуски?')]);
   const ev: any = lexinExampleEvidence({ lexemeId: 'L', expressionId: null, lemma: 'servering', pos: 'noun', entryPos: 'noun', url: 'u' }, n[0], pair);

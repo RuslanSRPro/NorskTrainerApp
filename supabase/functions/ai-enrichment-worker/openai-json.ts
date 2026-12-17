@@ -7,13 +7,14 @@ import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: c
 // same model and settings as the expression path (expression-ai.ts). Key from OPENAI_API_KEY.
 export const OPENAI_WORD_MODEL = 'gpt-6-luna';
 
-export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string, items: number | null = null): Promise<any> {
+export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string, items: number | null = null,
+  onRaw?: (answer: unknown) => void): Promise<any> {
   requireCallTime(OPENAI_MIN_START_MS, name);   // C-1217-14
   // C-1207-09: the cost row of this call (stage = the schema name: word_review / word generation)
   const at = Date.now(), meta = { stage: name, items, provider: 'openai' as const, model: OPENAI_WORD_MODEL, effort: 'low' };
   let answer: any = null;
   try {
-    const parsed = await openAiJsonCall(prompt, schema, name, (a) => { answer = a; });
+    const parsed = await openAiJsonCall(prompt, schema, name, (a) => { answer = a; onRaw?.(a); });
     recordAiUsage(meta, at, 'ok', answer);
     return parsed;
   } catch (e) { recordAiUsage(meta, at, answer ? 'error' : failureOutcome(e), answer); throw e; }
