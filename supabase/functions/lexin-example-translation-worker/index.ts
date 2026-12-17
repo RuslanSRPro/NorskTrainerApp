@@ -34,6 +34,7 @@ import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
 import { attachExampleSourceContext } from '../ai-enrichment-worker/example-source-context.ts';
 // C-1123-47: one review version for the worker and the carry-over in lexin-enrichment-worker; re-check of old translations
+import { tidyHighlightAnswer } from '../ai-enrichment-worker/highlight-repair.ts';
 import { reviewWords, WORD_REVIEWER } from '../ai-enrichment-worker/word-review.ts';   // C-1218-08
 import { CONTENT_RULES_VERSION, EXAMPLE_SENTENCE_RULE } from '../ai-enrichment-worker/translation-review-policy.ts';
 import { lexinSentenceOrder, lexinOwnPair, pairAccepted } from '../_shared/lexin-example-order.ts';   // C-1218-03
@@ -356,8 +357,8 @@ async function handleRequest(request: Request): Promise<Response> {
         const inputs = pack.filter((t) => proposals.has(t.ref)).map((t) => {
           const p = proposals.get(t.ref);
           return { ref: t.ref, lemma: t.lemma, pos: t.pos, context: t.context, missing: ['example'],
-            answer: { example_nb: t.exampleNb, example_translation_ua: String(p.example_translation_ua).trim(),
-              example_highlights_nb: p.example_highlights_nb, example_highlights_uk: p.example_highlights_uk } };
+            answer: tidyHighlightAnswer({ example_nb: t.exampleNb, example_translation_ua: String(p.example_translation_ua).trim(),   // C-1218-13
+              example_highlights_nb: p.example_highlights_nb, example_highlights_uk: p.example_highlights_uk }) };
         });
         for (const t of pack) if (!proposals.has(t.ref)) { rejections.set(t.ref, 'NO_TRANSLATION_RETURNED'); technical.add(t.ref); }
         if (inputs.length) await review(inputs, attempt);
@@ -375,7 +376,7 @@ async function handleRequest(request: Request): Promise<Response> {
       await Promise.all(packages(rechecks).map(async (pack) => {
         try {
           await review(pack.map((t) => ({ ref: t.ref, lemma: t.lemma, pos: t.pos, context: t.context, missing: ['example'],
-            answer: t.pair ? { lemma: t.lemma, kept_example: true, ...t.recheck } : t.recheck })), 0);
+            answer: t.pair ? { lemma: t.lemma, kept_example: true, ...t.recheck } : tidyHighlightAnswer(t.recheck) })), 0);
           for (const t of pack) if (!accepted.has(t.ref) && !rejections.has(t.ref)) { rejections.set(t.ref, 'NO_VERDICT_RETURNED'); technical.add(t.ref); }
         } catch (error) {
           const message = String(error instanceof Error ? error.message : error).slice(0, 280);

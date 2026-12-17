@@ -40,8 +40,10 @@ export const EXAMPLE_CHECK_RULE = `EXAMPLE CHECK. When an example is requested, 
 nb_meaning: what the studied word means in THIS Norwegian sentence, in a few words of your own. Read it from the sentence, not from the card.
 nb_sense: the number of the explanation in card_explanations that this use belongs to; 0 when none of them describes it.
 card_senses: the numbers of all explanations in card_explanations that card_meaning translates; [] when none of them. Judge the translation by
-itself, before you think of the sentence: an explanation the sentence uses is not there only because the sentence uses it.
-same_as_card: that is the meaning the card teaches. card_meaning is the translation the learner sees beside the example; the explanation of the
+itself, before you think of the sentence: an explanation the sentence uses is not there only because the sentence uses it. Name an explanation only
+when a dictionary would print this translation beside it; a translation rarely renders every explanation of a word.
+same_as_card: that is the meaning the card teaches. Equal numbers are no proof: one explanation may join several uses, and the translation of the
+card must name the use of this sentence. card_meaning is the translation the learner sees beside the example; the explanation of the
 selected sense says how to read it. A figurative use beside a physical one, another act, state or thing, a fixed phrase or another part of
 speech is another meaning, also when the sentence comes from the same article and is translated well. An inflected form, another object or
 subject, a narrower occasion of the same act is no difference. When no explanation describes the sentence or card_meaning (a short or incomplete article),
@@ -53,8 +55,8 @@ word, and never by the fact that they repeat card_meaning. Another word than the
 impersonal sentence or several words for one are right when the meaning is the same. True when uk_words is "" for that natural reason.
 uk_natural: a careful Ukrainian editor would leave the sentence as it is: agreement, cases, word combination; no word-for-word copy of a
 Norwegian phrase, no meaning said twice. A wording you merely like better is no fault.
-rest_exact: every other word of the sentence keeps its meaning, nothing is added or left out. A word that Ukrainian grammar needs (a subject, an
-object or a pronoun the Norwegian sentence leaves to be understood) is no addition.
+rest_exact: every other word of the sentence keeps its meaning, nothing is added or left out. The construction may change, also with a pronoun for a
+participant that the Norwegian sentence or the given context names. A participant, cause, circumstance or evaluation found in neither is an addition.
 highlight_nb and highlight_uk, each: right | part_missing (a necessary part of the word or of its rendering is not marked) | extra_words (words
 of other parts of the sentence are marked too) | wrong_words (the marked words render something else). An empty Ukrainian array is right
 exactly when uk_words is "". The auxiliary, reflexive or particle belonging to the word may be marked or not. The second gender form in
@@ -77,16 +79,19 @@ export function applyExampleCheck(input: { missing: string[]; answer?: any; cont
     ...(Number.isInteger(c.nb_sense) ? [] : ['nb_sense']), ...(Array.isArray(c.card_senses) ? [] : ['card_senses']),
     ...(['highlight_nb', 'highlight_uk'] as const).filter((k) => !(HIGHLIGHT_VERDICTS as readonly string[]).includes(c[k]))];
   if (open.length) return { ...row, example_check_error: open.join(', ') };
-  // C-1218-12: the model named «export» for a card «perform» and still wrote same_as_card = true. The numbers are compared by the
-  // code; a number that is not in the article and an empty list say nothing.
+  // C-1218-12: the model named «export» for a card «perform» and still wrote same_as_card = true. The numbers are compared by the code.
+  // C-1218-13: they can only refuse. Equal, missing or undecided numbers accept nothing: every link must still be true by itself.
   const known = Object.keys(cardExplanations(input.context ?? '')), real = (n: unknown) => known.includes(String(n));
-  const taught = c.card_senses.filter(real), otherSense = real(c.nb_sense) && taught.length > 0 && !taught.includes(c.nb_sense);
+  if ((c.nb_sense !== 0 && !real(c.nb_sense)) || !c.card_senses.every(real)) return { ...row, example_check_error: 'a number that is not in the article' };
+  const taught = [...new Set<number>(c.card_senses)], all = known.length > 2 && taught.length === known.length;
+  const otherSense = c.nb_sense !== 0 && taught.length > 0 && !taught.includes(c.nb_sense);
+  const sense_evidence = otherSense ? 'other' : c.nb_sense === 0 || !taught.length ? 'not_in_article' : all ? 'all_listed' : 'same_number';
   const failed = LINKS.filter((k) => c[k] !== true || (k === 'same_as_card' && otherSense));
   // the words that carry the meaning and the marked words exclude each other: «no words» beside a mark, or an empty mark beside words
   const marked = (Array.isArray(input.answer?.example_highlights_uk) ? input.answer.example_highlights_uk : []).length > 0;
   const uk = c.highlight_uk === 'right' && marked === (text(c.uk_words) !== null), nb = c.highlight_nb === 'right';
   const reason = [row.reason, failed.length ? `EXAMPLE_CHECK_FAILED: ${failed.join(', ')} - ${c.fault || (otherSense ? `the sentence uses explanation ${c.nb_sense}, the card teaches ${taught.join(', ')}` : 'no explanation')}` : ''].filter(Boolean).join(' ');
-  return { ...row, ...(otherSense ? { example_check: { ...c, same_as_card: false, same_as_card_said: c.same_as_card } } : {}), reason: typeof row.reason === 'string' ? reason : row.reason, example_supported: row.example_supported === true && !failed.length,
+  return { ...row, example_check: { ...c, sense_evidence, ...(otherSense ? { same_as_card: false, same_as_card_said: c.same_as_card } : {}) }, reason: typeof row.reason === 'string' ? reason : row.reason, example_supported: row.example_supported === true && !failed.length,
     supported: row.supported === true && !failed.length, highlights_nb: row.highlights_nb === true && nb, highlights_uk: row.highlights_uk === true && uk,
     highlights_supported: row.highlights_supported === true && nb && uk };
 }

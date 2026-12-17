@@ -19,7 +19,7 @@ const say = (check: any, more: any = {}) => ({ ref: 0, lemma: 'trykke', pos: 've
 const run = async (check: any, x: any = input(), links = true, more: any = {}) => { verdict = say(check, more); let yes: any = null, no: any = null;
   const d = await reviewGenerated([x], (_r, e) => { yes = e; }, (_r, e) => { no = e; }, 'openai', undefined, links); return { d: d.get(0), yes, no }; };
 test('the meaning of the card is data; the wish to the translator is not shown to the reviewer, the other rules are', async () => {
-  const r = await run(right); assert.equal(r.d, null); assert.deepEqual(r.yes.example_check, right); assert.equal(r.yes.highlight_review.status, 'accepted');
+  const r = await run(right); assert.equal(r.d, null); assert.deepEqual(r.yes.example_check, { ...right, sense_evidence: 'same_number' }); assert.equal(r.yes.highlight_review.status, 'accepted');
   const sent = JSON.parse(body.input.slice(body.input.lastIndexOf('[{"ref"')))[0]; assert.deepEqual(sent.card_meaning, { uk: 'тиснути', en: 'press' });
   assert.ok(!body.input.includes('render the target by')); assert.ok(body.input.includes('another rule') && body.input.includes('EXAMPLE CHECK.'));
   const fields = Object.keys(body.text.format.schema.properties.items.items.properties); assert.ok(fields.indexOf('example_check') < fields.indexOf('translation_supported'));
@@ -33,7 +33,11 @@ test('C-1218-12: the numbers of the explanations are compared by the code, whate
   const r = await run({ ...right, nb_sense: 2, card_senses: [1] }, x()); assert.equal(r.d, 'AI_POS_SENSE_REVIEW_REJECTED'); assert.match(r.no.reason, /same_as_card - the sentence uses explanation 2, the card teaches 1/);
   assert.deepEqual([r.no.example_check.same_as_card, r.no.example_check.same_as_card_said], [false, true], 'the next sentence is taken (C-1218-11)');
   assert.deepEqual(JSON.parse(body.input.slice(body.input.lastIndexOf('[{"ref"')))[0].card_explanations, { 1: 'presse', 2: 'plage', 3: 'lage bok' });
-  for (const n of [{ nb_sense: 2, card_senses: [1, 2] }, { nb_sense: 0, card_senses: [1] }, { nb_sense: 2, card_senses: [] }, { nb_sense: 9, card_senses: [1] }, { nb_sense: 2, card_senses: [7] }]) assert.equal((await run({ ...right, ...n }, x())).d, null, JSON.stringify(n));
+  for (const [n, want] of [[{ nb_sense: 2, card_senses: [1, 2] }, 'same_number'], [{ nb_sense: 0, card_senses: [1] }, 'not_in_article'], [{ nb_sense: 2, card_senses: [] }, 'not_in_article'], [{ nb_sense: 2, card_senses: [1, 2, 3] }, 'all_listed']] as const) {
+    const yes = await run({ ...right, ...n }, x()); assert.deepEqual([yes.d, yes.yes.example_check.sense_evidence], [null, want]);
+    assert.equal((await run({ ...right, ...n, same_as_card: false, fault: 'F' }, x())).d, 'AI_POS_SENSE_REVIEW_REJECTED', `${want}: the number accepts nothing by itself`);
+  }
+  for (const n of [{ nb_sense: 9 }, { card_senses: [7] }, { card_senses: [1, 7] }]) assert.equal((await run({ ...right, ...n }, x())).d, 'AI_REVIEW_PROTOCOL_ERROR', JSON.stringify(n));
 });
 test('the links all pass and the overall answer refuses: not accepted either', async () => { assert.equal((await run(right, input(), true, { example_supported: false, supported: false, reason: 'x' })).d, 'AI_POS_SENSE_REVIEW_REJECTED'); });
 test('a missing link is no verdict, not a refusal', async () => {

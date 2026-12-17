@@ -64,8 +64,22 @@ export function tidyFragments(text: string, fragments: unknown, dropInfinitiveMa
   const out = merged.map(r => text.slice(r.start, r.end));
   return fragmentRanges(text, out) ? out : null;
 }
+// C-1218-13 (hestehov: «Мати-й-мачуха добре росте …», marked «мати-й-мачуха»): the same words with another capital letter are the
+// words of the sentence when they stand there exactly once; the fragment takes the spelling of the sentence.
+export function sameLetters(text: string, fragments: unknown): unknown {
+  if (!Array.isArray(fragments)) return fragments;
+  return fragments.map((f) => {
+    if (typeof f !== 'string' || !f.trim() || text.includes(f)) return f;
+    const at = text.toLowerCase().indexOf(f.toLowerCase());
+    if (at < 0 || text.toLowerCase().length !== text.length || !fragmentRanges(text.toLowerCase(), [f.toLowerCase()])) return f;
+    return text.slice(at, at + f.length);
+  });
+}
 export function tidyHighlightAnswer(answer: any) {
   if (!answer || typeof answer !== 'object') return answer;
+  if (Array.isArray(answer.example_highlights_nb) || Array.isArray(answer.example_highlights_uk)) answer = { ...answer,
+    ...(Array.isArray(answer.example_highlights_nb) ? { example_highlights_nb: sameLetters(String(answer.example_nb ?? ''), answer.example_highlights_nb) } : {}),
+    ...(Array.isArray(answer.example_highlights_uk) ? { example_highlights_uk: sameLetters(String(answer.example_translation_ua ?? ''), answer.example_highlights_uk) } : {}) };
   const nb = tidyFragments(String(answer.example_nb ?? ''), answer.example_highlights_nb, true);
   const uk = tidyFragments(String(answer.example_translation_ua ?? ''), answer.example_highlights_uk, false);
   return { ...answer, ...(nb ? { example_highlights_nb: nb } : {}), ...(uk ? { example_highlights_uk: uk } : {}) };
