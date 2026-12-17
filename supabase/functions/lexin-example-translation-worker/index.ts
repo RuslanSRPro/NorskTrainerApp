@@ -28,6 +28,7 @@ import {
 } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 import { loadSelectedContext, noArticleContext, reviewGenerated } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { jsonObject, openAiJson, OPENAI_WORD_MODEL } from '../ai-enrichment-worker/openai-json.ts';
+import { technicalAiFailure } from '../ai-enrichment-worker/job-verdict.ts';   // C-1217-10
 import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';   // C-1217-04
 import { linguisticText } from '../_shared/example-evidence.ts';
 import { reviewedHighlights } from '../_shared/example-highlights.ts';
@@ -172,6 +173,10 @@ async function handleRequest(request: Request): Promise<Response> {
       otherEntries.set(id, new Set(Object.entries((data as any)?.verdicts ?? {}).filter(([, v]: any) => v?.verdict === 'other').map(([entry]) => entry)));
     }));
     const skipped: Record<string, unknown>[] = [];
+    // C-1217-10: what happened to each card of the call; a card not named here needed no translation. Was: a refusal, a failed
+    // model call and a card that could not be read were all recorded as «not needed».
+    const outcome = new Map<string, { result: 'refused' | 'technical'; reason: string }>();
+    const refusedHere = (e: any) => !!jobId && e.enrichment_evidence?.ai_translation_rejected?.job_id === jobId;
     const targets: Target[] = [];
     // R5: carried translations whose review saw exactly today's context (nothing to review again)
     const sameContext: Array<{ exampleId: string; lemma: string; uk: string; evidence: Record<string, unknown>;
@@ -199,8 +204,11 @@ async function handleRequest(request: Request): Promise<Response> {
       const missing = shownCarried ? [shownCarried] : nb.slice().sort((a: any, b: any) => {
         const [ea, ia] = order(a), [eb, ib] = order(b);
         return ea - eb || ia - ib || String(a.id).localeCompare(String(b.id));
-      }).slice(0, CANDIDATES_PER_CARD);
-      if (!missing.length) continue;
+      }).slice(0, CANDIDATES_PER_CARD).filter((e: any) => !refusedHere(e));   // not paid twice in one job
+      if (!missing.length) {
+        if (nb.some(refusedHere)) outcome.set(String(lexeme.id), { result: 'refused', reason: 'refused earlier in this job' });
+        continue;
+      }
       let context: string;
       let cardBasis: Target['basis'] = null;
       try {
@@ -237,7 +245,16 @@ async function handleRequest(request: Request): Promise<Response> {
         cardBasis = ukShown?.language_code === 'uk' && linguisticText(ukShown?.value)
           ? { uk: String(ukShown.value).trim(), senseRef: ukShown.sense_ref ?? null } : null;
       } catch (error) {
-        skipped.push({ lexeme_id: lexeme.id, reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
+        const reason = String(error instanceof Error ? error.message : error).slice(0, 200);
+        skipped.push({ lexeme_id: lexeme.id, reason });
+        if (technicalAiFailure(error) || /READ_FAILED|ARTICLE_HTTP_/.test(reason)) outcome.set(String(lexeme.id), { result: 'technical', reason });
+        else if (!shownCarried && !dryRun) {
+          // the article gives no context for a review: these sentences cannot be translated in this job -> the fallback
+          outcome.set(String(lexeme.id), { result: 'refused', reason });
+          for (const e of missing) await supabase.from('entity_examples').update({ enrichment_evidence: { ...(e.enrichment_evidence ?? {}),
+            ai_translation_rejected: { version: VERSION, reason, stage: 'context', job_id: jobId, rejected_at: new Date().toISOString() } } })
+            .eq('id', e.id).is('translation_uk', null);
+        }
         continue;
       }
       for (const e of missing) {
@@ -279,12 +296,14 @@ async function handleRequest(request: Request): Promise<Response> {
     const rejections = new Map<number, string>();
     // C-1123-38: the review's flags of a refusal (which check failed), kept with the refused example
     const rejectionChecks = new Map<number, Record<string, unknown>>();
+    const technical = new Set<number>();   // C-1217-10: the last answer about this sentence was no verdict
     const packageErrors: string[] = [];
     // review (Gemini) of proposals; used for new translations and (C-1123-47) for re-checking an existing one
     const review = async (inputs: any[], attempt: number) => {
       await reviewGenerated(inputs,
             (ref, review) => accepted.set(ref, { proposal: inputs.find((i) => i.ref === ref)!.answer, review, attempt }),
             (ref, review) => { rejections.set(ref, String((review as any)?.reason ?? 'REJECTED').slice(0, 400));
+              if ((review as any)?.stage === 'review_protocol') technical.add(ref); else technical.delete(ref);
               const r: any = review ?? {};
               rejectionChecks.set(ref, { stage: r.stage ?? null, translation_supported: r.translation_supported ?? null,
                 example_supported: r.example_supported ?? null, target_realized: r.target_realized ?? null,
@@ -302,12 +321,12 @@ async function handleRequest(request: Request): Promise<Response> {
             answer: { example_nb: t.exampleNb, example_translation_ua: String(p.example_translation_ua).trim(),
               example_highlights_nb: p.example_highlights_nb, example_highlights_uk: p.example_highlights_uk } };
         });
-        for (const t of pack) if (!proposals.has(t.ref)) rejections.set(t.ref, 'NO_TRANSLATION_RETURNED');
+        for (const t of pack) if (!proposals.has(t.ref)) { rejections.set(t.ref, 'NO_TRANSLATION_RETURNED'); technical.add(t.ref); }
         if (inputs.length) await review(inputs, attempt);
       } catch (error) {
         const message = String(error instanceof Error ? error.message : error).slice(0, 300);
         packageErrors.push(message);
-        for (const t of pack) if (!accepted.has(t.ref)) rejections.set(t.ref, `AI_CALL_FAILED:${message}`);
+        for (const t of pack) if (!accepted.has(t.ref)) { rejections.set(t.ref, `AI_CALL_FAILED:${message}`); technical.add(t.ref); }
       }
     };
     const packages = (list: Target[]) => Array.from({ length: Math.ceil(list.length / PACKAGE_SIZE) },
@@ -336,6 +355,7 @@ async function handleRequest(request: Request): Promise<Response> {
     const written: string[] = [];
     const failed: Record<string, unknown>[] = [];
     const cardDone = new Set<string>();
+    const keptCards = new Set<string>(sameContext.map((x) => String(examples?.find((e: any) => e.id === x.exampleId)?.lexeme_id ?? '')));
     for (const t of targets) {
       const ok = accepted.get(t.ref);
       if (cardDone.has(t.lexemeId)) continue;          // this card already got its one translated example
@@ -343,6 +363,9 @@ async function handleRequest(request: Request): Promise<Response> {
         const reason = rejections.get(t.ref) ?? 'REJECTED';
         failed.push({ example_id: t.exampleId, lemma: t.lemma, reason, checks: rejectionChecks.get(t.ref) ?? null,
           ...(t.replaceOf ? { carried_kept: true } : {}) });
+        // C-1217-10: no verdict -> nothing is recorded about the sentence, the card gets another attempt
+        if (technical.has(t.ref)) { outcome.set(t.lexemeId, { result: 'technical', reason }); continue; }
+        if (!t.replaceOf && outcome.get(t.lexemeId)?.result !== 'technical') outcome.set(t.lexemeId, { result: 'refused', reason });
         if (t.replaceOf) {
           // R5: refused under today's context and no accepted replacement: the old translation stays, marked (report)
           const ai = { ...((t.evidence as any).ai_translation ?? {}), carry_check: { status: 'refused_kept', reason,
@@ -377,8 +400,10 @@ async function handleRequest(request: Request): Promise<Response> {
         .update({ translation_uk: uk, enrichment_evidence: evidence, updated_at: new Date().toISOString() }).eq('id', t.exampleId);
       upd = t.replaceOf ? upd.eq('translation_uk', t.replaceOf) : upd.is('translation_uk', null);
       const { data: updated, error: upError } = await upd.select('id');
-      if (upError) failed.push({ example_id: t.exampleId, lemma: t.lemma, reason: `WRITE_FAILED:${upError.message}` });
-      else if ((updated ?? []).length) { written.push(t.exampleId); cardDone.add(t.lexemeId); }
+      if (upError) { failed.push({ example_id: t.exampleId, lemma: t.lemma, reason: `WRITE_FAILED:${upError.message}` });
+        outcome.set(t.lexemeId, { result: 'technical', reason: `WRITE_FAILED:${upError.message}` }); }
+      else if ((updated ?? []).length) { written.push(t.exampleId); cardDone.add(t.lexemeId);
+        if (t.replaceOf && ok.attempt === 0) keptCards.add(t.lexemeId); }
     }
 
     // R5: the carried translations whose review saw today's context are kept as they are; the check is recorded
@@ -397,12 +422,18 @@ async function handleRequest(request: Request): Promise<Response> {
       });
       pruned = pruneError ? { error: pruneError.message } : pruneData;
     }
-    // AI calls failed and nothing was written: a retryable failure for the chain (the item is tried again)
-    return json({ ok: !(packageErrors.length > 0 && written.length === 0), translated: written.length, rejected: failed.length, candidates: targets.length,
+    // C-1217-10: each unfinished card is named - the others of the call are finished. (Was: one failed package next to one written
+    // example counted as success for every card.) The texts are read by job-enrichment-batch-worker; the reviewer's words must not
+    // look like one of its codes.
+    const plain = (s: string) => s.replace(/[A-Z]{2,}_[A-Z_]+/g, (m) => m.toLowerCase().replace(/_/g, ' '));
+    const errors = [...outcome].filter(([id]) => !cardDone.has(id)).map(([id, o]) => ({ lexeme_id: id,
+      error: o.result === 'technical' ? `LEXIN_EXAMPLE_TECHNICAL: temporarily unavailable - ${plain(o.reason).slice(0, 200)}`
+        : `LEXIN_EXAMPLE_REFUSED: ${plain(o.reason).slice(0, 200)}` }));
+    return json({ ok: true, errors, translated: written.length, rejected: failed.length, candidates: targets.length,
       retried, package_errors: packageErrors, elapsed_ms: Date.now() - started, written, failed, skipped, pruned,
       carried_same_context: sameContext.length, carried_checked: targets.filter((t) => t.replaceOf).length,
       // C-1114-14: the cards whose example AI translated in this call (the job window counts them)
-      written_lexeme_ids: [...cardDone] });
+      written_lexeme_ids: [...cardDone].filter((id) => !keptCards.has(id)), kept_lexeme_ids: [...keptCards].filter(Boolean) });
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 200);
   }

@@ -613,7 +613,8 @@ const AI_OUTCOME_CHAINS = new Set<string>(['authoritative_ai_fallback', 'express
 function aiItemOutcomeCode(data: any, identity: string, itemId: string): string | null {
   // C-1114-14: lexin-example-translation-worker answers with the cards it translated an example for
   if (Array.isArray(data?.written_lexeme_ids)) {
-    return data.written_lexeme_ids.map(String).includes(identity) ? 'ai_written' : 'ai_not_needed';
+    return data.written_lexeme_ids.map(String).includes(identity) ? 'ai_written'
+      : (data.kept_lexeme_ids ?? []).map(String).includes(identity) ? 'ai_kept' : 'ai_not_needed';
   }
   const rows: any[] = Array.isArray(data?.processed) ? data.processed : [];
   // C-1123-40: every entry of the card (G7 / example keep write one, a new generation another); a value that was only
@@ -675,7 +676,10 @@ async function runAggregateResidue<T extends { id: string }>(params: {
     // D10 15.10.2026 (agreed): an AI translation rejected by the review model
     // twice is not a failure of the job: the word is marked "for review" by
     // ai-enrichment-worker and the outcome is recorded as "no data".
-    const reviewRejected=matching.length>0 && matching.every((text:string)=>AI_REVIEW_REJECTION.test(text));
+    // C-1217-11: a card without a confirmed part of speech gets no AI example: the refusal of its Lexin sentences is final
+    const noFallback=isPosUnconfirmedItem((item as any).result_summary);
+    const reviewRejected=matching.length>0 && matching.every((text:string)=>AI_REVIEW_REJECTION.test(text)||
+      (noFallback && text.includes('LEXIN_EXAMPLE_REFUSED:')));
     const noData=sourceNoData||reviewRejected;
     const unknownWholeBatch=!result.ok || (rawErrors.length>0 && matching.length===0 &&
       Number(result.data?.error_count??result.data?.failed??0)>=claimed.length);
@@ -708,7 +712,7 @@ async function runAggregateResidue<T extends { id: string }>(params: {
       // ai_example_written = only an example, ai_not_needed = nothing was missing, e.g. a Lexin translation exists);
       // the job window counts it (get_job_chain_progress)
       const aiCode=AI_OUTCOME_CHAINS.has(params.chain)?aiItemOutcomeCode(result.data,identity,item.id):null;
-      if (!aiCode && (params.chain === 'authoritative_ai_fallback' || params.chain === 'expression_ai_fallback')) {
+      if (!aiCode && AI_OUTCOME_CHAINS.has(params.chain)) {   // C-1217-11: the example fallback of the Lexin chain too
         failed++;
         retryable++;
         await writeBatchOutcome(params.jobId, params.chain, item.id, 'retry', 'ai_item_result_missing',
@@ -1375,7 +1379,7 @@ export async function enqueueAiFallbackEnrichment(jobId: string, offset: number,
 // pair (lexin-example-translation-worker: OpenAI translates, Gemini reviews, packages of 10). Words of the page
 // (one call per page, cards deduplicated); a card without such examples is done at once (no AI call).
 const LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS = 40000;
-async function enqueueLexinExampleTranslation(jobId: string, offset: number, limit: number): Promise<ChainResult> {
+export async function enqueueLexinExampleTranslation(jobId: string, offset: number, limit: number): Promise<ChainResult> {
   const { data: promotedItems, error, count } = await supabase
     .from('lexeme_processing_items')
     .select('id, lexeme_id, normalized_lemma, surface_form, match_type, result_summary', { count: 'exact' })
@@ -1394,13 +1398,38 @@ async function enqueueLexinExampleTranslation(jobId: string, offset: number, lim
     return { ...EMPTY_RESULT, has_more: hasMore, next_offset: hasMore ? offset + limit : null, total: count ?? null };
   }
 
-  const stats = await runAggregateResidue<any>({jobId,chain:'lexin_example_translation',items,
-    identity:(item: any)=>item.lexeme_id as string,
-    invoke:(selected: any[])=>callWorkerJson('lexin-example-translation-worker',{
-      lexeme_ids:[...new Set(selected.map((item: any)=>item.lexeme_id as string))],job_id:jobId,dry_run:false},
-      LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS)});
+  // C-1217-11 (D118): the cards whose Lexin sentences were refused in this job get an AI example for the card's translation - the
+  // ordinary word step, which finds the translations of this job and is asked for the example only. Lexin still goes first. A
+  // card without a confirmed part of speech has no AI path (C-1123-30): its refusal stays the final outcome.
+  const refused = await refusedLexinExampleCards(jobId, items);
+  const fallback = items.filter((item) => refused.has(String(item.lexeme_id)) && !isPosUnconfirmedItem(item.result_summary));
+  const lexin = items.filter((item) => !fallback.includes(item));
+  const parts = await Promise.all([
+    ...(lexin.length ? [runAggregateResidue<any>({jobId,chain:'lexin_example_translation',items:lexin,
+      identity:(item: any)=>item.lexeme_id as string,
+      invoke:(selected: any[])=>callWorkerJson('lexin-example-translation-worker',{
+        lexeme_ids:[...new Set(selected.map((item: any)=>item.lexeme_id as string))],job_id:jobId,dry_run:false},
+        LEXIN_EXAMPLE_TRANSLATION_TIMEOUT_MS)})] : []),
+    ...(fallback.length ? [runAggregateResidue<any>({jobId,chain:'lexin_example_translation',items:fallback,
+      identity:(item: any)=>item.lexeme_id as string,
+      invoke:(selected: any[],lastAttempt: string[])=>callWorkerJson('ai-enrichment-worker',{
+        final_attempt_ids:lastAttempt,lexeme_ids:[...new Set(selected.map((item: any)=>item.lexeme_id as string))],
+        job_id:jobId,dry_run:false,audit_rewrite_ai:true,usage_contexts:usageContextsOf(selected,'lexeme_id')}, AI_WORD_CALL_TIMEOUT_MS)})] : []),
+  ]);
+  const stats = parts.reduce((sum, s) => ({ successful: sum.successful + s.successful, failed: sum.failed + s.failed,
+    retryable: sum.retryable + s.retryable, permanent: sum.permanent + s.permanent, errors: [...sum.errors, ...s.errors],
+    residueWaiting: sum.residueWaiting + s.residueWaiting, residueFailed: sum.residueFailed + s.residueFailed }));
 
   return buildResult(items.length, stats, count, offset, limit);
+}
+// a read error = none: the Lexin worker is asked again, finds its own refusals and pays nothing
+async function refusedLexinExampleCards(jobId: string, items: any[]): Promise<Set<string>> {
+  const { data, error } = await supabase.from('entity_examples').select('lexeme_id, translation_uk, enrichment_evidence')
+    .in('lexeme_id', [...new Set(items.map((item) => String(item.lexeme_id)))]).eq('source', 'lexin').eq('language_code', 'nb');
+  if (error) { console.warn('job-enrichment-batch-worker: refused Lexin examples unknown', safeStringify(error)); return new Set(); }
+  const rows = (data ?? []) as any[];
+  const translated = new Set(rows.filter((r) => r.translation_uk && r.enrichment_evidence?.ai_translation?.job_id === jobId).map((r) => String(r.lexeme_id)));
+  return new Set(rows.filter((r) => r.enrichment_evidence?.ai_translation_rejected?.job_id === jobId).map((r) => String(r.lexeme_id)).filter((id) => !translated.has(id)));
 }
 
 // ----------------------------------------------------------------------------

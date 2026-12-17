@@ -1,0 +1,112 @@
+// C-1217-10 / 11 (D118, 17.12.2026): the whole way of a Lexin example - refused, failed technically, fallback, what is recorded.
+// node --experimental-transform-types --import ./supabase/functions/tests/helpers/deno-stubs-register.mjs --test <this file>
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { exampleNeed } from '../ai-enrichment-worker/card-example-need.ts';
+import { isResidueRetryable } from '../_shared/d10-enrichment-residue-policy.ts';
+import { ENRICHMENT_REVIEW_PATTERN } from '../_shared/d10-review-decisions.ts';
+
+const env: Record<string, string> = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'k', OPENAI_API_KEY: 'k', GEMINI_API_KEY: 'k' };
+let served: any; let net: any;
+(globalThis as any).fetch = (u: any, init: any) => net(u, init);   // one address: a module may keep the fetch it found
+(globalThis as any).Deno.env.get = (k: string) => env[k];
+(globalThis as any).Deno.serve = (h: any) => { served = h; };
+const A = '00000000-0000-4000-8000-000000000001', B = '00000000-0000-4000-8000-000000000002', JOB = '00000000-0000-4000-8000-000000000009';
+const article = { article_id: 7, lemmas: [{ lemma: 'brå', paradigm_info: [{ to: null, tags: ['ADJ'] }] }], body: { definitions: [{ id: 1, type_: 'definition',
+  elements: [{ id: 2, type_: 'definition', elements: [{ type_: 'explanation', content: 'plutselig', items: [] }] }] }] } };
+const card = (id: string) => ({ id, lemma: 'brå', pos: 'adjective', verification_evidence: { Ordbokene: { status: 'done', evidence: { raw_preview: { article_ids: ['7'], dictionary_code: 'bm', pos: 'adjective' } } } } });
+const sentence = (id: string, lexeme_id: string, text: string) => ({ id, lexeme_id, expression_id: null, language_code: 'nb', source: 'lexin', source_entry_id: 5, translation_uk: null as string | null, example_text: text, enrichment_evidence: {} as any });
+// tables in memory: filters filter, updates change the rows and return them
+let db: Record<string, any[]> = {}; let calls: string[] = [];
+const table = (name: string) => { const f: ((r: any) => boolean)[] = []; let patch: any = null;
+  const q: any = { select: () => q, order: () => q, limit: () => q, range: () => q, update: (p: any) => { patch = p; return q; },
+    eq: (k: string, v: any) => { f.push((r) => r[k] === undefined || r[k] === v); return q; }, in: (k: string, v: any[]) => { f.push((r) => v.includes(r[k])); return q; },
+    is: (k: string, v: any) => { f.push((r) => (r[k] ?? null) === v); return q; },
+    then: (ok: any) => { const rows = (db[name] ?? []).filter((r) => f.every((x) => x(r))); if (patch) for (const r of rows) Object.assign(r, patch); return Promise.resolve(ok({ data: rows.map((r) => ({ ...r })), error: null })); } };
+  return q; };
+let outcomes: any[] = []; let sent: any[] = []; let pageItems: any[] = [];
+const worker = { from: (name: string) => name === 'lexeme_processing_items' ? items() : table(name), rpc: async (name: string, a?: any) => /enrichment/.test(name) ? batchRpc(name, a) : ({ data: name === 'd10_card_translation_basis_v1' ? [A, B].map((lexeme_id) => ({ lexeme_id, language_code: 'uk', value: 'раптовий', source: 'lexin', entry_id: '5' })) : [], error: null }) };
+const items = () => { const q: any = new Proxy({}, { get: (_o, k) => k === 'then' ? (ok: any) => ok({ data: pageItems, error: null, count: pageItems.length }) : () => q }); return q; };
+const batchRpc = (name: string, a: any) => { if (name === 'd10_record_enrichment_outcome_v1') outcomes.push([a.p_item_id, a.p_status, a.p_outcome_code]);
+  return { data: name === 'd10_enrichment_residue_attempts_v1' ? [] : name === 'd10_claim_enrichment_budget_v1' ? a.p_item_ids.map((x: string) => ({ item_id: x, started_at: 't' })) : name === 'd10_enrichment_residue_summary_v1' ? { ok: true, waiting: 0, failed: 0 } : null, error: null }; };
+(globalThis as any).__fakeSupabase = worker;
+type Model = { translate?: (refs: any[]) => any[] | Response; review?: (refs: any[]) => any[] | Response };
+const list = (text: string) => JSON.parse(text.slice(text.lastIndexOf('\n[{') + 1));
+async function lexin(model: Model, ids = [A]) {
+  calls = [];
+  net = async (u: any, init: any) => {
+    if (String(u).includes('ord.uib.no')) return new Response(JSON.stringify(article));
+    const body = JSON.parse(init.body), openai = String(u).includes('openai');
+    const text = openai ? body.input : body.contents[0].parts[0].text, at = text.indexOf('[{"ref"'), refs = openai ? list(text) : JSON.parse(text.slice(at, text.lastIndexOf(']') + 1));
+    calls.push(openai ? 'translate' : 'review');
+    const out = openai ? (model.translate ?? ((r) => r.map((x: any) => ({ ref: x.ref, example_translation_ua: 'раптовий рух', example_highlights_nb: ['brå'], example_highlights_uk: ['раптовий'] }))))(refs) : (model.review ?? yes)(refs);
+    if (out instanceof Response) return out;
+    return new Response(JSON.stringify(openai ? { status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify({ items: out }) }] }] }
+      : { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  };
+  return (await (await served(new Request('https://x', { method: 'POST', headers: { authorization: 'Bearer k' }, body: JSON.stringify({ lexeme_ids: ids, job_id: JOB }) }))).json());
+}
+const verdict = (x: any, ok: boolean, reason = '') => ({ ref: x.ref, lemma: x.lemma, pos: x.pos, supported: ok, translation_supported: true, example_supported: ok, target_realized: true, form_supported: true,
+  highlights_supported: true, highlights_nb: true, highlights_uk: true, language_pair_supported: true, uk_scope_supported: true, en_scope_supported: true, uk_well_formed: true, same_selected_sense: true, quality_reason: '', reason, translation_pairs: [] });
+const yes = (refs: any[]) => refs.map((x) => verdict(x, true)), no = (refs: any[]) => refs.map((x) => verdict(x, false, 'AI_POS_SENSE_REVIEW_REJECTED-like: another sense'));
+await import('../lexin-example-translation-worker/index.ts');
+const fresh = () => { db = { lexemes: [card(A), card(B)], entity_examples: [sentence('a1', A, 'en brå bevegelse'), sentence('a2', A, 'en brå slutt'), sentence('a3', A, 'et brått fall'), sentence('b1', B, 'en brå sving')] }; };
+const rejected = () => db.entity_examples.filter((e) => e.enrichment_evidence.ai_translation_rejected).map((e) => e.id);
+
+test('accepted: one translated example, nothing is open', async () => {
+  fresh(); const r = await lexin({});
+  assert.deepEqual([r.ok, r.errors, r.written_lexeme_ids, r.kept_lexeme_ids], [true, [], [A], []], JSON.stringify(r));
+});
+test('both sentences refused: the card is named as refused, retried, and not paid again in this job', async () => {
+  fresh(); const r = await lexin({ review: no });
+  assert.deepEqual([r.ok, r.errors.length, r.written_lexeme_ids, rejected()], [true, 1, [], ['a1', 'a2']], JSON.stringify(r));
+  const text = JSON.stringify(r.errors[0]);
+  assert.ok(text.includes(A) && /LEXIN_EXAMPLE_REFUSED:/.test(text) && isResidueRetryable(200, [text]), text);
+  assert.ok(!ENRICHMENT_REVIEW_PATTERN.test(text), 'the words of the reviewer are no code of the batch worker');
+  const again = await lexin({}); assert.deepEqual([calls, /REFUSED/.test(again.errors[0].error)], [[], true]);
+});
+test('no verdict (503 of the translator or the reviewer, an empty answer) is recorded nowhere as a refusal and is retried', async () => {
+  for (const m of [{ translate: () => new Response('busy', { status: 503 }) }, { review: () => new Response('busy', { status: 503 }) }, { translate: () => [] }, { review: () => [] }] as Model[]) {
+    fresh(); const r = await lexin(m);
+    assert.match(String(r.errors[0]?.error), /^LEXIN_EXAMPLE_TECHNICAL:/, JSON.stringify(r)); assert.deepEqual(rejected(), []);
+    assert.equal(isResidueRetryable(200, [JSON.stringify(r.errors[0])]), true);
+    assert.deepEqual((await lexin({})).written_lexeme_ids, [A], 'the next attempt translates it');
+  }
+});
+test('a refused card does not hide behind a finished neighbour', async () => {
+  fresh(); const r = await lexin({ review: (refs) => refs.map((x) => verdict(x, x.ref === Math.max(...refs.map((y) => y.ref)) && JSON.stringify(x).includes('sving'), 'another sense')) }, [A, B]);
+  assert.deepEqual([r.written_lexeme_ids, r.errors.map((e: any) => e.lexeme_id)], [[B], [A]], JSON.stringify(r));
+});
+test('the AI example: while Lexin was not tried the word step waits for it; after the refusal it does not', () => {
+  const row = (ev: any) => ({ id: 'x', source: 'lexin', example_text: 'en brå slutt', translation_uk: null, enrichment_evidence: ev });
+  const need = (ev: any) => exampleNeed([row(ev)], [{ id: 'x', sense_class: 'own', translated: false }], { revalidateAi: true, stale: () => false, translated: (r) => !!r.translation_uk, norwegian: () => true, cardIsWord: true });
+  assert.equal(need({}).waitForLexinTranslation, true); assert.equal(need({ ai_translation_rejected: { reason: 'x' } }).waitForLexinTranslation, false);
+});
+
+// ---- the batch worker
+const W = await import('../job-enrichment-batch-worker/index.ts');
+async function page(answers: Record<string, any>, summary: any = {}) {
+  outcomes = []; sent = []; pageItems = [{ id: 'iA', lexeme_id: A, match_type: 'token', result_summary: summary }, { id: 'iB', lexeme_id: B, match_type: 'token', result_summary: {} }];
+  net = async (u: any, init: any) => { const f = String(u).split('/').pop()!; sent.push([f, JSON.parse(init.body).lexeme_ids]); return new Response(JSON.stringify(answers[f])); };
+  await (W as any).enqueueLexinExampleTranslation(JOB, 0, 8);
+  return Object.fromEntries(outcomes.map(([i, s, c]) => [i, `${s}/${c}`]));
+}
+const refusedAnswer = { ok: true, written_lexeme_ids: [], kept_lexeme_ids: [B], errors: [{ lexeme_id: A, error: 'LEXIN_EXAMPLE_REFUSED: another sense' }] };
+test('batch: a refusal is an open item, a kept translation is «kept», not «not needed»', async () => {
+  fresh(); assert.deepEqual(await page({ 'lexin-example-translation-worker': refusedAnswer }), { iA: 'retry/retryable_batch_error', iB: 'done/ai_kept' });
+});
+test('batch: after the refusal the card goes to the word step for an AI example, the neighbour stays with Lexin', async () => {
+  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB } };
+  const lexinAnswer = { ok: true, written_lexeme_ids: [B], kept_lexeme_ids: [], errors: [] };
+  const r = await page({ 'lexin-example-translation-worker': lexinAnswer, 'ai-enrichment-worker': { ok: true, errors: [], processed: [{ id: A, translations_written: 0, example_written: true }] } });
+  assert.deepEqual(sent.sort(), [['ai-enrichment-worker', [A]], ['lexin-example-translation-worker', [B]]]); assert.deepEqual(r, { iA: 'done/ai_example_written', iB: 'done/ai_written' });
+  const refusedToo = await page({ 'lexin-example-translation-worker': lexinAnswer, 'ai-enrichment-worker': { ok: true, processed: [], errors: [{ id: A, error: 'AI_EXAMPLE_REVIEW_REJECTED: x' }] } });
+  assert.equal(refusedToo.iA, 'no_data/ai_review_rejected', 'a visible problem, not «not needed»');
+  db.entity_examples[0].enrichment_evidence.ai_translation_rejected.job_id = 'an earlier job';
+  await page({ 'lexin-example-translation-worker': lexinAnswer }); assert.deepEqual(sent, [['lexin-example-translation-worker', [A, B]]], 'a new job tries Lexin first again');
+});
+test('batch: a card without a confirmed part of speech has no AI example: the refusal is its visible final outcome', async () => {
+  fresh(); db.entity_examples[0].enrichment_evidence = { ai_translation_rejected: { job_id: JOB } };
+  const r = await page({ 'lexin-example-translation-worker': refusedAnswer }, { card_pos_not_confirmed: true });
+  assert.deepEqual([sent.map((x) => x[0]), r.iA], [['lexin-example-translation-worker'], 'no_data/ai_review_rejected']);
+});

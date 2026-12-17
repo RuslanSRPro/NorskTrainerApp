@@ -27,8 +27,9 @@ export function exampleNeed(rows: ExampleRow[], states: ExampleState[], opts: { 
   const authoritative = rows.some((r) => !ai(r) && opts.norwegian(r) && fits(r));
   // a Lexin sentence of the card's own sense without its Ukrainian sentence: step 12 (lexin-example-translation-worker,
   // words only) translates exactly that sentence - no AI example is made instead (Lexin first, 13.11)
-  const waitForLexinTranslation = opts.cardIsWord && rows.some((r) => String(r.source) === 'lexin' && cls(r) === 'own' &&
-    !opts.translated(r) && opts.norwegian(r));
+  // C-1217-11: step 12 already tried and refused this card's sentences - waiting longer left it without a translated example
+  const own = rows.filter((r) => String(r.source) === 'lexin' && cls(r) === 'own' && !opts.translated(r) && opts.norwegian(r));
+  const waitForLexinTranslation = opts.cardIsWord && own.length > 0 && !own.some((r) => r.enrichment_evidence?.ai_translation_rejected);
   const candidates = rows.filter((r) => !ai(r) && cls(r) === 'unknown' && opts.translated(r))
     .sort((a, b) => Number(String(b.source) === 'lexin') - Number(String(a.source) === 'lexin') ||
       String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || String(a.id).localeCompare(String(b.id)))

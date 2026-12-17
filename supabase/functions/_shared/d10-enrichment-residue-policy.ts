@@ -8,6 +8,8 @@ export function isResidueRetryable(status:number,data:unknown):boolean {
   // C-1207-19: the guarded publication refused to write (basis changed / a writer running / continuation held
   // elsewhere): nothing was written, the item is retried
   if(/ai_basis_changed|ai_basis_busy|ai_continuation_not_owner/.test(text))return true;
+  // C-1217-10: the Lexin sentences of a card were refused - its next attempt makes an AI example instead
+  if(text.includes('lexin_example_refused:'))return true;
   return status===0||status===429||(status>=500&&status<=599)||
     /"status"\s*:\s*5\d\d/.test(text)||text.includes('timeout')||
     text.includes('temporarily')||text.includes('unavailable')||
