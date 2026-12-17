@@ -1,12 +1,13 @@
 import { exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { highlightReview } from '../_shared/example-highlights.ts';
-import { expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+import { CONTENT_RULES_VERSION, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, EXAMPLE_WORDING_NOTE, GENERATE_WORDING_RULE,   // C-1218-02
+  expectedEquivalentsProperty, SHORT_EQUIVALENT_RULE, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { parseAnswerJson } from './stress-marks.ts';
 import { EXPRESSION_SEMANTIC_REVIEW_VERSION } from './expression-quality.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
-import { QUALITY_VERSION, sourceSenseError, listedDetail, type ReviewInput } from './pos-sense-guard.ts';
+import { QUALITY_VERSION, sourceSenseError, listedDetail, wordingOf, type ReviewInput } from './pos-sense-guard.ts';
 // C-1117-30: what stood behind a sense / translation-count refusal of an expression
 import { senseRefusalDiagnostic, SENSE_DIAGNOSTIC_REASONS } from './pos-sense-guard.ts';
 import { MAIN_SENSE_RULE_EXPRESSION, HIGHLIGHT_RULE, UNCONFIRMED_EXPRESSION_RULE } from './main-sense-rules.ts';   // C-1117-19, C-1201-07
@@ -146,7 +147,7 @@ export async function reviewExpressions(inputs: ReviewInput[], accepted?: (ref: 
     if (error) { decisions.set(input.ref, error); rejected?.(input.ref, { status: 'rejected', reason: error, ...listedDetail(error, input),   // C-1216-22
       ...(SENSE_DIAGNOSTIC_REASONS.has(error) ? { sense_diagnostic: senseRefusalDiagnostic(input) } : {}) }); }
     return !error;
-  }).map(input => ({...input,example_target:exampleTargetEvidence(input),highlight_scope:highlightScopeEvidence(input)}));
+  }).map(input => ({...input,example_target:exampleTargetEvidence(input),highlight_scope:highlightScopeEvidence(input),...wordingOf(input)}));
   if (!eligible.length) return decisions;
   const schema = object({ items: array(object({ ref: { type: 'integer' }, lemma: string, ...expectedEquivalentsProperty('openai'),
     meaning_uk: boolean, meaning_en: boolean, natural_uk: boolean, example_sense: boolean,
@@ -176,7 +177,7 @@ kept mark never exempts a requested translation.
 Use ONLY the expression's own supplied definitions, usage labels and source examples.
 ${TRANSLATION_QUALITY_RULE}
 ${EXPRESSION_SCOPE_RULE}
-
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${eligible.some((x: any) => x.example_wording) ? EXAMPLE_WORDING_NOTE : ''}
 ${TRANSLATION_PAIRS_RULE}
 ${RETAINED_ENGLISH_RULE}
 Check Ukrainian and English meanings SEPARATELY, natural Ukrainian (reject literal calques),
@@ -259,7 +260,7 @@ ${noDefinitionNote(eligible)}${unconfirmedReviewNote(eligible)}${JSON.stringify(
     // C-1207-06 (A): a dropped later pair leaves the approved proposal with the accepted pairs only
     const trimmed = ok && v?.translation_pairs_trimmed === true;
     const evidence = { version: QUALITY_VERSION, status: ok ? 'accepted' : 'rejected', provider: used.provider, model: used.model,
-      effort: used.provider === 'openai' ? used.effort ?? 'low' : null, ...extra, policy_version: EXPRESSION_POLICY, reason: expressionRefusalReason(matches, input, decision),
+      effort: used.provider === 'openai' ? used.effort ?? 'low' : null, ...extra, policy_version: EXPRESSION_POLICY, rules: CONTENT_RULES_VERSION, reason: expressionRefusalReason(matches, input, decision),
       checks: v ?? null, example_target:exampleTargetEvidence(input),
       highlight_review: highlightReview(input.answer, hl.supported,
         { code_error: hl.checks.code_error, model_verdict: v?.highlights, model_reason: v?.example_reason || v?.reason }),
@@ -337,7 +338,7 @@ equivalent, one simple natural Bokmål example and its Ukrainian translation in 
 Respect figurative, rare and other usage labels. Do not translate components literally when idiomatic.
 An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 ${SHORT_EQUIVALENT_RULE}
-Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${GENERATE_WORDING_RULE}Keep the participants and affected object of the selected definition in the Norwegian example. Preserve their roles in its Ukrainian translation, allowing natural changes of syntax.
 Use exact source examples when suitable.
 ${EXPRESSION_SCOPE_RULE}
  Previous rejected proposals are not evidence.

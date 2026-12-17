@@ -32,6 +32,35 @@ added_content (second, also before the verdicts): quote every word of the reques
 Norwegian unit nor the explanation of the selected sense says - an action, posture, participant, cause, result, time or
 limitation. "" when there is none. Check it against the explanation word by word and also against your own
 expected_equivalents: they may add something too. Length, wordiness and repeating the explanation are not added content.`;
+// C-1218-02 (audit C1218_01, 17.12.2026): what the instructions did not say. One text for the generators and the reviewers, no
+// cards of the audit in it.
+export const CONTENT_RULES_VERSION = 'C-1218-02';
+// the explanation «la (x, y) ...» was rendered as something the unit does itself, and a word of the explanation with two
+// meanings was taken in the meaning its neighbours exclude; the reviewer expected the same wrong equivalent
+export const EXPLANATION_READING_RULE = `READING THE EXPLANATION: first establish from it WHO acts and ON WHAT.
+Words in parentheses next to the verb of an explanation («la (a, b) falle», «gjøre (noen) glad») are typical objects or
+participants of the unit, not its subject. An explanation with «la», «få ... til å», «gjøre ...» or with an object describes an
+action ON something: the unit takes that object, and its equivalent must take one too («let ... fall», never «fall»). An explanation without
+an object describes what the subject itself does or undergoes. Transitive and intransitive are different meanings.
+A word of the explanation that has several meanings is read in the one that fits its neighbours in the same explanation.
+`;
+export const EXAMPLE_SENTENCE_RULE = `EXAMPLE AND ITS TRANSLATION: the Norwegian example uses the unit in the selected sense (with two senses: that of
+the FIRST translation), with the same roles (who acts, on what) as the explanation. An example of another sense of the same headword is wrong, also when
+it is a correct sentence and also when it comes from the same article.
+The Ukrainian sentence is checked word by word against the Norwegian one, not only at the highlighted word: every content word
+keeps the meaning it has in THIS sentence. A Ukrainian word that names another thing than the Norwegian word does here is an
+error of the example translation, also when the studied word itself is right. Natural changes of grammar and word order are fine.
+`;
+export const GENERATE_WORDING_RULE = `ONE WORDING: write the Ukrainian example sentence first in natural language, then look at the word
+that renders the unit in it. If that word differs from your translation_ua and is itself a short dictionary equivalent of the
+selected sense, it is the better translation: return it. An inflected form, an aspect pair or a natural collocation is no difference.
+`;
+export const EXAMPLE_WORDING_NOTE = `EXAMPLE WORDING: an input with example_wording shows that the Ukrainian example renders the unit by another word
+than the card translation. The difference alone is NOT an error: synonyms, collocations and changes of grammar are fine. Decide by the
+Norwegian explanation: (1) both words name the selected sense - accept; (2) one of them names something else (another sound, act,
+thing or sense) - that part is wrong: the translation, or the example; (3) the card translation only retells the explanation and
+the word of the example is the short equivalent - the translation is retold (refusal_kind "retold"), name that word as expected.
+`;
 // Shared criteria for the independent word and expression reviewers.
 export const TRANSLATION_QUALITY_RULE = `Assess these criteria separately before deciding whether a translation is supported.
 uk_scope_supported and en_scope_supported: when own definitions are supplied (including definitions inside source records),

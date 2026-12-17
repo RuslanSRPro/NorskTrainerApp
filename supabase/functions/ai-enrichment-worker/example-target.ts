@@ -156,6 +156,17 @@ export function targetHighlightCheck(input: Parameters<typeof exampleTarget>[0])
   const unknown: TargetHighlightCheck = { status: 'unknown', error: null };
   if (!input.missing.includes('example')) return unknown;
   const target = exampleTarget(input);
+  // C-1218-02: a word card. Where the source gives the forms of the word and the sentence contains one, a fragment without any of
+  // them marks another word (foreta: «foreta» and «tankeeksperiment»). What else a fragment may hold (the other gender in
+  // parentheses, a repetition) stays with the reviewer.
+  if (input.pos !== 'expression' && target.pattern.length === 1) {
+    const own = new Set([norm(input.lemma), ...((target.morphology as SourceMorphology).forms ?? []).map((f) => norm(f.value))]);
+    const hits = target.tokens.filter((t) => own.has(t.value));
+    const ranges = hits.length && target.morphology.status === 'available'
+      ? fragmentRanges(String(input.answer?.example_nb ?? ''), input.answer?.example_highlights_nb) : null;
+    return ranges?.some((r) => !hits.some((t) => r.start <= t.start && r.end >= t.end))
+      ? { status: 'proven_error', error: 'target_words_or_slots_mismatch' } : unknown;
+  }
   // Slots or uncertain inflections need model review. Do not invent slot boundaries in code.
   if (input.pos !== 'expression' || !target.aligned || !target.proven || target.pattern.some(p => p.kind === 'slot')) return unknown;
   const ranges = fragmentRanges(String(input.answer?.example_nb ?? ''), input.answer?.example_highlights_nb);

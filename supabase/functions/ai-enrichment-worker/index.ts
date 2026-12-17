@@ -5,7 +5,7 @@ import { latestExpressionCheck } from './expression-source-check.ts';
 import { attachExampleSourceContext } from './example-source-context.ts';
 import { assertCurrentExampleReview, highlightScopeEvidence } from './example-target.ts';
 // C-1207-06 (A): a write uses only the translation pairs the review accepted
-import { acceptedTranslations, SHORT_EQUIVALENT_RULE } from './translation-review-policy.ts';
+import { acceptedTranslations, SHORT_EQUIVALENT_RULE, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, GENERATE_WORDING_RULE } from './translation-review-policy.ts';
 import { acceptedExampleFields, withAcceptedExample, examplePairRejected, releaseRejectedExample, claimReleasedExampleRetry } from './accepted-example.ts';
 import { usableExpressionCheck } from './source-check-state.ts';
 import { naobArticlePage, naobSearchPage, lexinAnswer, lexinValue } from './source-page-recognition.ts';   // C-1207-19 stage B fix
@@ -112,12 +112,24 @@ const reviewerLabel = (review: unknown) => {
 };
 // Preserve accepted text if repair or its independent review fails.
 // C-1123-16: failures (optional) gets, per ref not repaired, what was tried and why it failed - diagnostics only.
-async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<number, Record<string, unknown>>) {
+async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<number, Record<string, unknown>>,
+  firstReview: (ref: number) => unknown = () => null) {   // never part of the input: the reviewer must not see an earlier approval
   const accepted = new Map<number, { answer: any; review: any }>();
   if (!inputs.length) return accepted;
   const trace = new Map<number, Record<string, unknown>>(inputs.map(i => [i.ref, { at: new Date().toISOString() }]));
   const note = (ref: number, key: string, value: unknown) => { const t = trace.get(ref); if (t) t[key] = value; };
   // C-1207-06 (D): a refused repair keeps the reviewer's own reason and the highlight checks (was: decision code only)
+  // C-1218-02 (være god og gøy): the same sentences were accepted a moment ago; the repair changes only the highlights. A second
+  // opinion about the example («var is not supported») does not take back the first one when the new highlights are right.
+  const fixedHighlights = (input: ReviewInput, decision: unknown, review: any) => {
+    if (review?.highlight_review?.status !== 'accepted') return null;
+    if (decision === null) return review;
+    const first: any = firstReview(input.ref);
+    if (!first || !EXAMPLE_ONLY_REASONS.has(String(decision)) || review.highlight_checks?.nb !== true || review.highlight_checks?.uk !== true) return null;
+    return { ...first, highlight_review: review.highlight_review, highlight_checks: review.highlight_checks,
+      highlight_repair_note: { example_judged_again: String(decision), reason: String(review.reason ?? '').slice(0, 400) },
+      approved_proposal: { ...first.approved_proposal, answer: JSON.parse(JSON.stringify(input.answer)) } };
+  };
   const reviewNote = (decision: unknown, review: any) => ({
     decision: typeof decision === 'string' ? decision.slice(0, 300) : decision === null ? 'accepted' : null,
     review_reason: typeof review?.reason === 'string' ? review.reason.slice(0, 600) : null,
@@ -132,10 +144,10 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
     if(structural.length) {
       const evidence=new Map<number,any>();
       const decisions=await reviewAll(structural,(ref,review)=>evidence.set(ref,review),(ref,review)=>evidence.set(ref,review),'openai',{riskReview:false});
-      for(const input of structural)if(decisions.get(input.ref)===null&&evidence.get(input.ref)?.highlight_review?.status==='accepted')
-        accepted.set(input.ref,{answer:input.answer,review:evidence.get(input.ref)});
+      for(const input of structural){ const fixed=fixedHighlights(input,decisions.get(input.ref),evidence.get(input.ref));
+        if(fixed)accepted.set(input.ref,{answer:input.answer,review:fixed});
         else note(input.ref, 'literal', { proposed_nb: input.answer?.example_highlights_nb ?? null,
-          proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), evidence.get(input.ref)) });
+          proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), evidence.get(input.ref)) }); }
     }
     const remaining=inputs.filter(i=>!accepted.has(i.ref));
     if(!remaining.length)return accepted;
@@ -160,8 +172,9 @@ async function repairAcceptedHighlights(inputs: ReviewInput[], failures?: Map<nu
       { riskReview: false });   // C-1207-08: the translations were accepted already; only the highlights change
     for (const input of proposed) {
       const review = evidence.get(input.ref);
-      if (decisions.get(input.ref) === null && review?.highlight_review?.status === 'accepted') {
-        accepted.set(input.ref, { answer: input.answer, review });
+      const fixed = fixedHighlights(input, decisions.get(input.ref), review);
+      if (fixed) {
+        accepted.set(input.ref, { answer: input.answer, review: fixed });
       } else note(input.ref, 'model', { proposed_nb: input.answer?.example_highlights_nb ?? null,
         proposed_uk: input.answer?.example_highlights_uk ?? null, ...reviewNote(decisions.get(input.ref), review) });
     }
@@ -186,7 +199,7 @@ async function repairKeptHighlights(inputs: ReviewInput[], own: (ref: number) =>
     return !r;
   });
   const traces = new Map<number, Record<string, unknown>>();
-  const done = await repairAcceptedHighlights(open, traces);
+  const done = await repairAcceptedHighlights(open, traces, reviewOf);
   for (const { ref } of open) {
     const fixed = done.get(ref), trace = traces.get(ref), k = own(ref);
     if (!fixed && trace?.not_started && k) { later.add(ref); continue; }
@@ -1505,7 +1518,7 @@ For Ukrainian translation:
   "${input.existing_english_translation}"
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - ${SHORT_EQUIVALENT_RULE}
-- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
+- ${EXPLANATION_READING_RULE}- ${EXAMPLE_SENTENCE_RULE}- ${GENERATE_WORDING_RULE}- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `
     : `
@@ -1514,7 +1527,7 @@ For Ukrainian translation:
 - Translate from the selected own Norwegian basis; use the lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - ${SHORT_EQUIVALENT_RULE}
-- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
+- ${EXPLANATION_READING_RULE}- ${EXAMPLE_SENTENCE_RULE}- ${GENERATE_WORDING_RULE}- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Return AT MOST ${input.max_variants} meanings, ordered from most to least common.
 `;
 
@@ -1708,7 +1721,7 @@ For Ukrainian translation of each item:
 - Without a usable definition, use lemma and POS only under the documented approximate fallback policy.
 - Prefer natural learner-dictionary Ukrainian, not literal wording.
 - ${SHORT_EQUIVALENT_RULE}
-- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
+- ${EXPLANATION_READING_RULE}- ${EXAMPLE_SENTENCE_RULE}- ${GENERATE_WORDING_RULE}- An equivalent of an expression cited with an infinitive verb is an infinitive too («вийти з-під контролю», never «вийшов …» / «вийшло …»).
 - Each item has its own "max_variants" field — return AT MOST that many
   meanings for THAT item specifically, most common first. Different items
   may have different limits (e.g. expressions typically allow fewer

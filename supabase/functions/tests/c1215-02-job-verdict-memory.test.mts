@@ -67,8 +67,8 @@ const HL = { lexeme: 'utforske', expression: 'kaste inn håndkleet' } as Record<
 const ua = (x: any) => (x.authoritative_dictionary_context?.pos ?? x.context?.pos ?? x.pos) === 'expression';
 let generated: (x: any) => Record<string, unknown> = () => ({});
 const proposals = (c: Call) => c.refs.map((x) => { const k = x.lemma === 'utforske' || x.lemma === 'undersøke' ? 'lexeme' : 'expression'; const nb = k === 'lexeme' ? NB[k].replace('utforske', x.lemma) : NB[k];
-  return { ref: x.ref, lemma: x.lemma, translation_ua: ['новий переклад'], translation_en: ['new translation'], example_nb: nb,
-    example_translation_ua: 'Вони хотіли новий переклад.', example_highlights_nb: [k === 'lexeme' ? x.lemma : HL[k]], example_highlights_uk: ['новий переклад'], notes_ua: '',
+  return { ref: x.ref, lemma: x.lemma, translation_ua: ['робити новий переклад'], translation_en: ['new translation'], example_nb: nb,
+    example_translation_ua: 'Вони хотіли робити новий переклад.', example_highlights_nb: [k === 'lexeme' ? x.lemma : HL[k]], example_highlights_uk: ['робити новий переклад'], notes_ua: '',
     sense_refs: [], sense_ref: '', main_sense_evidence: '', refusal_code: '', refusal_reason: '', ...generated(x) }; });
 
 // ---------------------------------------------------------------- the database: what the functions keep, like PostgreSQL
@@ -209,7 +209,7 @@ async function oldContent(kind: string, langs: ('uk' | 'en')[], withExample: boo
   if (langs.length === 1) { const lang = langs[0] === 'uk' ? 'en' : 'uk';
     db.tr.push({ id: uuid(50), [kind === 'lexeme' ? 'lexeme_id' : 'expression_id']: CARD[kind], card: kind === 'lexeme' ? CARD[kind] : uuid(22), language_code: lang, translation: lang === 'en' ? 'lexin en' : 'lexin uk',
       translation_type: kind === 'lexeme' ? 'primary' : 'expression_primary', translation_rank: 1, source: 'lexin', enrichment_evidence: null }); }
-  generated = () => ({ translation_ua: ['старий переклад'], translation_en: ['old translation'], example_translation_ua: 'Вони хотіли старий переклад.', example_highlights_uk: ['старий переклад'] });
+  generated = () => ({ translation_ua: ['робити старий переклад'], translation_en: ['old translation'], example_translation_ua: 'Вони хотіли робити старий переклад.', example_highlights_uk: ['робити старий переклад'] });
   const r = await step(db, kind, brain(() => ({})));
   generated = () => ({});
   assert.ok(db.tr.some((t) => t.source === 'ai_fallback'), 'fixture: ' + say(r.errors) + say(r.processed));
@@ -275,7 +275,7 @@ for (const { kind, langs, name } of CLASSES) {
     const b = await step(db, kind, (c) => { if (c.kind === 'generation') sent = c.refs; else reviewed.push(...c.refs); return brain(() => ({}))(c); });
     assert.ok(reviewed.every((x) => !/старий|old/.test(JSON.stringify([x.answer.translation_ua, x.answer.translation_en].flat().filter((t) => !String(t).startsWith('lexin'))))), say(reviewed.map((x) => x.answer)));
     assert.match(JSON.stringify(sent), /refused by today's review/); assert.equal(b.errors.length, 0, say(b.errors));
-    for (const l of langs) assert.deepEqual(shown(db, l), [`ai_fallback:${l === 'uk' ? 'новий переклад' : 'new translation'}`], 'the corrected proposal passes');
+    for (const l of langs) assert.deepEqual(shown(db, l), [`ai_fallback:${l === 'uk' ? 'робити новий переклад' : 'new translation'}`], 'the corrected proposal passes');
   });
 
   test(`${name}: the reviewer answers 503 to the old translation -> it waits, nothing is generated or written`, async () => {
@@ -310,9 +310,9 @@ for (const kind of ['lexeme', 'expression'] as const) {
     const db = database();
     const a = await step(db, kind, (c) => c.kind === 'generation' && lastOpenAi ? new Response('busy', { status: 503 }) : brain(() => ({ uk: false, en: false }))(c));
     assert.equal(a.translationReviews, 1, say(a.calls)); assert.equal(db.tr.length, 0);
-    const b = await step(db, kind, (c) => { generated = () => lastOpenAi ? { translation_ua: ['виправлений переклад'], translation_en: ['corrected'], example_translation_ua: 'Вони хотіли виправлений переклад.', example_highlights_uk: ['виправлений переклад'] } : {}; return brain(() => ({}))(c); });
+    const b = await step(db, kind, (c) => { generated = () => lastOpenAi ? { translation_ua: ['робити виправлений переклад'], translation_en: ['corrected'], example_translation_ua: 'Вони хотіли робити виправлений переклад.', example_highlights_uk: ['робити виправлений переклад'] } : {}; return brain(() => ({}))(c); });
     generated = () => ({});
-    assert.equal(b.translationReviews, 1, 'only the corrected proposal is reviewed: ' + say(b.calls)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:виправлений переклад'], say(b.errors));
+    assert.equal(b.translationReviews, 1, 'only the corrected proposal is reviewed: ' + say(b.calls)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:робити виправлений переклад'], say(b.errors));
   });
   test(`${word}: the old example refused once -> the next calls of the job never keep it and do not review it again`, async () => {
     const db = await oldContent(kind, ['uk', 'en'], true);
@@ -488,7 +488,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
     let n = 0;
     const r = await queue(db, kind, (c) => { if (c.kind === 'review') for (const x of c.refs) if (x.missing.join() === 'example') english.push(JSON.stringify(x));
       return c.kind === 'review' ? reply(c, otherSense(c, () => true, (x) => x.missing.length === 1 || n++ > 0)) : reply(c, proposals(c)); });
-    assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:новий переклад']); assert.equal(db.ex.length, 1); assert.equal(conflictOf(db)?.value, 'summons');
+    assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:робити новий переклад']); assert.equal(db.ex.length, 1); assert.equal(conflictOf(db)?.value, 'summons');
     assert.ok(english.length > 0 && english.every((e) => !e.includes('summons')), say(english));
   });
   test(`R-EN, ${kind}: the example is asked for in a later call -> still compared with the Ukrainian alone`, async () => {
@@ -502,7 +502,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
   test(`R-EN, ${kind}: the Ukrainian itself is wrong -> refused, retired as before`, async () => {
     const db = await oldContent(kind, ['uk'], true);
     const r = await queue(db, kind, (c) => c.kind === 'review' ? reply(c, otherSense(c, () => false)) : reply(c, proposals(c)));
-    assert.notEqual(r.end, 'done', say(r)); assert.ok(!shown(db, 'uk').includes('ai_fallback:новий переклад')); assert.equal(conflictOf(db), undefined);
+    assert.notEqual(r.end, 'done', say(r)); assert.ok(!shown(db, 'uk').includes('ai_fallback:робити новий переклад')); assert.equal(conflictOf(db), undefined);
   });
   test(`R-EN, ${kind}: accepted, the publication fails -> published later without a second payment, the conflict kept`, async () => {
     const db = await oldContent(kind, ['uk'], true); failing(db, 1);
@@ -568,7 +568,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
   test(`C-1216-05, ${kind}: no entry is proven -> the Ukrainian is checked and published alone, no AI English, in one job without a second payment`, async () => {
     for (const verdict of ['other', 'unclear']) { entryMatch = () => verdict; const db = both(); const seen: string[] = [];
       const r = await queue(db, kind, (c) => { seen.push(JSON.stringify(c.refs)); return brain(() => ({}))(c); });
-      assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:новий переклад']); assert.ok(!db.tr.some((t) => t.language_code === 'en' && t.source === 'ai_fallback'));
+      assert.equal(r.end, 'done', say(r)); assert.deepEqual(shown(db, 'uk'), ['ai_fallback:робити новий переклад']); assert.ok(!db.tr.some((t) => t.language_code === 'en' && t.source === 'ai_fallback'));
       assert.deepEqual(db.bindings[CARD[kind]].accepted, []); assert.ok(seen.every((x) => !/summons|head for/.test(x)), say(seen));
       const again = await step(db, kind, brain(() => ({ uk: false }))); assert.equal(again.translationReviews + again.generation, 0, say(again.calls)); }
   });
@@ -594,7 +594,7 @@ for (const kind of ['lexeme', 'expression'] as const) for (const [fault, kept] o
   plainTest(`C-1216-07, ${kind}: the old translation is refused (${fault}), the new one too -> the old one stays${kept ? '' : ', marked unconfirmed (C-1216-13)'}`, async () => {
     const db = await oldContent(kind, ['uk', 'en'], true); const before = shown(db, 'uk'); let marked = 0, paid = 0;
     const own = (c: Call) => verdicts(c, () => ({})).map((v: any, i: number) => {
-      const old = c.refs[i].answer?.translation_ua?.[0] === 'старий переклад';
+      const old = c.refs[i].answer?.translation_ua?.[0] === 'робити старий переклад';
       const scope = false, form = true;   // C-1216-08: as the live reviewer answers - the flags are the same for a long and for a wrong translation
       return { ...v, translation_supported: false, supported: false, meaning_uk: scope, natural_uk: form, uk_scope_supported: scope, uk_well_formed: form, en_scope_supported: false, meaning_en: false,
         refusal_kind: old ? (fault === 'added' ? 'retold' : fault) : 'meaning', added_content: old && fault === 'added' ? 'сидіти' : '', quality_reason: 'q', reason: 'r', translation_reason: 't',
@@ -605,9 +605,9 @@ for (const kind of ['lexeme', 'expression'] as const) for (const [fault, kept] o
     if (kept) return;   // C-1216-13: the next analysis - an accepted review (of the old one) or an accepted new one ends the mark
     for (const uk of [true, false]) { const next = { ...database() }; next.tr.push(...structuredClone(db.tr)); next.ex.push(...structuredClone(db.ex));
       for (const t of [...next.tr, ...next.ex]) for (const p of ['job_publication', 'g7_publication']) if (t.enrichment_evidence?.[p]) t.enrichment_evidence[p].job_id = uuid(901);
-      await queue(next, kind, uk ? brain(() => ({})) : brain((x: any) => ({ uk: x.answer?.translation_ua?.[0] !== 'старий переклад' })));
+      await queue(next, kind, uk ? brain(() => ({})) : brain((x: any) => ({ uk: x.answer?.translation_ua?.[0] !== 'робити старий переклад' })));
       assert.ok(!next.tr.some((t) => t.enrichment_evidence?.g7_unconfirmed), say(next.tr)); assert.equal(shown(next, 'uk').length, 1);
-      assert.equal(shown(next, 'uk')[0], uk ? before[0] : 'ai_fallback:новий переклад'); }
+      assert.equal(shown(next, 'uk')[0], uk ? before[0] : 'ai_fallback:робити новий переклад'); }
   });
 }
 
@@ -653,7 +653,7 @@ for (const { kind, langs, name } of CLASSES) {
     await slowStep(db, kind, true, refusedAll);
     assert.equal(marks(db), langs.length);
     db.verdictRows.length = 0;
-    generated = () => ({ translation_ua: ['інший переклад'], translation_en: ['another one'], example_translation_ua: 'Вони хотіли інший переклад.', example_highlights_uk: ['інший переклад'] });
+    generated = () => ({ translation_ua: ['робити інший переклад'], translation_en: ['another one'], example_translation_ua: 'Вони хотіли робити інший переклад.', example_highlights_uk: ['робити інший переклад'] });
     const r = await step(db, kind, brain((x) => /старий|old/.test(JSON.stringify(x.answer)) ? { uk: false, en: false } : {}));
     generated = () => ({});
     assert.equal(marks(db), 0, say(r.errors));
@@ -702,7 +702,7 @@ for (const kind of ['lexeme', 'expression'] as const) {
   test(`C-1217-09 ${kind}: the card shows another translation now -> the example of this job is asked again`, async () => {
     const db = await oldContent(kind, ['uk', 'en'], true);
     await step(db, kind, brain(() => ({})));
-    db.ex[0].enrichment_evidence.job_publication.card_translation = 'інший переклад';
+    db.ex[0].enrichment_evidence.job_publication.card_translation = 'робити інший переклад';
     const b = await step(db, kind, brain(() => ({})));
     assert.ok(b.calls.length > 0 && b.translationReviews === 0, say(b.calls));
   });
@@ -874,3 +874,19 @@ test('C-1217-16: no place for any card of the call -> not one of the waits is co
     t.later(60); const b = t.run([card2(4)], 18000); (await t.next('generation')).answer(); assert.equal(continuationWaitOf(aiErrors(await b))?.kind, 'budget', 'another call, the places are free');
   } finally { t.end(); }
 });
+// C-1218-02 (være god og gøy): the repaired highlights are right, the second reviewer doubts the same, already accepted sentence
+for (const kind of ['lexeme', 'expression'] as const) for (const right of [true, false]) {
+  test(`C-1218-02 ${kind}: the repair ${right ? 'marks the right words, an accepted sentence is not judged twice' : 'is still wrong -> the highlights stay pending'}`, async () => {
+    const db = database(); let n = 0; const judged: any[] = [];
+    const r = await step(db, kind, (c) => {
+      if (c.kind !== 'review') return reply(c, c.kind === 'generation' ? proposals(c) : []);
+      const first = n++ === 0; judged.push(...c.refs);
+      return reply(c, verdicts(c, () => ({})).map((v) => first || !right ? { ...v, highlights: false, highlights_supported: false, highlights_nb: false, highlights_uk: false, example_reason: 'the wrong fragment' }
+        : { ...v, form_supported: false, supported: false, example_reason: 'the form is not supported', reason: 'the form is not supported' }));
+    });
+    assert.deepEqual(r.errors, [], say(r.errors)); assert.equal(db.ex.length, 1); const h = db.ex[0].enrichment_evidence;
+    assert.equal(h.review.highlight_review.status, right ? 'accepted' : 'pending', say(h.review.highlight_review));
+    if (right) { assert.equal(h.review.status, 'accepted'); assert.match(h.review.highlight_repair_note.reason, /form is not supported/); assert.ok(h.example_highlights?.nb?.fragments?.length, say(h.example_highlights)); }
+    assert.ok(judged.every((x) => !('accepted_review' in x)), 'the second reviewer is not told about the first approval');
+  });
+}

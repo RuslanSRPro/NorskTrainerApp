@@ -34,3 +34,43 @@ export function listedEquivalentsReason(answer: any, missing: readonly string[],
   }
   return null;
 }
+
+// C-1218-02 (audit C1218_01): the part of speech of a Ukrainian translation, where its form alone proves it wrong. Measured on
+// every AI word translation of the database on 17.12.2026: adjective 4 of 200 («несхильно», «погано», «сухе», «слабке світло»),
+// verb 2 («виняток», «пилосос»), no correct one caught. What the form does not prove is left to the reviewer: a genitive or
+// prepositional phrase for an adjective («без грошей», «великої статури»), every noun («мати», «дебати» end like an infinitive).
+const ADJECTIVE_WITHOUT_ENDING = new Set('багато небагато мало чимало кілька декілька досить забагато замало інакше обидва обоє троє двоє'.split(' '));
+const VERB_WITHOUT_INFINITIVE = new Set('слід треба варто можна потрібно необхідно належить годиться доводиться хочеться здається щастить'.split(' '));
+export function translationPosReason(answer: any, missing: readonly string[], pos?: string | null): string | null {
+  if (!missing.includes('translation_ua') || !Array.isArray(answer?.translation_ua) || !['adjective', 'verb'].includes(String(pos))) return null;
+  for (const value of answer.translation_ua) {
+    const w = words(String(value ?? '').replace(/\s*\([^)]*\)/g, '').replace(/[«»"„“”,.;:!?]/g, ' ').replace(/\u0301/g, ''));
+    if (!w.length || w.some((x) => !/^[а-яіїєґ'’ʼ-]+$/u.test(x))) continue;
+    const bad = pos === 'adjective'
+      ? !ADJECTIVE_WITHOUT_ENDING.has(w[0]) && !w.some((x) => /(?:ий|ій|їй)$/u.test(x)) && /[оеєая]$/u.test(w[0])
+      : !w.some((x) => ukInfinitive(x) || VERB_WITHOUT_INFINITIVE.has(x));
+    if (bad) return `TRANSLATION_QUALITY_FAILED: uk_well_formed — «${String(value).slice(0, 120)}» is not ${pos === 'adjective'
+      ? 'an adjective in its dictionary form (masculine nominative singular, -ий / -ій)' : 'a verb (its dictionary form is the infinitive, -ти / -тися)'}; ` +
+      `the card is ${pos === 'adjective' ? 'an adjective' : 'a verb'}. Return an equivalent of that part of speech.`;
+  }
+  return null;
+}
+
+// C-1218-02: the card translation and the Ukrainian word highlighted in its example. Different words are only a reason to LOOK
+// (an inflected form, an aspect pair, a phrase around the same word are the same word); nothing is refused by this comparison.
+const stemWords = (s: string) => (s.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\u0301/g, '').match(/[а-яіїєґ'’ʼ-]+/gu) ?? [])
+  .filter((x) => x.length > 2 && !CONNECTOR.has(x) && !/^(?:хтось|щось|когось|чогось|комусь|чомусь|кимсь|чимось|себе|собі|собою|бути|був|була|було|були)$/u.test(x));
+const consonants = (x: string) => x.replace(/[аеєиіїоуюяьй'’ʼ-]/gu, '');   // називати / назвати, посилати / послати
+const common = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+const sameWord = (a: string, b: string) => {
+  if (a === b) return true;
+  const i = common(a, b);
+  return i >= 4 || i >= Math.min(a.length, b.length) - 1 && i >= 2 || i >= 2 && common(consonants(a), consonants(b)) >= 3;
+};
+export function exampleWording(answer: any, translation: unknown): { card_translation: string; word_in_example: string[] } | null {
+  const card = String(Array.isArray(translation) ? translation[0] ?? '' : translation ?? '').trim();
+  const shown = (Array.isArray(answer?.example_highlights_uk) ? answer.example_highlights_uk : []).map(String);
+  const a = stemWords(card), b = stemWords(shown.join(' '));
+  if (!a.length || !b.length || a.some((x) => b.some((y) => sameWord(x, y)))) return null;
+  return { card_translation: card, word_in_example: shown };
+}

@@ -1,5 +1,5 @@
 import { MAIN_SENSE_RULE_WORD, HIGHLIGHT_RULE, APPROXIMATE_PATH_RULE } from './main-sense-rules.ts';
-import { SHORT_EQUIVALENT_RULE } from './translation-review-policy.ts';   // C-1216-05
+import { SHORT_EQUIVALENT_RULE, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, GENERATE_WORDING_RULE } from './translation-review-policy.ts';   // C-1216-05
 import { parseAnswerJson } from './stress-marks.ts';
 import { requireCallTime, OPENAI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: cost of each call
@@ -65,7 +65,7 @@ earlier answer: do not repeat that answer. Fill ONLY the fields named in "missin
 strings / arrays for the others. At most "max_variants" translations per language, most common first,
 natural Ukrainian (no calques).
 ${SHORT_EQUIVALENT_RULE}
-An example (only if requested) is one simple natural Bokmål sentence in
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${GENERATE_WORDING_RULE}An example (only if requested) is one simple natural Bokmål sentence in
 the SAME sense, preferably an attested example of the context, with its Ukrainian translation, and exact
 highlight substrings of the target word in each sentence (never insert brackets). ${HIGHLIGHT_RULE} notes_ua stays empty
 unless requested. If the context does not support a meaning, return empty fields with refusal_code and refusal_reason; never guess. ${APPROXIMATE_PATH_RULE} SENSES (C-1116-18): when the context lists senses (ids such as «sense 36320:2» or «sense 52978891») or several dictionary articles, every translation must render exactly ONE of them; return its id (the text after «sense », or the NAOB article slug when that article has no sense ids) in sense_ref. When the context has sense_choice_required and no single record can be justified for this card, return sense_ref empty and the translations empty instead of guessing. Otherwise sense_ref may be empty. Also return sense_refs (the same ids, one per translation, in order). ${MAIN_SENSE_RULE_WORD}

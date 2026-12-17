@@ -1,11 +1,11 @@
-import { listedEquivalentsReason } from './translation-form.ts';   // C-1216-22
+import { listedEquivalentsReason, translationPosReason, exampleWording } from './translation-form.ts';   // C-1216-22
 import { requireCallTime, GEMINI_MIN_START_MS } from './call-deadline.ts';   // C-1217-14
 import { recordAiUsage } from './ai-usage.ts';   // C-1207-09: cost of the Gemini word review
 import { reviewInputForModel } from './review-risk.ts';   // C-1207-10: blind review of a requested translation
 import { exampleTarget, exampleTargetError, exampleTargetEvidence, highlightScopeEvidence, highlightDecision, HIGHLIGHT_SPLIT_RULE, EXAMPLE_TARGET_RULE } from './example-target.ts';
 import { openAiJson, jsonObject, OPENAI_WORD_MODEL } from './openai-json.ts';
 import { RETAINED_ENGLISH_RULE, retainedEnglishConflict } from './retained-english.ts';   // C-1216-02
-import { expectedEquivalentsProperty, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
+import { CONTENT_RULES_VERSION, EXPLANATION_READING_RULE, EXAMPLE_SENTENCE_RULE, EXAMPLE_WORDING_NOTE, expectedEquivalentsProperty, TRANSLATION_QUALITY_RULE, translationQualityProperties, translationQualityResult } from './translation-review-policy.ts';
 // C-1207-06 (A): one verdict per translation pair
 import { TRANSLATION_PAIRS_RULE, translationPairsProperties, translationPairsResult, pairsRefusal, trimAnswerToPairs } from './translation-review-policy.ts';
 import { createTranslationBinding, PUBLISHED_WITHOUT_EXPLANATION, type PublicationProof } from '../_shared/ai-review-binding.ts';
@@ -772,9 +772,11 @@ export function noTranslationReturned(list: unknown): boolean {
 }
 
 // C-1216-22: the rule in words for a refused list (retry prompt, G7 feedback, problem list); nothing for other reasons
-export function listedDetail(reason: string | null, input: ReviewInput): { detail?: string } {
+export function listedDetail(reason: string | null, input: ReviewInput): { detail?: string; reason?: string } {
   const detail = reason === 'AI_SINGLE_TRANSLATION_REQUIRED' ? listedEquivalentsReason(input.answer, input.missing, input.lemma, input.pos) : null;
-  return detail ? { detail } : {};
+  // C-1218-02: refused by the form of the translation - the reason in words replaces the code
+  const form = reason === 'AI_POS_SENSE_REVIEW_REJECTED' ? translationPosReason(input.answer, input.missing, input.pos) : null;
+  return detail ? { detail } : form ? { reason: form } : {};
 }
 
 export function sourceSenseError(input: ReviewInput): string | null {
@@ -800,6 +802,8 @@ export function sourceSenseError(input: ReviewInput): string | null {
       }
       // C-1216-22 (D115): several equivalents in one line («вішалка, причіп»)
       if (listedEquivalentsReason(input.answer, [field], input.lemma, input.pos)) return 'AI_SINGLE_TRANSLATION_REQUIRED';
+      // C-1218-02: an adverb or a noun as the translation of an adjective, a noun as that of a verb
+      if (translationPosReason(input.answer, [field], input.pos)) return 'AI_POS_SENSE_REVIEW_REJECTED';
     }
     if (field === 'example' && (typeof input.answer?.example_nb !== 'string' || !input.answer.example_nb.trim())) {
       return 'AI_REQUESTED_EXAMPLE_MISSING';
@@ -981,6 +985,15 @@ export function reviewDecisions(inputs: ReviewInput[], parsed: unknown): Map<num
   return decisions;
 }
 
+// C-1218-02: the example renders the unit by another Ukrainian word than the card: a reason to look, never a refusal by itself
+export function wordingOf(input: ReviewInput): { example_wording?: NonNullable<ReturnType<typeof exampleWording>> } {
+  const w = input.missing.includes('example') ? exampleWording(input.answer, input.answer?.translation_ua) : null;
+  return w ? { example_wording: w } : {};
+}
+// what the word reviewer wrote before its verdicts (an expression keeps it in checks); it was not stored for words
+const reviewNotes = (row: any) => ({ rules: CONTENT_RULES_VERSION, review_notes: { expected_equivalents: row?.expected_equivalents ?? null,
+  added_content: row?.added_content ?? null, refusal_kind: row?.refusal_kind ?? null } });
+
 export const REVIEW_POLICY_VERSION = 'd10_review_source_example_v2';
 
 export async function reviewGenerated(inputs: ReviewInput[],
@@ -1008,7 +1021,7 @@ export async function reviewGenerated(inputs: ReviewInput[],
       } } : {}) });
   }
   const eligible = inputs.filter(input => sourceSenseError(input) === null).map(input => ({ ...input, example_target:exampleTargetEvidence(input),
-    highlight_scope:highlightScopeEvidence(input), unchanged_form_check: unchangedFormCheck(input) }));
+    highlight_scope:highlightScopeEvidence(input), unchanged_form_check: unchangedFormCheck(input), ...wordingOf(input) }));
   if (!eligible.length) return reviewDecisions(inputs, []);
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
@@ -1118,7 +1131,7 @@ A source-attested Norwegian example with a wrong Ukrainian translation must stil
 If rejecting such a pair, identify whether the translation changes the meaning or the source
 identity is mismatched; a bare claim that the attested example lacks support is insufficient.
 Check its Ukrainian translation if provided, and notes if requested.
-${keptNote}Require semantic equivalence, not just related meanings: preserve a period versus a moment,
+${EXPLANATION_READING_RULE}${EXAMPLE_SENTENCE_RULE}${eligible.some((x: any) => x.example_wording) ? EXAMPLE_WORDING_NOTE : ''}${keptNote}Require semantic equivalence, not just related meanings: preserve a period versus a moment,
 a process versus a result, and whole versus part. A waxing/growing-moon period is not
 an exact equivalent of the astronomical instant of new moon. Check translation_constraints. An adjective use of
 ny or rask does not support a noun entry. Reject unsupported, ambiguous or uncertain answers.
@@ -1252,7 +1265,13 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
         form_supported: typeof row?.form_supported === 'boolean' ? row.form_supported : null,
         language_pair_supported: typeof row?.language_pair_supported === 'boolean' ? row.language_pair_supported : null,
         highlights_supported: typeof row?.highlights_supported === 'boolean' ? row.highlights_supported : null,
-        translation_quality: row?.translation_quality ?? null,
+        translation_quality: row?.translation_quality ?? null, ...reviewNotes(row),
+        // C-1218-02: the highlights are judged separately, also when another part of the example was refused (as for an expression)
+        ...(row && !protocol && input.missing.includes('example') ? (() => {
+          const hl = highlightDecision(input, { nb: row.highlights_nb, uk: row.highlights_uk, all: row.highlights_supported });
+          return { highlight_review: highlightReview(input.answer, hl.supported,
+            { code_error: hl.checks.code_error, model_verdict: row.highlights_supported, model_reason: row.reason }), highlight_checks: hl.checks };
+        })() : {}),
         example_target: exampleTargetEvidence(input) });
     }
     if (decisions.get(input.ref) === null) {
@@ -1261,7 +1280,7 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
       const hl = highlightDecision(input, { nb: row.highlights_nb, uk: row.highlights_uk, all: row.highlights_supported });
       onAccepted?.(input.ref, { version: QUALITY_VERSION, status: 'accepted',
         provider, model: reviewModel, policy_version: REVIEW_POLICY_VERSION, reason: acceptedReviewReason(row.reason),
-        translation_quality: row.translation_quality,
+        translation_quality: row.translation_quality, ...reviewNotes(row),
         ...(JSON.parse(input.context).kept_english_translation || JSON.parse(input.context).kept_ukrainian_translation
           ? { language_pair_supported: row.language_pair_supported === true } : {}),
         ...(row.retained_language_conflict ? { retained_language_conflict: row.retained_language_conflict } : {}),   // C-1216-02
