@@ -27,6 +27,19 @@ test('accepted, no verdict and a failed call are three different outcomes; nothi
   for (const [v, want] of [[answer([verdict(true)]), 'accepted'], [answer([]), 'no_verdict'], [() => new Response('busy', { status: 503 }), 'call_failed']] as const) for (const variant of ['word-gemini', 'word-luna']) {
     reply = v as any; const r = await run({ variant, batch_size: 1, cases: [c('W01')] }); assert.equal(r.body.results[0].outcome, want, variant); assert.equal(sent.length, 1); }
 });
+test('C-1218-07: the draft rule changes only the example beside a finished card translation, only in its own variant', async () => {
+  reply = answer([verdict(true)]); const q = (t: string) => JSON.parse(t.slice(t.lastIndexOf('[{"ref"')))[0];
+  const lexin = (uk: string, hl: string[]) => ({ id: 'W01', input: { lemma: 'trykke', pos: 'verb', missing: ['example'], context: JSON.stringify({ lemma: 'trykke', pos: 'verb', article_id: '1', dictionary: 'bm',
+    definitions: ['presse'], examples: ['det trykker'], card_translation: { uk: 'тиснути', en: 'press' }, translation_constraints: ['other rule', 'The card shows the translation «тиснути» / «press»: in the Ukrainian sentence render the target by «тиснути» in a form.'] }),
+    answer: { example_nb: 'det trykker', example_translation_ua: uk, example_highlights_nb: ['trykker'], example_highlights_uk: hl } } });
+  const one = async (variant: string, x: any) => { await run({ variant, batch_size: 1, cases: [x] }); assert.equal(sent.length, 1); return sent[0].text; };
+  const other = lexin('Це гнітить.', ['гнітить']), same = lexin('Це тисне.', ['тисне']);
+  const now = await one('word-luna', other); assert.equal(q(now).example_wording, undefined); assert.ok(now.includes('render the target by «тиснути»'));
+  const draft = await one('word-luna-draft', other); assert.deepEqual(q(draft).example_wording, { card_translation: 'тиснути', word_in_example: ['гнітить'] });
+  assert.ok(!draft.includes('render the target by «тиснути»')); assert.ok(draft.includes('need not repeat') && draft.includes('other rule') && draft.includes('EXAMPLE WORDING:'));
+  assert.equal(q(await one('word-luna-draft', same)).example_wording, undefined);
+  assert.equal(await one('word-luna-draft', c('W01')), await one('word-luna', c('W01')));
+});
 test('no repeats or edited rules for words; the dry run calls no model', async () => {
   assert.equal((await run({ variant: 'word-luna', repeats: 2, cases: [c('W01')] })).status, 400); assert.equal((await run({ variant: 'word-luna', edits: [{ find: 'a', replace: 'b' }], cases: [c('W01')] })).status, 400);
   const d = await run({ dry_run: true, cases: [c('W01')] }); assert.deepEqual(d.body.checks, [{ id: 'W01', source_error: null }]); assert.equal(sent.length, 0);
