@@ -1,3 +1,4 @@
+import { withoutDownloadTimes } from '../_shared/lexin-ai-translation-carry.ts';   // C-1217-06
 import { addressCode, type DefinitionGroup } from '../_shared/ordbokene-expression-groups.ts';
 import { expressionUsageEvidence } from '../_shared/expression-source-usage.ts';
 import { QUALITY_VERSION } from './pos-sense-guard.ts';
@@ -513,7 +514,8 @@ export function currentExpressionEvidence(row: any, id: string, currentContext?:
         definitions: s.definitions, sources: s.sources, usage: s.usage,
         senses: s.senses?.map((v: any) => ({ ref: v.ref, definition: v.definition, address: v.address })),
       });
-      if (!sameJson(basis(e.source), basis(JSON.parse(currentContext)))) return false;
+      // C-1217-06: the same article downloaded again is the same basis (its content is compared by sha256 and by the text)
+      if (!sameJson(withoutDownloadTimes(basis(e.source)), withoutDownloadTimes(basis(JSON.parse(currentContext))))) return false;
     } catch { return false; }
   }
   try {

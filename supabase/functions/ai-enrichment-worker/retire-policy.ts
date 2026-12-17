@@ -66,6 +66,18 @@ export function comparableExplanation(v: unknown): string {
   const text = decodeHtmlEntities(String(v ?? ''));
   return normText(naobOwnText(text) || text).replace(/^[\s;,.:|]+|[\s;,.:|]+$/g, '').trim();
 }
+// C-1217-05 (D116, decided 17.12.2026): the dictionary changed the explanation of the SAME article / node. The old translation is
+// then reviewed against today's explanation (it was: AI_BASIS_LOST in every analysis, never checked again - foreta seg «ta seg
+// til» -> «ta seg til; gjøre»). Nothing is confirmed here: the review decides, today's expected sense is established before it
+// (planKeptPairs), a refused old translation stays marked until a new one is accepted (D108). Only punctuation, case or the cut
+// into lines differ -> the explanation is the same. Lost stays: another article, a missing node, a contradiction, two equal candidates.
+const wordsOnly = (v: unknown) => comparableExplanation(v).replace(/[^\p{L}\p{N}[\]()≠=«»/%-]+/gu, ' ').trim();
+const explanationParts = (v: unknown) => String(v ?? '').split(';').map(wordsOnly).filter(Boolean);
+export function explanationChange(before: string, now: readonly string[]): 'same_words' | 'supplemented' | 'rewritten' {
+  if (now.length === 1 && wordsOnly(before) === wordsOnly(now[0])) return 'same_words';
+  const old = explanationParts(before);
+  return old.length && now.length === 1 && old.every((p) => explanationParts(now[0]).includes(p)) ? 'supplemented' : 'rewritten';
+}
 /** The identity of one source record (an address of an explanation / sense / source): null = not identifiable. */
 export function basisIdentityKey(address: unknown): string | null {
   const a: any = address;
@@ -182,7 +194,7 @@ export function basisFactRequests(rows: readonly OldRow[], todayContext: unknown
 }
 export type BasisLossReason = 'no_basis_today' | 'selected_sense_unaddressed' | 'naob_node_missing' | 'other_source' |
   'node_not_verified_today' | 'article_conflict' | 'article_headword_differs' | 'explanation_differs' | 'ambiguous_candidates';
-export type BasisContinuity = { lost: boolean; mode: 'identity' | 'content' | null; reason: BasisLossReason | null;
+export type BasisContinuity = { lost: boolean; mode: 'identity' | 'content' | 'changed' | null; reason: BasisLossReason | null;
   evidence: Record<string, unknown> };
 // C-1207-16 (query 1071 B: «(for)», «(for)_3» -> headword «for»): the headword of an ADDRESS - its homograph number
 // removed and, only when the whole address base is wrapped in one pair of parentheses (NAOB's notation of a headword
@@ -196,8 +208,9 @@ const slugHeadword = addressHeadword;
 // C-1217-01 (control runs 16.12: spørre ut, spørre seg for, spørre seg selv, spør om): before 10.12 the paragraphs of ONE Ordbøkene
 // definition were kept as a plain list without senses, so the old answer could not name its sense and the card was never checked
 // again. Which paragraph it rendered does not matter when ALL of them, in their order, are exactly today's one explanation of the
-// same article (the rule of C-1215-04). One old source, not NAOB (its nodes are proven by identity); anything else stays lost.
-function unaddressedParagraphsJoined(oldContext: unknown, todayContext: unknown): Record<string, unknown> | null {
+// same article (the rule of C-1215-04). One old source, not NAOB (its nodes are proven by identity). C-1217-05: the one explanation
+// of the same article only got more -> changed; a paragraph that is gone leaves the rendered one unknown -> lost.
+function unaddressedParagraphs(oldContext: unknown, todayContext: unknown): Record<string, unknown> | null {
   const c = contextObject(oldContext);
   const sources = Array.isArray(c?.sources) ? c.sources : [];
   const parts = (Array.isArray(c?.definitions) ? c.definitions : []).filter((d: unknown) => typeof d === 'string' && d.trim()).map((d: string) => d.trim());
@@ -205,9 +218,12 @@ function unaddressedParagraphsJoined(oldContext: unknown, todayContext: unknown)
   const key = basisIdentityKey(sources[0]), provider = String(sources[0]?.provider ?? '');
   if (!key || provider === 'NAOB') return null;
   const today = basisRecords(todayContext).filter((r) => r.key === key);
-  if (today.length !== 1 || comparableExplanation(parts.join('; ')) !== comparableExplanation(today[0].text)) return null;
+  if (today.length !== 1) return null;
+  const change = explanationChange(parts.join('; '), [today[0].text]);
+  if (change === 'rewritten' || (change === 'supplemented' && today[0].hint)) return null;
   return { provider, old: { provider, article_id: sources[0].article_id ?? null, key, explanation: parts.join('; ') },
-    today: { article_id: today[0].address?.article_id ?? null, hint: today[0].hint, explanation: today[0].text }, checks: ['all_old_explanations_joined'] };
+    today: { article_id: today[0].address?.article_id ?? null, hint: today[0].hint, explanation: today[0].text },
+    ...(change === 'supplemented' ? { change } : { checks: ['all_old_explanations_joined'] }) };
 }
 /** Whether the basis one old row was approved with is today's basis, proven by identity or by content (see above). */
 export function basisContinuity(evidence: unknown, todayContext: unknown, facts: NaobBasisFacts = {},
@@ -221,13 +237,22 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
   if (contextObject(oldContext)?.basis !== 'expression' || contextObject(todayContext)?.basis !== 'expression') return keep(null);
   const sel = selectedOldRecord(e, rank);
   if (!sel) {
-    const joined = unaddressedParagraphsJoined(oldContext, todayContext);   // C-1217-01
-    return joined ? keep('content', joined) : lose('selected_sense_unaddressed', { rank });
+    const joined = unaddressedParagraphs(oldContext, todayContext);   // C-1217-01, C-1217-05
+    return joined?.change ? { lost: false, mode: 'changed', reason: 'explanation_differs', evidence: joined }
+      : joined ? keep('content', joined) : lose('selected_sense_unaddressed', { rank });
   }
   const old = { provider: sel.provider, slug: sel.address?.slug ?? null, anchor_id: sel.address?.anchor_id ?? null,
     article_id: sel.address?.article_id ?? null, key: sel.key, explanation: sel.text };
   const today = basisRecords(todayContext);
   const same = (r: BasisRecord) => comparableExplanation(r.text) === comparableExplanation(sel.text);
+  // C-1217-05: the records are of the proven article / node, none has the old explanation
+  const changed = (rs: BasisRecord[], ev: Record<string, unknown>): BasisContinuity => {
+    const own = rs.filter((r) => !r.hint);
+    if (!own.length) return lose('explanation_differs', ev);   // the old source is only a hint today: another basis
+    const change = explanationChange(sel.text, own.map((r) => r.text));
+    return change === 'same_words' ? keep('content', { provider: sel.provider, ...ev, checks: ['same_words'] })
+      : { lost: false, mode: 'changed', reason: 'explanation_differs', evidence: { provider: sel.provider, ...ev, change } };
+  };
   const show = (r: BasisRecord) => ({ slug: r.address?.slug ?? null, anchor_id: r.address?.anchor_id ?? null,
     article_id: r.address?.article_id ?? null, hint: r.hint, explanation: r.text });
   if (sel.provider === 'NAOB') {
@@ -303,7 +328,7 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
       old_identity: oldIdWithoutNode ? 'not_the_approved_snapshot' : oldFact?.identity ? 'undetermined' : 'not_recorded',
       today: { ...show(matches[0]), identity_sha: curOf(matches[0]).sha, identity_source: curOf(matches[0]).identity_source ?? 'recorded' } });
     return matches.length > 1 ? lose('ambiguous_candidates', { old, today: matches.map(show) })
-      : lose('explanation_differs', { old, today: pool.map(show) });
+      : changed(pool, { old, today: pool.map(show) });
   }
   // Ordbøkene, Lexin, Wiktionary: the same article / entry and the same explanation of the selected sense
   if (!sel.key) return lose('selected_sense_unaddressed', { old });
@@ -322,7 +347,7 @@ export function basisContinuity(evidence: unknown, todayContext: unknown, facts:
       return keep('content', { provider: sel.provider, old, today: show(candidates[0]), checks: ['all_old_explanations_joined'] });
     }
   }
-  return lose('explanation_differs', { old, today: candidates.map(show) });
+  return changed(candidates, { old, today: candidates.map(show) });
 }
 /** C-1215-04: the problem in one short line (the report shows it as it is); the full comparison goes in its own field. */
 export function basisLossText(reason: BasisLossReason | null, evidence: any): string {

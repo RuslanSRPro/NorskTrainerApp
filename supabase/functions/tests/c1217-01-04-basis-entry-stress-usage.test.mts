@@ -19,7 +19,8 @@ test('C-1217-01: the old paragraphs without senses are exactly today\'s explanat
 });
 test('C-1217-01: anything added, removed, reordered, of another article or of two sources stays lost', () => {
   const old = ctx('9', ['a b', 'c d']);
-  for (const today of ['a b; c d; e f', 'a b', 'c d; a b']) assert.equal(lost(old, ctx('9', [today])).reason, 'selected_sense_unaddressed', today);
+  assert.equal(lost(old, ctx('9', ['a b; c d; e f'])).mode, 'changed');   // C-1217-05: only more was added
+  for (const today of ['a b', 'a b; x y']) assert.equal(lost(old, ctx('9', [today])).reason, 'selected_sense_unaddressed', today);
   assert.equal(lost(old, ctx('8', ['a b; c d'])).lost, true);
   assert.equal(lost({ ...old, sources: [src('9'), src('8')] }, ctx('9', ['a b; c d'])).lost, true);
   const naob = { basis: 'expression', sources: [{ provider: 'NAOB', slug: 'x', anchor_id: '5' }] };

@@ -18,10 +18,10 @@ test('one definition stored as several explanations and now joined: proven for e
     assert.deepEqual([r.lost, r.mode], [false, 'content'], article + ref);
   }
 });
-test('anything added, removed, reordered or from another article is still lost', () => {
+test('anything added, removed, reordered is not the same basis (D116, 17.12: reviewed again, was lost); another article is lost', () => {
   const o = old(split('9', ['a b', 'c d']), 'o:0');
   for (const today of ['a b; c d; e f', 'a b', 'c d; a b', 'a b; c x']) {
-    const r = basisContinuity(o, one('9', today)); assert.equal(r.lost, today !== 'a b', today);   // «a b» alone is exactly the selected sense
+    const r = basisContinuity(o, one('9', today)); assert.deepEqual([r.lost, r.mode], [false, today === 'a b' ? 'content' : 'changed'], today);   // «a b» alone is exactly the selected sense
   }
   assert.equal(basisContinuity(o, one('8', 'a b; c d')).reason, 'other_source');
   assert.equal(basisContinuity(old(split('9', ['a b', 'c d']), 'o:0'), split('9', ['a x', 'c d'])).reason, 'explanation_differs');
