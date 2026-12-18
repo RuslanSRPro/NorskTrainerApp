@@ -15,6 +15,7 @@ import { assignLexinEntries, cardLexinPlan, type SenseCard, type SenseEntry } fr
 import { articleExplanations } from '../_shared/d10-homograph-cards.ts';
 import { cleanTranslationSenseGroups, cleanTranslationText } from '../_shared/lexin-translation-text.ts';
 import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
+import { lexinGender } from '../_shared/lexin-morphology.ts';   // C-1218-28
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
 // Lexin when the Ukrainian Lexin has no entry of this headword.
 import { englishFallback, lexinNodes, lexinUrl, LEXIN_RU_LANG, LEXIN_UK_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -626,6 +627,11 @@ serve(async (req) => {
           entriesMatched++;
           lemMatches++;
           matchedEntryIds.push(entryId);
+          // C-1218-28 (D124-a2.2 step 1): the entry's part of speech and, for a noun, its gender with the inflection text it was
+          // read from, stored on the entry's translation rows (a Lexin candidate without them waits, see _shared/sense-candidates.ts)
+          const entryMorText = entriesOfType(bucket, 'E-mor', 'N-mor').map((m) => String(m.text ?? '').trim()).filter(Boolean).join(' | ') || null;
+          const entryMorph = { source_pos: entryPos, source_morphology: entryMorText,
+            source_gender: entryPos === 'noun' ? lexinGender(entryMorText, String(lemEntries[0]?.text ?? lemma).replace(/~/g, '')).gender : null };
 
           for (const e of entriesOfType(bucket, 'Ukr-lem')) {
             if (!e.text?.trim()) continue;
@@ -648,6 +654,7 @@ serve(async (req) => {
                   source_entry_id: entryIdForRow,
                   source_sub_id: e.sub_id ?? null,
                   entry_order: resolveEntryOrder(entryIdForRow),
+                  ...entryMorph,
                 });
               }
             });
@@ -674,6 +681,7 @@ serve(async (req) => {
                   source_entry_id: entryIdForRow,
                   source_sub_id: e.sub_id ?? null,
                   entry_order: resolveEntryOrder(entryIdForRow),
+                  ...entryMorph,
                 });
               }
             });
@@ -702,6 +710,7 @@ serve(async (req) => {
               source_entry_id: entryIdForRow,
               source_sub_id: e.sub_id ?? null,
               entry_order: resolveEntryOrder(entryIdForRow),
+              ...entryMorph,
             });
           }
 
