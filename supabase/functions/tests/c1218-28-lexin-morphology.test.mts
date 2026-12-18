@@ -114,11 +114,12 @@ test('the worker writes part of speech, gender and the inflection text on the ro
   assert.ok(rows.length >= 1);
   for (const t of rows) {
     assert.equal(t.source_pos, 'noun'); assert.equal(t.source_gender, 'n'); assert.equal(t.source_morphology, 'et styr styret styra styrene');
+    assert.equal(t.source_gender_basis, 'article', 'C-1218-29: the basis is stored');
   }
   const verbs = fixture('vinne');
   for (const c of verbs.cards) { const v = await verbs.run(c.key); assert.equal(v.body.ok, true, JSON.stringify(v).slice(0, 300)); }
   const vr = verbs.tables.entity_translations.filter((t: any) => t.source === 'lexin' && t.translation_type === 'primary');
   assert.ok(vr.length > 0, JSON.stringify(verbs.tables.entity_translations.slice(0, 2)));
   assert.ok(vr.length > 0);
-  for (const t of vr) { assert.equal(t.source_pos, 'verb'); assert.equal(t.source_gender, null, 'a gender only for nouns'); }
+  for (const t of vr) { assert.equal(t.source_pos, 'verb'); assert.equal(t.source_gender, null, 'a gender only for nouns'); assert.equal(t.source_gender_basis, null); }
 });

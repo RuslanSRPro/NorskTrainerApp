@@ -630,8 +630,10 @@ serve(async (req) => {
           // C-1218-28 (D124-a2.2 step 1): the entry's part of speech and, for a noun, its gender with the inflection text it was
           // read from, stored on the entry's translation rows (a Lexin candidate without them waits, see _shared/sense-candidates.ts)
           const entryMorText = entriesOfType(bucket, 'E-mor', 'N-mor').map((m) => String(m.text ?? '').trim()).filter(Boolean).join(' | ') || null;
+          // C-1218-29: the basis of the gender is kept too (article = complete; definite_form = one attested gender)
+          const entryGender = entryPos === 'noun' ? lexinGender(entryMorText, String(lemEntries[0]?.text ?? lemma).replace(/~/g, '')) : null;
           const entryMorph = { source_pos: entryPos, source_morphology: entryMorText,
-            source_gender: entryPos === 'noun' ? lexinGender(entryMorText, String(lemEntries[0]?.text ?? lemma).replace(/~/g, '')).gender : null };
+            source_gender: entryGender?.gender ?? null, source_gender_basis: entryGender?.gender ? entryGender.basis : null };
 
           for (const e of entriesOfType(bucket, 'Ukr-lem')) {
             if (!e.text?.trim()) continue;

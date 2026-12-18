@@ -6,7 +6,7 @@
 //   gate     - in this order, so that no early decision skips a required check (C-1218-26):
 //              1 belonging: the source of both entries (unknown -> wait), the part of speech of the card and of both entries
 //                (missing -> wait; the candidate of another part of speech -> another card; the current entry of another part of
-//                speech -> check_basis), for a noun the gender of both (missing -> wait; nothing in common -> check_basis: no proof
+//                speech -> check_basis), for a noun the gender of both (missing -> wait; neuter against m/f -> check_basis, C-1218-29: no proof
 //                either way, kurs en/et or variants), homograph numbers of one known source (different -> another card);
 //              2 the data: a cut or service-only translation, or no explanation and no example (and no other proven basis) ->
 //                insufficient;
@@ -68,7 +68,11 @@ export function gateCandidate(current: SenseEntry, candidate: SenseEntry, opts: 
   if (cardPos === 'noun') {
     const g1 = genders(current.gender), g2 = genders(candidate.gender);
     if (!g1.length || !g2.length) return { decision: 'wait', reason: 'morphology_missing' };
-    if (!g1.some((g) => g2.includes(g))) return { decision: 'check_basis', reason: 'gender_differs' };
+    // C-1218-29: only neuter against common gender (m / f) is a conflict. Masculine and feminine are variants of one Bokmål noun
+    // («boken» / «boka»), and a definite form proves one attested gender, not the whole set.
+    const common = (gs: string[]) => gs.some((g) => g === 'm' || g === 'f'), neuter = (gs: string[]) => gs.includes('n');
+    const conflict = !g1.some((g) => g2.includes(g)) && ((neuter(g1) && !common(g1) && common(g2) && !neuter(g2)) || (neuter(g2) && !common(g2) && common(g1) && !neuter(g1)));
+    if (conflict) return { decision: 'check_basis', reason: 'gender_differs' };
   }
   if (norm(current.source) === norm(candidate.source) && current.homograph != null && candidate.homograph != null
     && current.homograph !== candidate.homograph) return { decision: 'other_binding', reason: 'homograph' };
