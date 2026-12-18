@@ -10,7 +10,8 @@
 //                either way, kurs en/et or variants), homograph numbers of one known source (different -> another card);
 //              2 the data: a cut or service-only translation, or no explanation and no example (and no other proven basis) ->
 //                insufficient;
-//              3 duplicates: the same Ukrainian words, or a listed aspect pair covering both entries -> the same sense; a pair
+//              3 duplicates: a listed aspect pair covering both entries -> the same sense (the same Ukrainian words only mark the
+//                display, C-1218-30: the reviewer judges them); a pair
 //                covering only the candidate -> «covered»: no extra position, but no proof that the two entries are one sense.
 //   votes    - three answers. A technical failure is no vote. A vote for another binding or for insufficient data is a claim about
 //              the basis -> check_basis, never outvoted. A decision needs two agreeing answers: 3 of 3 -> decided; 2 of 3 with a
@@ -28,17 +29,18 @@
 
 export type SenseEntry = {
   source?: string | null; entry_id?: string | null; homograph?: number | null; pos?: string | null; gender?: string | null;
+  gender_basis?: string | null;   // C-1218-30: article = the complete set; definite_form = one attested gender
   translations_uk: string[]; translations_en?: string[]; explanation_uk?: string | null; examples?: string[];
 };
 // card_pos is required; a missing value (null) is a reason to wait, never a reason to skip a check
 export type ReviewContext = { rules: string; lemma: string; card_pos: string | null; otherBasis?: { key: string; text?: string | null } | null };
 export type GateResult =
-  | { decision: 'classify' }
+  | { decision: 'classify'; display?: 'same_words' }
   | { decision: 'wait'; reason: 'morphology_missing' | 'source_missing' }
   | { decision: 'check_basis'; reason: 'gender_differs' | 'current_pos_differs' }
   | { decision: 'insufficient'; reason: 'no_evidence' | 'broken_translation' }
   | { decision: 'other_binding'; reason: 'homograph' | 'pos' }
-  | { decision: 'same'; reason: 'same_words' | 'aspect_pair' }
+  | { decision: 'same'; reason: 'aspect_pair' }
   | { decision: 'covered'; reason: 'aspect_pair' };
 export type AspectPair = { variant: string; preferred_variant: string };
 
@@ -81,7 +83,9 @@ export function gateCandidate(current: SenseEntry, candidate: SenseEntry, opts: 
   const evidence = !!norm(candidate.explanation_uk) || (candidate.examples ?? []).some((x) => !!norm(x));
   if (!evidence && !ctx.otherBasis) return { decision: 'insufficient', reason: 'no_evidence' };
   // 3 duplicates
-  if (cand.every((w) => cur.includes(w)) && cur.every((w) => cand.includes(w))) return { decision: 'same', reason: 'same_words' };
+  // C-1218-30: the same Ukrainian words are no proof of one sense (rå: «сирий» for raw food and for damp air). The code only marks
+  // that the screen would show the same word (a display question for D124-c); whether the senses are one is the reviewer's to judge.
+  if (cand.every((w) => cur.includes(w)) && cur.every((w) => cand.includes(w))) return { decision: 'classify', display: 'same_words' };
   const pairs = (opts.aspectPairs ?? []).map((p) => [norm(p.variant), norm(p.preferred_variant)]);
   const partnerIn = (side: string[]) => (w: string) => side.includes(w) || pairs.some(([a, b]) => (a === w && side.includes(b)) || (b === w && side.includes(a)));
   if (cand.every(partnerIn(cur)) && !cand.every((w) => cur.includes(w))) {
@@ -133,6 +137,7 @@ export async function collectVotes(state: VoteState | null | undefined, key: str
 // The original text of the dictionary, in its order: the prompt is built from it (a2.2). Only absent values become null / [].
 const entryInput = (x: SenseEntry) => ({
   source: x.source ?? null, entry_id: x.entry_id ?? null, homograph: x.homograph ?? null, pos: x.pos ?? null, gender: x.gender ?? null,
+  gender_basis: x.gender_basis ?? null,
   uk: [...(x.translations_uk ?? [])], en: [...(x.translations_en ?? [])], explanation: x.explanation_uk ?? null, examples: [...(x.examples ?? [])],
 });
 // What the reviewer is given about the pair, as the dictionary gives it.

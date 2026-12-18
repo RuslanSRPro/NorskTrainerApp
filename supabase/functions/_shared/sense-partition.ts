@@ -1,0 +1,95 @@
+// supabase/functions/_shared/sense-partition.ts
+// C-1218-30 (D124-a2.2, step A of design rev 4): how the reviewer's answers about ONE Lexin group become one decision. A Lexin group
+// («;» of Lexin) is a coordinate, not a learning sense: the reviewer says which Ukrainian variants of the group form one sense,
+// which English variants of the entry belong to each sense, and which variants are excluded (an expression, unsuitable). Pure
+// functions; nothing calls them until the reference and the experiment of step A are approved.
+//   check   - an answer is a protocol error (no vote, like a technical failure) when an index is not a whole number of the group
+//             or the entry (invented), a Ukrainian variant is given twice (in two senses, or in a sense and excluded), a Ukrainian
+//             variant is missing (lost silently), or a sense has no Ukrainian variant. An English variant MAY belong to several
+//             senses: English is polysemous too (fryse: «freeze» for «замерзати» and «заморожувати»; alder: «age» for «вік» and «доба»).
+//   compare - by sets, never by order: the order of the senses, of the variants inside a sense and of the English does not count.
+//   vote    - the parts are voted separately (C-1218-30, the check of 18.12): the Ukrainian partition with its exclusions
+//             (2 agreeing answers of 3); among the answers that agree on it, the English of each sense (2 agreeing, else no
+//             English for that sense - never a guess) and the reason of each exclusion (else «unclear»). A claim of insufficient
+//             data is about the basis: check_basis, not outvoted. One valid answer only -> too_few; none -> failed.
+
+export type ExclusionReason = 'expression' | 'unsuitable';
+export type PartitionAnswer = {
+  senses: { uk: number[]; en: number[] }[];
+  excluded?: { uk: number; reason: ExclusionReason }[];
+  insufficient?: string | null;
+};
+export type PartitionVote = PartitionAnswer | 'failed';
+export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean };
+export type PartitionDecision = {
+  decision: 'partitioned' | 'check_basis' | 'uncertain' | 'too_few' | 'failed';
+  senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[];
+  unstable: boolean; incomplete: boolean; protocol_errors: string[];
+};
+export const PARTITION_VOTES = 3;
+
+const whole = (n: unknown, size: number) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < size;
+const setKey = (xs: number[]) => [...xs].sort((a, b) => a - b).join(',');
+
+/** null = a valid answer; otherwise the protocol error */
+export function partitionError(a: PartitionAnswer, ukCount: number, enCount: number): string | null {
+  if (!a || !Array.isArray(a.senses)) return 'no senses';
+  const seen = new Map<number, string>();
+  for (const [i, s] of a.senses.entries()) {
+    if (!Array.isArray(s?.uk) || !s.uk.length) return `sense ${i} has no Ukrainian variant`;
+    for (const u of s.uk) {
+      if (!whole(u, ukCount)) return `invented Ukrainian variant ${u}`;
+      if (seen.has(u)) return `Ukrainian variant ${u} given twice`;
+      seen.set(u, 'sense');
+    }
+    for (const e of Array.isArray(s.en) ? s.en : []) {
+      if (!whole(e, enCount)) return `invented English variant ${e}`;
+    }
+  }
+  for (const x of a.excluded ?? []) {
+    if (!whole(x?.uk, ukCount)) return `invented excluded variant ${x?.uk}`;
+    if (seen.has(x.uk)) return `Ukrainian variant ${x.uk} given twice`;
+    if (!['expression', 'unsuitable'].includes(x.reason)) return `unknown exclusion reason ${x.reason}`;
+    seen.set(x.uk, 'excluded');
+  }
+  for (let u = 0; u < ukCount; u++) if (!seen.has(u)) return `Ukrainian variant ${u} lost`;
+  return null;
+}
+
+// the Ukrainian partition with its exclusions, as sets
+const ukShape = (a: PartitionAnswer) => JSON.stringify({ s: a.senses.map((s) => setKey(s.uk)).sort(), x: setKey((a.excluded ?? []).map((x) => x.uk)) });
+
+export function partitionDecision(votes: PartitionVote[], ukCount: number, enCount: number): PartitionDecision {
+  const errors: string[] = [];
+  const valid: PartitionAnswer[] = [];
+  for (const v of votes) {
+    if (v === 'failed') continue;
+    const e = partitionError(v, ukCount, enCount);
+    if (e) errors.push(e); else valid.push(v);
+  }
+  const incomplete = valid.length < PARTITION_VOTES;
+  const out = (decision: PartitionDecision['decision'], unstable: boolean, senses: PartitionSense[] = [], excluded: PartitionDecision['excluded'] = []): PartitionDecision =>
+    ({ decision, senses, excluded, unstable, incomplete, protocol_errors: errors });
+  if (!valid.length) return out('failed', false);
+  if (valid.some((a) => a.insufficient)) return out('check_basis', new Set(valid.map(ukShape)).size > 1 || valid.some((a) => !a.insufficient));
+  if (valid.length < 2) return out('too_few', false);
+  const shapes = new Map<string, PartitionAnswer[]>();
+  for (const a of valid) shapes.set(ukShape(a), [...(shapes.get(ukShape(a)) ?? []), a]);
+  const [, agree] = [...shapes.entries()].sort((x, y) => y[1].length - x[1].length)[0];
+  if (agree.length < 2) return out('uncertain', true);
+  const unstable = agree.length !== valid.length;
+  // each sense of the agreed partition, in the order of its first Ukrainian variant (the order of Lexin)
+  const senses = agree[0].senses.map((s) => [...s.uk].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]).map((uk) => {
+    const k = setKey(uk);
+    const ens = agree.map((a) => setKey(a.senses.find((s) => setKey(s.uk) === k)!.en ?? []));
+    const top = [...new Set(ens)].map((e) => [e, ens.filter((x) => x === e).length] as const).sort((x, y) => y[1] - x[1])[0];
+    const agreed = top[1] >= 2;
+    return { uk, en: agreed && top[0] ? top[0].split(',').map(Number) : null, en_agreed: agreed };
+  });
+  const excluded = [...new Set(agree.flatMap((a) => (a.excluded ?? []).map((x) => x.uk)))].sort((a, b) => a - b).map((u) => {
+    const rs = agree.map((a) => a.excluded!.find((x) => x.uk === u)!.reason);
+    const top = [...new Set(rs)].map((r) => [r, rs.filter((x) => x === r).length] as const).sort((x, y) => y[1] - x[1])[0];
+    return { uk: u, reason: top[1] >= 2 ? top[0] : 'unclear' as const };
+  });
+  return out('partitioned', unstable, senses, excluded);
+}

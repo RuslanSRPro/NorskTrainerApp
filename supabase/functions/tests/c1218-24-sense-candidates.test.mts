@@ -19,7 +19,7 @@ test('gate: what the data proves is decided by the code, the rest goes to the mo
   assert.deepEqual(gateCandidate(e(['миша']), e(['протилежне до ^tung^']), C), { decision: 'insufficient', reason: 'broken_translation' });
   assert.equal(brokenTranslation('розумітися на'), true); assert.equal(brokenTranslation('мати змогу'), false); assert.equal(brokenTranslation('приймати вертикальне'), false);
   // the same words: one sense; a listed aspect pair: one sense; equal words alone never decide «independent»
-  assert.deepEqual(gateCandidate(e(['ключ']), e(['ключ']), C), { decision: 'same', reason: 'same_words' });
+  assert.deepEqual(gateCandidate(e(['ключ']), e(['ключ']), C), { decision: 'classify', display: 'same_words' }, 'C-1218-30: the same words go to the reviewer');
   assert.deepEqual(gateCandidate(e(['забути']), e(['забувати']), { ...C, aspectPairs: [{ variant: 'забувати', preferred_variant: 'забути' }] }), { decision: 'same', reason: 'aspect_pair' });
   assert.deepEqual(gateCandidate(e(['забути']), e(['забувати']), C), { decision: 'classify' }, 'an unlisted pair is the model\'s to judge');
   assert.deepEqual(gateCandidate(e(['сирий']), e(['вогкий', 'сирий']), C), { decision: 'classify' }, 'a shared word is no proof (rå)');

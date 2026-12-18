@@ -16,6 +16,8 @@ import { articleExplanations } from '../_shared/d10-homograph-cards.ts';
 import { cleanTranslationSenseGroups, cleanTranslationText } from '../_shared/lexin-translation-text.ts';
 import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
 import { lexinGender } from '../_shared/lexin-morphology.ts';   // C-1218-28
+// C-1218-30: the version of the code is in every answer, so a check can see which version runs (two deploys were missed 18.12)
+export const LEXIN_WORKER_VERSION = 'C-1218-30';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
 // Lexin when the Ukrainian Lexin has no entry of this headword.
 import { englishFallback, lexinNodes, lexinUrl, LEXIN_RU_LANG, LEXIN_UK_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -30,7 +32,9 @@ const LEXIN_SOURCE = 'lexin';
 const LEXIN_BASE_URL = 'https://editorportal.oslomet.no/api/v1/findwords';
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
+  // C-1218-30: every object answer names the version of the code that made it
+  const stamped = body && typeof body === 'object' && !Array.isArray(body) ? { ...(body as Record<string, unknown>), worker_version: LEXIN_WORKER_VERSION } : body;
+  return new Response(JSON.stringify(stamped, null, 2), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' },
   });

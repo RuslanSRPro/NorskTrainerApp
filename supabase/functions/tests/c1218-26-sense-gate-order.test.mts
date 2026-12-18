@@ -19,7 +19,7 @@ test('belonging is checked before the same words or an aspect pair can join two 
   const v = (pos: string, uk: string[]) => n(null, uk, { pos, translations_en: ['get'] });
   assert.deepEqual(gate(v('verb', ['отримувати']), v('noun', ['отримати']), { ...kurs, card_pos: 'verb' }, [{ variant: 'отримати', preferred_variant: 'отримувати' }]),
     { decision: 'other_binding', reason: 'pos' }, 'a listed aspect pair does not join an entry of another part of speech');
-  assert.deepEqual(gate(n('m', ['курс']), n('m', ['курс'])), { decision: 'same', reason: 'same_words' }, 'belonging proven: the same words are one sense');
+  assert.deepEqual(gate(n('m', ['курс']), n('m', ['курс'])), { decision: 'classify', display: 'same_words' }, 'belonging proven; the same words go to the reviewer (C-1218-30)');
 });
 
 test('homograph numbers are compared only within one known source', () => {

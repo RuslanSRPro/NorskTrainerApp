@@ -55,7 +55,7 @@ test('5-7 the key holds everything the reviewer sees: a change of any of it asks
   const base = reviewInput({ ...ctx, otherBasis: { key: 'ob:bm:9:1', text: 'gi lån' } }, A, B);
   assert.equal(decisionKeys({ ...ctx, otherBasis: { key: 'ob:bm:9:1', text: 'gi lån' } }, A, B).directed, JSON.stringify(base), 'the key is the review input (it has no extra spaces here)');
   assert.deepEqual(Object.keys(base).sort(), ['basis', 'candidate', 'card_pos', 'current', 'lemma', 'rules']);
-  assert.deepEqual(Object.keys(base.candidate).sort(), ['en', 'entry_id', 'examples', 'explanation', 'gender', 'homograph', 'pos', 'source', 'uk']);
+  assert.deepEqual(Object.keys(base.candidate).sort(), ['en', 'entry_id', 'examples', 'explanation', 'gender', 'gender_basis', 'homograph', 'pos', 'source', 'uk']);
   for (const [field, v] of Object.entries({ source: 'ordbokene', entry_id: 'lx:9', homograph: 2, pos: 'noun', explanation_uk: 'інше', examples: ['annet'] }))
     assert.notEqual(decisionKeys(ctx, A, { ...B, [field]: v }).directed, k, field);
   assert.notEqual(decisionKeys({ ...ctx, lemma: 'låne ut' }, A, B).directed, k, 'lemma'); assert.notEqual(decisionKeys({ ...ctx, card_pos: 'noun' }, A, B).directed, k, 'card_pos');
