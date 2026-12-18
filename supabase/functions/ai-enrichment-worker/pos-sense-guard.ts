@@ -1015,6 +1015,10 @@ export async function reviewGenerated(inputs: ReviewInput[],
   onRaw?: (answer: unknown) => void,
   // C-1218-09: the link-by-link check of the example; only the experiment passes it until it is approved
   linkCheck = false,
+  // C-1218-14: how the reviewer is run, the instruction stays. effort: at «low» the model answered 28 of 185 reviews without any
+  // reasoning. exact: one verdict per card and one pair per requested translation are part of the answer format (5 empty answers).
+  // Only the experiment passes it until the comparison is approved.
+  run: { effort?: 'low' | 'medium'; exact?: boolean } = {},
 ): Promise<Map<number, string | null>> {
   if (!inputs.length) return new Map();
   for (const input of inputs) {
@@ -1180,13 +1184,18 @@ ${noArticleNote}${withoutExplanationNote}${genderNote}${JSON.stringify(forModel)
   let reviewModel = model;
   if (provider === 'openai') {
     reviewModel = OPENAI_WORD_MODEL;
-    const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', items: jsonObject({
+    const count = run.exact ? { minItems: eligible.length, maxItems: eligible.length } : {};
+    const asked = run.exact && eligible.length === 1 ? Math.max(0, ...(['translation_ua', 'translation_en'] as const).filter((f) => eligible[0].missing.includes(f))
+      .map((f) => Array.isArray(eligible[0].answer?.[f]) ? eligible[0].answer[f].length : 0)) : null;
+    const pairs: any = translationPairsProperties('openai');
+    if (asked !== null) pairs.translation_pairs = { ...pairs.translation_pairs, minItems: asked, maxItems: asked };
+    const result = await openAiJson(prompt, jsonObject({ items: { type: 'array', ...count, items: jsonObject({
       ref: { type: 'integer' }, lemma: { type: 'string' }, pos: { type: 'string' }, ...expectedEquivalentsProperty('openai'),
       ...(links ? exampleCheckProperties() : {}),
       translation_supported: { type: 'boolean' }, example_supported: { type: 'boolean' }, target_realized: {type:'boolean'}, form_supported: {type:'boolean'}, highlights_supported: { type: 'boolean' },
       language_pair_supported: { type: 'boolean' }, supported: { type: 'boolean' }, reason: { type: 'string' },
       highlights_nb: { type: 'boolean' }, highlights_uk: { type: 'boolean' },
-      ...translationQualityProperties('openai'), ...translationPairsProperties('openai') }) } }), 'word_review', eligible.length, onRaw);
+      ...translationQualityProperties('openai'), ...pairs }) } }), 'word_review', eligible.length, onRaw, run.effort);
     parsed = result?.items;
   } else {
     requireCallTime(GEMINI_MIN_START_MS, 'word_review');   // C-1217-14

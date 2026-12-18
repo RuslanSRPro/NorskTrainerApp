@@ -27,6 +27,14 @@ test('accepted, no verdict and a failed call are three different outcomes; nothi
   for (const [v, want] of [[answer([verdict(true)]), 'accepted'], [answer([]), 'no_verdict'], [() => new Response('busy', { status: 503 }), 'call_failed']] as const) for (const variant of ['word-gemini', 'word-luna']) {
     reply = v as any; const r = await run({ variant, batch_size: 1, cases: [c('W01')] }); assert.equal(r.body.results[0].outcome, want, variant); assert.equal(sent.length, 1); }
 });
+test('C-1218-14: the same instruction with more reasoning and an exact answer format; the pipeline sends neither', async () => {
+  const bodies: any[] = []; const before = (globalThis as any).fetch; (globalThis as any).fetch = async (u: unknown, i: any) => { bodies.push(JSON.parse(i.body)); return before(u, i); };
+  reply = answer([verdict(true)]); for (const variant of ['word-luna', 'word-luna-medium']) assert.equal((await run({ variant, batch_size: 1, cases: [c('W01')] })).body.results[0].outcome, 'accepted');
+  (globalThis as any).fetch = before; const [low, medium] = bodies, items = (b: any) => b.text.format.schema.properties.items, pairs = (b: any) => items(b).items.properties.translation_pairs;
+  assert.equal(low.input, medium.input); assert.deepEqual([low.reasoning, medium.reasoning], [{ effort: 'low' }, { effort: 'medium' }]);
+  assert.deepEqual([items(low).minItems, items(medium).minItems, items(medium).maxItems, pairs(low).minItems, pairs(medium).minItems, pairs(medium).maxItems], [undefined, 1, 1, undefined, 1, 1]);
+  const { readFileSync } = await import('node:fs'); for (const f of ['word-review.ts', 'index.ts']) assert.ok(!/effort: 'medium'|exact: true/.test(readFileSync(new URL('../ai-enrichment-worker/' + f, import.meta.url), 'utf8')), f);
+});
 test('no repeats or edited rules for words; the dry run calls no model', async () => {
   assert.equal((await run({ variant: 'word-luna', repeats: 2, cases: [c('W01')] })).status, 400); assert.equal((await run({ variant: 'word-luna', edits: [{ find: 'a', replace: 'b' }], cases: [c('W01')] })).status, 400);
   const d = await run({ dry_run: true, cases: [c('W01')] }); assert.deepEqual(d.body.checks, [{ id: 'W01', source_error: null }]); assert.equal(sent.length, 0);

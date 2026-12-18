@@ -8,24 +8,24 @@ import { recordAiUsage, failureOutcome } from './ai-usage.ts';   // C-1207-09: c
 export const OPENAI_WORD_MODEL = 'gpt-6-luna';
 
 export async function openAiJson(prompt: string, schema: Record<string, unknown>, name: string, items: number | null = null,
-  onRaw?: (answer: unknown) => void): Promise<any> {
+  onRaw?: (answer: unknown) => void, effort: 'low' | 'medium' = 'low'): Promise<any> {
   requireCallTime(OPENAI_MIN_START_MS, name);   // C-1217-14
   // C-1207-09: the cost row of this call (stage = the schema name: word_review / word generation)
-  const at = Date.now(), meta = { stage: name, items, provider: 'openai' as const, model: OPENAI_WORD_MODEL, effort: 'low' };
+  const at = Date.now(), meta = { stage: name, items, provider: 'openai' as const, model: OPENAI_WORD_MODEL, effort };
   let answer: any = null;
   try {
-    const parsed = await openAiJsonCall(prompt, schema, name, (a) => { answer = a; onRaw?.(a); });
+    const parsed = await openAiJsonCall(prompt, schema, name, (a) => { answer = a; onRaw?.(a); }, effort);
     recordAiUsage(meta, at, 'ok', answer);
     return parsed;
   } catch (e) { recordAiUsage(meta, at, answer ? 'error' : failureOutcome(e), answer); throw e; }
 }
-async function openAiJsonCall(prompt: string, schema: Record<string, unknown>, name: string, seen: (a: any) => void): Promise<any> {
+async function openAiJsonCall(prompt: string, schema: Record<string, unknown>, name: string, seen: (a: any) => void, effort: 'low' | 'medium' = 'low'): Promise<any> {
   const key = Deno.env.get('OPENAI_API_KEY');
   if (!key) throw new Error('WORD_RETRY_OPENAI_KEY_REQUIRED');
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST', signal: AbortSignal.timeout(65000),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: OPENAI_WORD_MODEL, reasoning: { effort: 'low' }, max_output_tokens: 12000,
+    body: JSON.stringify({ model: OPENAI_WORD_MODEL, reasoning: { effort }, max_output_tokens: 12000,
       input: prompt, text: { format: { type: 'json_schema', name, strict: true, schema } } }),
   });
   if (!response.ok) throw new Error(`WORD_OPENAI_HTTP_${response.status}`);

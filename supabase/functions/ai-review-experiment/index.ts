@@ -24,7 +24,7 @@ const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
 };
 // C-1218-06: the review of WORDS (reviewGenerated, the prompt and the code checks of the pipeline) with each of its two reviewers.
 // One call per batch, no retry; the raw answer of the model is returned for the audit.
-const WORD_VARIANTS: Record<string, 'gemini' | 'openai'> = { 'word-gemini': 'gemini', 'word-luna': 'openai', 'word-luna-evidence': 'openai' };   // C-1218-09 / 12 / 13, example-check.ts
+const WORD_VARIANTS: Record<string, 'gemini' | 'openai'> = { 'word-gemini': 'gemini', 'word-luna': 'openai', 'word-luna-evidence': 'openai', 'word-luna-medium': 'openai' };   // evidence = C-1218-09 / 12 / 13, example-check.ts; medium = C-1218-14
 async function runWords(variant: string, cases: any[], batchSize: number, repeat: number): Promise<Response> {
   const results: any[] = [], calls: any[] = [], order = shuffled(cases, repeat);
   for (let at = 0; at < order.length; at += batchSize) {
@@ -33,7 +33,8 @@ async function runWords(variant: string, cases: any[], batchSize: number, repeat
     const note = (ref: number, e: Record<string, unknown>) => { evidence.set(ref, e); };
     try {
       decisions = await withAiUsage(usage, () => reviewGenerated(batch.map((c: any, ref: number) => ({ ref, lemma: c.input.lemma, pos: c.input.pos,
-        context: c.input.context, missing: c.input.missing, answer: c.input.answer })), note, note, WORD_VARIANTS[variant], (a) => { raw = a; }, variant === 'word-luna-evidence'));
+        context: c.input.context, missing: c.input.missing, answer: c.input.answer })), note, note, WORD_VARIANTS[variant], (a) => { raw = a; }, variant === 'word-luna-evidence',
+        variant === 'word-luna-medium' ? { effort: 'medium', exact: true } : {}));
     } catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
     calls.push({ repeat, cases: batch.map((c: any) => c.id), usage: usage.rows, error, raw });
     batch.forEach((c: any, ref: number) => { const e = evidence.get(ref), d = decisions.get(ref);
