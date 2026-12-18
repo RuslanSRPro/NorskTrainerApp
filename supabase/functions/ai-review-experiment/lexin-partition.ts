@@ -74,7 +74,11 @@ export function explanationFragments(text: string | null | undefined): string[] 
 }
 const explanationParts = (c: PartitionCase) => explanationFragments(c.input.explanation_uk);
 const examplesOf = (c: PartitionCase) => (c.input.examples ?? []).filter((x) => x?.nb?.trim());
-export const evidenceSizes = (c: PartitionCase): EvidenceSizes => ({ examples: examplesOf(c).length, explanation: explanationParts(c).length });
+// C-1218-34: a repeated Norwegian sentence (case and spaces aside) is one example: alias = its first occurrence
+export const evidenceSizes = (c: PartitionCase): EvidenceSizes => {
+  const nb = examplesOf(c).map((x) => x.nb.toLowerCase().replace(/\s+/g, ' ').trim());
+  return { examples: nb.length, explanation: explanationParts(c).length, example_alias: nb.map((s) => nb.indexOf(s)) };
+};
 
 // What the model sees: the dictionary data only (no category, no reference, no expected answer).
 export function partitionPrompt(c: PartitionCase): string {

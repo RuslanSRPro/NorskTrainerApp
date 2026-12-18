@@ -31,15 +31,31 @@ export type PartitionAnswer = {
   insufficient?: string | null;
 };
 export type PartitionVote = PartitionAnswer | 'failed';
-// C-1218-33: the evidence of a sense survives the vote (the union of what the agreeing answers named, with example_backed = every agreeing
-// answer named at least one Norwegian example) and goes on to the later steps; construction = named by 2 agreeing answers
-export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean; evidence?: Evidence; example_backed?: boolean; construction?: string | null };
+// C-1218-33: the evidence of a sense survives the vote (the union of what the agreeing answers named) and goes on to the later steps.
+// C-1218-34 (the reviewer's check of 18.12, reproduced on the code without a model):
+//   examples      - the votes are counted for each example of each sense (example_support). An example supports a sense when 2 agreeing
+//                   answers name it for that sense. An example that supports two senses of the group is shared: a sentence may show two
+//                   uses, but then the use inside it must be told apart - it is checked, never taken as the own example of either sense.
+//                   example_state: own (an example of its own) / shared (only shared ones) / unagreed (named, but by fewer than 2 answers -
+//                   «every answer named some example» proved nothing: №0/№1/№2) / none. example_backed = example_state 'own'. Repeated
+//                   Norwegian sentences of the entry count as one example (og: the same sentence with and without a translation).
+//   construction  - two decisions, voted apart: does the use belong to a construction (construction_state), and to which one (construction,
+//                   2 equal names after normalising). All agreeing answers say construction: named / unnamed (the names differ - «ta med»,
+//                   «ta med seg», «ta med noen»: still a construction, the name is to be checked); some of them: disputed (the basis is
+//                   checked); none: free. Disagreement on the name is never a proof of a free use.
+export type ExampleState = 'own' | 'shared' | 'unagreed' | 'none';
+export type ConstructionState = 'free' | 'named' | 'unnamed' | 'disputed';
+export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean; evidence?: Evidence; example_backed?: boolean;
+  example_support?: { example: number; votes: number }[]; example_state?: ExampleState; own_examples?: number[];
+  construction?: string | null; construction_state?: ConstructionState; construction_votes?: number };
 export type PartitionDecision = {
   decision: 'partitioned' | 'check_basis' | 'uncertain' | 'too_few' | 'failed';
   senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[]; ambiguous: number[];
   // C-1218-32: uses without a translation in the group, named by 2 agreeing answers. C-1218-33: answers name the same use when their evidence
   // shares an example or an explanation fragment (not only when it is equal); reasons that differ give «conflict» - checked, never generated
-  unresolved: { evidence: Evidence; reason: 'no_matching_translation' | 'in_other_group' | 'conflict' }[];
+  // C-1218-34: linked 'chain' = the items were joined through a third one ([0], [0,1], [1]): two items of the use share nothing, so the
+  // answers did not show one use - needs_check (as a conflict), never a basis for completing a translation
+  unresolved: { evidence: Evidence; reason: 'no_matching_translation' | 'in_other_group' | 'conflict'; linked?: 'direct' | 'chain'; needs_check?: boolean }[];
   unstable: boolean; incomplete: boolean; protocol_errors: string[];
   // C-1218-31: two or more answers agree on a partition, and a claim of insufficient data stops it (counted in the experiment)
   blocked_by_insufficient: boolean;
@@ -51,7 +67,8 @@ const setKey = (xs: number[]) => [...xs].sort((a, b) => a - b).join(',');
 
 /** null = a valid answer; otherwise the protocol error */
 // sizes of the evidence (examples, explanation parts); when given, every meaning must name existing evidence (C-1218-32)
-export type EvidenceSizes = { examples: number; explanation: number };
+// C-1218-34: example_alias[i] = the first example with the same Norwegian sentence (a repeated sentence is one example, not two proofs)
+export type EvidenceSizes = { examples: number; explanation: number; example_alias?: number[] };
 const evidenceError = (e: any, sizes: EvidenceSizes, where: string): string | null => {
   if (!e || typeof e !== 'object' || !Array.isArray(e.examples) || !Array.isArray(e.explanation)) return `${where}: evidence is not given`;
   for (const x of e.examples) if (!whole(x, sizes.examples)) return `${where}: invented example ${x}`;
@@ -104,7 +121,13 @@ export function partitionError(a: PartitionAnswer, ukCount: number, enCount: num
 // the Ukrainian partition with its exclusions, as sets
 const ukShape = (a: PartitionAnswer) => JSON.stringify({ s: a.senses.map((s) => setKey(s.uk)).sort(), x: setKey((a.excluded ?? []).map((x) => x.uk)), a: setKey(a.ambiguous ?? []) });
 
+// C-1218-34: a construction name compared without case, brackets, dots and extra spaces («ta med (seg)» = «ta med seg»); the names are
+// not merged any further (prefixes, placeholders) - two different names give 'unnamed', which is checked, not guessed
+export const constructionName = (x: string | null | undefined): string =>
+  String(x ?? '').toLowerCase().replace(/[()\[\]…]|\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+
 export function partitionDecision(votes: PartitionVote[], ukCount: number, enCount: number, sizes?: EvidenceSizes): PartitionDecision {
+  const canon = (e: number) => sizes?.example_alias?.[e] ?? e;
   const errors: string[] = [];
   const valid: PartitionAnswer[] = [];
   for (const v of votes) {
@@ -138,10 +161,21 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
     const own = agree.map((a) => a.senses.find((s) => setKey(s.uk) === k)!);
     const evidence = { examples: [...new Set(own.flatMap((s) => s.evidence?.examples ?? []))].sort((a, b) => a - b),
       explanation: [...new Set(own.flatMap((s) => s.evidence?.explanation ?? []))].sort((a, b) => a - b) };
-    const cons = own.map((s) => (s.construction ?? '').trim().toLowerCase()).filter(Boolean);
-    const consTop = [...new Set(cons)].find((c) => cons.filter((x) => x === c).length >= 2) ?? null;
+    const cons = own.map((s) => constructionName(s.construction));
+    const consVotes = cons.filter(Boolean).length;
+    const consTop = [...new Set(cons.filter(Boolean))].find((c) => cons.filter((x) => x === c).length >= 2) ?? null;
+    const construction_state: ConstructionState = consVotes === 0 ? 'free' : consVotes < own.length ? 'disputed' : consTop ? 'named' : 'unnamed';
+    const support = new Map<number, number>();
+    for (const s of own) for (const e of new Set((s.evidence?.examples ?? []).map(canon))) support.set(e, (support.get(e) ?? 0) + 1);
     return { uk, en: agreed && top[0] ? top[0].split(',').map(Number) : null, en_agreed: agreed, evidence,
-      example_backed: own.every((s) => (s.evidence?.examples ?? []).length > 0), construction: consTop };
+      example_support: [...support.entries()].sort((a, b) => a[0] - b[0]).map(([example, votes]) => ({ example, votes })),
+      construction: consTop, construction_state, construction_votes: consVotes };
+  }).map((s, i, all) => {
+    const supported = (x: PartitionSense) => x.example_support!.filter((e) => e.votes >= 2).map((e) => e.example);
+    const mine = supported(s), others = new Set(all.filter((_, j) => j !== i).flatMap(supported));
+    const own_examples = mine.filter((e) => !others.has(e));
+    const example_state: ExampleState = own_examples.length ? 'own' : mine.length ? 'shared' : s.example_support!.length ? 'unagreed' : 'none';
+    return { ...s, own_examples, example_state, example_backed: example_state === 'own' };
   });
   const excluded = [...new Set(agree.flatMap((a) => (a.excluded ?? []).map((x) => x.uk)))].sort((a, b) => a - b).map((u) => {
     const rs = agree.map((a) => a.excluded!.find((x) => x.uk === u)!.reason);
@@ -153,13 +187,14 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
   const items = agree.flatMap((a, ai) => (a.unresolved ?? []).map((x) => ({ ai, x })));
   const parent = items.map((_, i) => i);
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i])));
-  const shares = (p: Evidence, q: Evidence) => p.examples.some((e) => q.examples.includes(e)) || p.explanation.some((e) => q.explanation.includes(e));
+  const shares = (p: Evidence, q: Evidence) => p.examples.some((e) => q.examples.map(canon).includes(canon(e))) || p.explanation.some((e) => q.explanation.includes(e));
   items.forEach((u, i) => items.forEach((w, j) => { if (j > i && shares(u.x.evidence, w.x.evidence)) parent[root(j)] = root(i); }));
   const clusters = new Map<number, typeof items>();
   items.forEach((u, i) => clusters.set(root(i), [...(clusters.get(root(i)) ?? []), u]));
   const unresolved = [...clusters.values()].filter((c) => new Set(c.map((u) => u.ai)).size >= 2).map((c) => {
     const reasons = [...new Set(c.map((u) => u.x.reason))];
-    return { evidence: { examples: [...new Set(c.flatMap((u) => u.x.evidence.examples))].sort((a, b) => a - b),
+    const chain = c.some((u, i) => c.some((w, j) => j > i && !shares(u.x.evidence, w.x.evidence)));
+    return { linked: (chain ? 'chain' : 'direct') as 'chain' | 'direct', needs_check: chain || reasons.length > 1, evidence: { examples: [...new Set(c.flatMap((u) => u.x.evidence.examples))].sort((a, b) => a - b),
       explanation: [...new Set(c.flatMap((u) => u.x.evidence.explanation))].sort((a, b) => a - b) },
       reason: (reasons.length === 1 ? reasons[0] : 'conflict') as PartitionDecision['unresolved'][number]['reason'] };
   });
@@ -175,13 +210,30 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
 //   unconfirmed       anything else (2 of 3, uncertain, check_basis, too few answers): the card keeps its current confirmed position; the
 //                     variants stay candidates; nothing is decided about synonymy
 // An excluded variant is excluded from THIS group of this entry only, never from the lexeme (another entry may show it).
-export type GroupState = 'one_confirmed' | 'split_confirmed' | 'unconfirmed';
-export type SenseState = 'to_step_b' | 'candidate_no_example' | 'construction' | 'candidate';
+// C-1218-34: the construction of a meaning is checked FIRST, whatever the number of meanings (before: one meaning named a construction by
+// all three answers was one_confirmed - ta med). construction_bound = the only meaning of the group lives in a construction: the word sense
+// keeps its position, the variants go to the expression mechanism. The routes of a meaning:
+//   construction          the answers agree it is a construction and on its name - the expression mechanism
+//   construction_unnamed  all say construction, the names differ - the construction is to be named (checked), never a free sense
+//   construction_check    some answers say construction - the basis is checked, never a free sense
+//   to_step_b             a free meaning with an own example (2 answers name it, no other meaning shares it)
+//   example_check         a free meaning whose agreed examples all show another meaning too - the use in the sentence is checked first
+//   candidate_no_example  a free meaning with no agreed example of its own (none named, or the answers named different ones)
+// The same routes hold when a stored decision is reused: the route is a function of the stored decision, never of a cached state; a
+// decision stored without construction_state / example_state (made by older code) proves nothing - construction_check, no step B.
+export type GroupState = 'one_confirmed' | 'split_confirmed' | 'construction_bound' | 'unconfirmed';
+export type SenseState = 'to_step_b' | 'candidate_no_example' | 'example_check' | 'construction' | 'construction_unnamed' | 'construction_check' | 'candidate';
+const constructionRoute = (s: PartitionSense): SenseState | null =>
+  s.construction_state === 'named' ? 'construction' : s.construction_state === 'unnamed' ? 'construction_unnamed'
+    : s.construction_state === 'free' ? null : 'construction_check';
 export function publicationState(votes: PartitionVote[], d: PartitionDecision): { group: GroupState; senses: SenseState[] } {
   const valid = votes.filter((v): v is PartitionAnswer => v !== 'failed' && !v.insufficient);
   const unanimous = votes.length === PARTITION_VOTES && valid.length === PARTITION_VOTES && d.decision === 'partitioned' && !d.unstable && !d.incomplete;
   if (!unanimous) return { group: 'unconfirmed', senses: d.senses.map(() => 'candidate') };
+  const routes = d.senses.map(constructionRoute);
+  if (d.senses.length === 1 && routes[0]) return { group: 'construction_bound', senses: [routes[0]] };
   if (d.senses.length === 1 && !d.excluded.length && !d.ambiguous.length) return { group: 'one_confirmed', senses: ['candidate'] };
   if (d.senses.length < 2) return { group: 'unconfirmed', senses: d.senses.map(() => 'candidate') };
-  return { group: 'split_confirmed', senses: d.senses.map((s) => (s.construction ? 'construction' : s.example_backed ? 'to_step_b' : 'candidate_no_example')) };
+  return { group: 'split_confirmed', senses: d.senses.map((s, i) => routes[i] ?? (s.example_state === 'own' ? 'to_step_b'
+    : s.example_state === 'shared' ? 'example_check' : 'candidate_no_example')) };
 }

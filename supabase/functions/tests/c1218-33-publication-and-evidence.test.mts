@@ -37,9 +37,9 @@ test('(2) a use without a translation: matched by shared evidence; differing rea
   const a = base([{ evidence: ev([2]), reason: 'no_matching_translation' }]);
   const b = base([{ evidence: ev([2], [1]), reason: 'in_other_group' }]);   // the same example, plus a fragment: the same use
   const d = partitionDecision([a, b, a], 2, 1, S);
-  assert.deepEqual(d.unresolved, [{ evidence: ev([2], [1]), reason: 'conflict' }], 'it took the reason of the first answer');
+  assert.deepEqual(d.unresolved, [{ evidence: ev([2], [1]), reason: 'conflict', linked: 'direct', needs_check: true }], 'it took the reason of the first answer');
   const c = base([{ evidence: ev([2], [1]), reason: 'no_matching_translation' }]);
-  assert.deepEqual(partitionDecision([a, c, base([])], 2, 1, S).unresolved, [{ evidence: ev([2], [1]), reason: 'no_matching_translation' }], 'equal lists are no longer required');
+  assert.deepEqual(partitionDecision([a, c, base([])], 2, 1, S).unresolved, [{ evidence: ev([2], [1]), reason: 'no_matching_translation', linked: 'direct', needs_check: false }], 'equal lists are no longer required');
   assert.deepEqual(partitionDecision([a, base([]), base([])], 2, 1, S).unresolved, [], 'one answer is not enough');
 });
 

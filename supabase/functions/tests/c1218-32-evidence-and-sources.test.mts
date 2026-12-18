@@ -43,7 +43,7 @@ test('(2) evidence: a meaning names existing evidence; a use without a translati
   const a = partitionFromAnswer(presse, ans([{ evidence: ev([0], [0]), uk: [0], en: [0] }], { ambiguous: [1], unresolved: [{ evidence: ev([1], [1]), reason: 'no_matching_translation' }] }));
   assert.equal(a.protocol, null, 'it was «sense 1 has no Ukrainian variant»');
   const d = partitionDecision([a.answer!, a.answer!, a.answer!], 2, 2, { examples: 2, explanation: 2 });
-  assert.equal(d.decision, 'partitioned'); assert.deepEqual(d.ambiguous, [1]); assert.deepEqual(d.unresolved, [{ evidence: ev([1], [1]), reason: 'no_matching_translation' }]);
+  assert.equal(d.decision, 'partitioned'); assert.deepEqual(d.ambiguous, [1]); assert.deepEqual(d.unresolved, [{ evidence: ev([1], [1]), reason: 'no_matching_translation', linked: 'direct', needs_check: false }]);
   const svikte: PartitionCase = { id: 'S', input: { lemma: 'svikte', pos: 'verb', uk: ['відмовляти', 'переставати', 'працювати'], en: ['bend'], explanation_uk: 'піддаватися', examples: [{ nb: 'knærne sviktet' }] } };
   assert.equal(partitionFromAnswer(svikte, ans([{ evidence: ev([0]), uk: [0], en: [] }], { excluded: [{ uk: 1, reason: 'broken' }, { uk: 2, reason: 'broken' }] })).protocol, null);
   const p = partitionPrompt(two);
