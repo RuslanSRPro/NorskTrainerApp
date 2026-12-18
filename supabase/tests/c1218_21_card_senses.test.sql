@@ -273,3 +273,42 @@ update public.entity_translations set enrichment_evidence = enrichment_evidence 
 select pg_temp.ok((select st from pg_temp.senses('eeeeeeee-0000-0000-0000-000000000001') where uk = 'вчитися') = 'same_word', 'L7 judged the same sense: no +1, the binding stays');
 select pg_temp.ok((select count(*) from public.get_card_senses_v1(array['eeeeeeee-0000-0000-0000-000000000001'::uuid])) = 1, 'L7 the screen shows one position');
 rollback;
+
+begin;
+-- a2.1: a verdict on the pair holds after the two senses change places; a verdict that is not current any more (other rules) asks again, whatever the stems
+select pg_temp.card('f1f1f1f1-0000-0000-0000-000000000001','lære');
+select pg_temp.ai('f1f1f1f1-0000-0000-0000-000000000001','uk',1,'вчити','4000:2');
+select pg_temp.ai('f1f1f1f1-0000-0000-0000-000000000001','uk',2,'вчитися','4000:3');
+select pg_temp.joint('f1f1f1f1-0000-0000-0000-000000000001');
+update public.entity_translations set enrichment_evidence = enrichment_evidence || jsonb_build_object('sense_pair_check', jsonb_build_object('status','independent','rules',private.d10_content_rules_version_v1(),
+  'first_key','ob:bm:4000:2','first_value','вчити','key','ob:bm:4000:3','value','вчитися')) where lexeme_id = 'f1f1f1f1-0000-0000-0000-000000000001' and translation_rank = 2;
+update public.entity_translations set translation_rank = 3 - translation_rank where lexeme_id = 'f1f1f1f1-0000-0000-0000-000000000001' and language_code = 'uk';
+select pg_temp.joint('f1f1f1f1-0000-0000-0000-000000000001');
+select pg_temp.ok((select st from pg_temp.senses('f1f1f1f1-0000-0000-0000-000000000001') where p = 2) = 'needs_example', 'P1 independent: after the senses change places the verdict still holds (no new call)');
+update public.entity_translations set enrichment_evidence = jsonb_set(enrichment_evidence, '{sense_pair_check,status}', '"same"') where lexeme_id = 'f1f1f1f1-0000-0000-0000-000000000001' and enrichment_evidence ? 'sense_pair_check';
+select pg_temp.ok((select st from pg_temp.senses('f1f1f1f1-0000-0000-0000-000000000001') where uk = 'вчити') = 'same_word', 'P2 same: after the senses change places still one position');
+rollback;
+
+begin;
+select pg_temp.card('f2f2f2f2-0000-0000-0000-000000000001','motta');
+select pg_temp.ai('f2f2f2f2-0000-0000-0000-000000000001','uk',1,'отримувати','4300:2');
+select pg_temp.ai('f2f2f2f2-0000-0000-0000-000000000001','uk',2,'одержувати','4300:3');
+select pg_temp.joint('f2f2f2f2-0000-0000-0000-000000000001');
+update public.entity_translations set enrichment_evidence = enrichment_evidence || jsonb_build_object('sense_pair_check', jsonb_build_object('status','same','rules','C-0000-00',
+  'first_key','ob:bm:4300:2','first_value','отримувати','key','ob:bm:4300:3','value','одержувати')) where lexeme_id = 'f2f2f2f2-0000-0000-0000-000000000001' and translation_rank = 2;
+select pg_temp.ok((select st from pg_temp.senses('f2f2f2f2-0000-0000-0000-000000000001') where p = 2) = 'needs_review', 'P3 an old verdict «same» (other rules), different stems, old joint approval: judged again, no position by itself');
+rollback;
+
+begin;
+-- C-1218-25: two current verdicts on one pair that contradict each other (stored on both rows): the pair is judged again, in either order
+select pg_temp.card('f3f3f3f3-0000-0000-0000-000000000001','lære');
+select pg_temp.ai('f3f3f3f3-0000-0000-0000-000000000001','uk',1,'вчити','4000:2');
+select pg_temp.ai('f3f3f3f3-0000-0000-0000-000000000001','uk',2,'вчитися','4000:3');
+select pg_temp.joint('f3f3f3f3-0000-0000-0000-000000000001');
+update public.entity_translations set enrichment_evidence = enrichment_evidence || jsonb_build_object('sense_pair_check', jsonb_build_object('status',case translation_rank when 2 then 'independent' else 'same' end,'rules',private.d10_content_rules_version_v1(),
+  'first_key','ob:bm:4000:2','first_value','вчити','key','ob:bm:4000:3','value','вчитися')) where lexeme_id = 'f3f3f3f3-0000-0000-0000-000000000001' and language_code = 'uk';
+select pg_temp.ok((select st from pg_temp.senses('f3f3f3f3-0000-0000-0000-000000000001') where p = 2) = 'needs_review', 'P4 two contradicting verdicts: judged again');
+update public.entity_translations set translation_rank = 3 - translation_rank where lexeme_id = 'f3f3f3f3-0000-0000-0000-000000000001' and language_code = 'uk';
+select pg_temp.joint('f3f3f3f3-0000-0000-0000-000000000001');
+select pg_temp.ok((select st from pg_temp.senses('f3f3f3f3-0000-0000-0000-000000000001') where p = 2) = 'needs_review', 'P4 the same after the senses change places (no dependence on the order of reading)');
+rollback;
