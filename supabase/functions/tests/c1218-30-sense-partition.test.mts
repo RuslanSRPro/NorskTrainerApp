@@ -80,5 +80,5 @@ test('the Lexin worker names its version in every answer', async () => {
   const handler = (globalThis as any).__served;
   const r = await handler(new Request('https://test.invalid', { method: 'OPTIONS' }));
   assert.equal((await r.json()).worker_version, mod.LEXIN_WORKER_VERSION);
-  assert.equal(mod.LEXIN_WORKER_VERSION, 'C-1218-30');
+  assert.match(mod.LEXIN_WORKER_VERSION, /^C-\d{4}-\d+$/, 'a package number (C-1218-31 since the idiom fix)');
 });

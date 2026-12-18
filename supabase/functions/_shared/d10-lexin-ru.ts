@@ -14,6 +14,7 @@
 // speech equals the card's are used (Lexin also returns entries that only
 // mention the word: postnummer, adressere for "adresse"). Pure functions.
 
+import { parseIdiomText } from './lexin-idiom-text.ts';   // C-1218-31
 import { cleanTranslationSenseGroups, cleanTranslationText } from './lexin-translation-text.ts';
 import { lexinEntryFitsCard, parseLexinMorphology } from './d10-lexin-homograph-forms.ts';
 
@@ -100,10 +101,9 @@ export function headwordEntries(nodes: LexinNode[], lemma: string, pos: string |
   return out;
 }
 
-function idiomText(text: string): string {
-  const paren = text.indexOf('(');
-  return (paren === -1 ? text : text.slice(0, paren)).trim();
-}
+
+// C-1218-31: the expression (or English idiom) without its final gloss, from the one shared parser
+const idiomText = (text: string): string => parseIdiomText(text).expressionText;
 
 // Expressions found inside an entry (E-idi = lemma) with the paired B-idi / Ru-idi.
 export function idiomMatches(nodes: LexinNode[], lemma: string):
@@ -114,7 +114,8 @@ export function idiomMatches(nodes: LexinNode[], lemma: string):
     const bIdi = of(bucket, 'B-idi');
     const ruIdi = of(bucket, 'Ru-idi');
     eIdi.forEach((idi, i) => {
-      if (!filled(idi) || key(idiomText(idi.text)) !== key(lemma)) return;
+      // C-1218-31: the expression without its final gloss; an optional word in brackets inside it is not a cut («holde (et) øye med»)
+      if (!filled(idi) || !parseIdiomText(idi.text).expressionVariants.some((v) => key(v) === key(lemma))) return;
       const pair = (list: LexinNode[]) => list.find((n) => n.index != null && n.index === idi.index) ?? list[i] ?? null;
       out.push({ id, idi, en: pair(bIdi), ru: pair(ruIdi) });
     });

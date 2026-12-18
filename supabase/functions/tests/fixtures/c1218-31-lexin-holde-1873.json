@@ -1,0 +1,198 @@
+[
+{
+"id": 1873,
+"type": "E-lem",
+"text": "holde",
+"sub_id": 2,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-lem",
+"text": "keep, hold",
+"sub_id": 4,
+"index": null
+},
+{
+"id": 1873,
+"type": "N-kom",
+"text": "pol-2",
+"sub_id": 29,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-kat",
+"text": "verb",
+"sub_id": 32,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-kat",
+"text": "verb",
+"sub_id": 33,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-def",
+"text": "hindre, stanse; bevare i samme stand; holde tilbake",
+"sub_id": 60,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-def",
+"text": "prevent, stop; preserve in the same state; hold back",
+"sub_id": 62,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-eks",
+"text": "hold hunden til jeg kommer!",
+"sub_id": 114,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-eks",
+"text": "hold the dog until I come back!",
+"sub_id": 116,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-eks",
+"text": "тримай собаку, поки я не прийду!",
+"sub_id": 142,
+"index": 0
+},
+{
+"id": 1873,
+"type": "E-idi",
+"text": "holde pusten (la være å puste)",
+"sub_id": 145,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-idi",
+"text": "hold one's breath (refrain from breathing)",
+"sub_id": 147,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-idi",
+"text": "keep in mind (remember)",
+"sub_id": 176,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-idi",
+"text": "holde (et) øye med noen (vokte noen)",
+"sub_id": 181,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-idi",
+"text": "keep an eye on somebody (guard somebody)",
+"sub_id": 183,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-idi",
+"text": "holde et løfte (gjøre det man har lovet)",
+"sub_id": 212,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-idi",
+"text": "keep a promise (fulfil a promise)",
+"sub_id": 214,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-idi",
+"text": "holde ut (ikke gi opp)",
+"sub_id": 242,
+"index": null
+},
+{
+"id": 1873,
+"type": "B-idi",
+"text": "keep on (continue)",
+"sub_id": 244,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-idi",
+"text": "затримувати дихання (припиняти дихати)",
+"sub_id": 270,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-idi",
+"text": "додержувати слова (виконувати обіцяне)",
+"sub_id": 271,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-idi",
+"text": "тримати під наглядом, пильнувати (слідкувати за кимось, оберігати когось)",
+"sub_id": 272,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-idi",
+"text": "триматися (не здаватися)",
+"sub_id": 273,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-mor",
+"text": "å holde holder holdt har holdt",
+"sub_id": 277,
+"index": null
+},
+{
+"id": 1873,
+"type": "E-utt",
+"text": "håle",
+"sub_id": 281,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-lem",
+"text": "утримати затримати |утримувати, затримувати",
+"sub_id": 287,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-kat",
+"text": "дієслово",
+"sub_id": 288,
+"index": null
+},
+{
+"id": 1873,
+"type": "Ukr-def",
+"text": "запобігати, зупиняти; зберігати у тому ж стані; стримувати",
+"sub_id": 289,
+"index": null
+}
+]

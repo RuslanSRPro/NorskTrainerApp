@@ -13,6 +13,7 @@ import { leaseStore, withAiLeases } from '../ai-enrichment-worker/ai-lease.ts';
 import { reviewGenerated, sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';
 import { judgeLexinSense, lexinCaseError, lexinPrompt, LEXIN_SENSE_VERSION } from './lexin-sense.ts';
+import { judgeLexinPartition, partitionCaseError, partitionPrompt, LEXIN_PARTITION_VERSION } from './lexin-partition.ts';   // C-1218-31
 import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 
 const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
@@ -66,6 +67,26 @@ async function runLexin(body: any): Promise<Response> {
   }
   return json({ ok: true, variant: 'lexin-sense', version: LEXIN_SENSE_VERSION, results, calls });
 }
+// C-1218-31: step A, the split of one Lexin group into learning meanings (lexin-partition.ts). One case per call; the order of the
+// variants is set by the caller (input.order), the repeat number is only echoed. dry_run: the code checks and the prompt, no AI call.
+async function runPartition(body: any): Promise<Response> {
+  const cases = Array.isArray(body?.cases) ? body.cases : null;
+  if (!cases || cases.length < 1 || cases.length > 30) return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
+  for (const c of cases) { const e = partitionCaseError(c); if (e) return json({ ok: false, error: e, id: c?.id ?? null }, 400); }
+  const repeat = Number(body?.repeat ?? 1);
+  if (body.dry_run === true) return json({ ok: true, dry_run: true, version: LEXIN_PARTITION_VERSION,
+    checks: cases.map((c: any) => ({ id: c.id, source_error: null, prompt_chars: partitionPrompt(c).length })) });
+  const results: any[] = [], calls: any[] = [];
+  for (const c of cases) {
+    const usage = newAiUsageScope(); let raw: unknown = null, error: string | null = null, out: Awaited<ReturnType<typeof judgeLexinPartition>> | null = null;
+    try { out = await withAiUsage(usage, () => judgeLexinPartition(c, (a) => { raw = a; })); }
+    catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
+    calls.push({ repeat, cases: [c.id], usage: usage.rows, error, raw });
+    results.push({ id: c.id, repeat, order: c.input.order ?? 'lexin', outcome: error ? 'call_failed' : out?.answer ? 'answer' : 'no_answer',
+      protocol: out?.protocol ?? null, answer: out?.answer ?? null, reason: out?.reason ?? null });
+  }
+  return json({ ok: true, variant: 'lexin-partition', version: LEXIN_PARTITION_VERSION, results, calls });
+}
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 
@@ -107,6 +128,7 @@ async function handle(req: Request): Promise<Response> {
   }
   const body = await req.json().catch(() => null);
   if (body?.variant === 'lexin-sense') return await runLexin(body);
+  if (body?.variant === 'lexin-partition') return await runPartition(body);   // C-1218-31
   const variant = VARIANTS[String(body?.variant ?? '')];
   const cases = Array.isArray(body?.cases) ? body.cases : null;
   const repeats = Number(body?.repeats ?? 1);

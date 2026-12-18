@@ -3,7 +3,8 @@
 // («;» of Lexin) is a coordinate, not a learning sense: the reviewer says which Ukrainian variants of the group form one sense,
 // which English variants of the entry belong to each sense, and which variants are excluded (an expression, unsuitable). Pure
 // functions; nothing calls them until the reference and the experiment of step A are approved.
-//   check   - an answer is a protocol error (no vote, like a technical failure) when an index is not a whole number of the group
+//   check   - (C-1218-31: an abstention «insufficient» is an answer and needs no complete partition; a variant may be left «ambiguous»,
+//             unbound; the English of a sense must be a list without repeats.) An answer is a protocol error (no vote, like a technical failure) when an index is not a whole number of the group
 //             or the entry (invented), a Ukrainian variant is given twice (in two senses, or in a sense and excluded), a Ukrainian
 //             variant is missing (lost silently), or a sense has no Ukrainian variant. An English variant MAY belong to several
 //             senses: English is polysemous too (fryse: «freeze» for «замерзати» and «заморожувати»; alder: «age» for «вік» and «доба»).
@@ -17,14 +18,19 @@ export type ExclusionReason = 'expression' | 'unsuitable';
 export type PartitionAnswer = {
   senses: { uk: number[]; en: number[] }[];
   excluded?: { uk: number; reason: ExclusionReason }[];
+  // C-1218-31: a Ukrainian variant that may belong to more than one sense of the group («пробуджувати»: wake / arouse) and that the
+  // data does not bind: kept unbound and accounted for, never forced into one sense, never published in a sense
+  ambiguous?: number[];
   insufficient?: string | null;
 };
 export type PartitionVote = PartitionAnswer | 'failed';
 export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean };
 export type PartitionDecision = {
   decision: 'partitioned' | 'check_basis' | 'uncertain' | 'too_few' | 'failed';
-  senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[];
+  senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[]; ambiguous: number[];
   unstable: boolean; incomplete: boolean; protocol_errors: string[];
+  // C-1218-31: two or more answers agree on a partition, and a claim of insufficient data stops it (counted in the experiment)
+  blocked_by_insufficient: boolean;
 };
 export const PARTITION_VOTES = 3;
 
@@ -34,6 +40,8 @@ const setKey = (xs: number[]) => [...xs].sort((a, b) => a - b).join(',');
 /** null = a valid answer; otherwise the protocol error */
 export function partitionError(a: PartitionAnswer, ukCount: number, enCount: number): string | null {
   if (!a || !Array.isArray(a.senses)) return 'no senses';
+  // C-1218-31: an honest abstention is an answer, not a failure - it needs no complete partition
+  if (typeof a.insufficient === 'string' && a.insufficient.trim()) return null;
   const seen = new Map<number, string>();
   for (const [i, s] of a.senses.entries()) {
     if (!Array.isArray(s?.uk) || !s.uk.length) return `sense ${i} has no Ukrainian variant`;
@@ -42,7 +50,11 @@ export function partitionError(a: PartitionAnswer, ukCount: number, enCount: num
       if (seen.has(u)) return `Ukrainian variant ${u} given twice`;
       seen.set(u, 'sense');
     }
-    for (const e of Array.isArray(s.en) ? s.en : []) {
+    // C-1218-31: the English of a sense is a list (empty = no English of its own); a missing field or another type is an error
+    if (!('en' in (s as object))) return `sense ${i} has no English field`;
+    if (!Array.isArray(s.en)) return `English of sense ${i} is not a list`;
+    if (new Set(s.en).size !== s.en.length) return `English variant repeated inside sense ${i}`;
+    for (const e of s.en) {
       if (!whole(e, enCount)) return `invented English variant ${e}`;
     }
   }
@@ -52,12 +64,18 @@ export function partitionError(a: PartitionAnswer, ukCount: number, enCount: num
     if (!['expression', 'unsuitable'].includes(x.reason)) return `unknown exclusion reason ${x.reason}`;
     seen.set(x.uk, 'excluded');
   }
+  if (a.ambiguous !== undefined && !Array.isArray(a.ambiguous)) return 'ambiguous is not a list';
+  for (const u of a.ambiguous ?? []) {
+    if (!whole(u, ukCount)) return `invented ambiguous variant ${u}`;
+    if (seen.has(u)) return `Ukrainian variant ${u} given twice`;
+    seen.set(u, 'ambiguous');
+  }
   for (let u = 0; u < ukCount; u++) if (!seen.has(u)) return `Ukrainian variant ${u} lost`;
   return null;
 }
 
 // the Ukrainian partition with its exclusions, as sets
-const ukShape = (a: PartitionAnswer) => JSON.stringify({ s: a.senses.map((s) => setKey(s.uk)).sort(), x: setKey((a.excluded ?? []).map((x) => x.uk)) });
+const ukShape = (a: PartitionAnswer) => JSON.stringify({ s: a.senses.map((s) => setKey(s.uk)).sort(), x: setKey((a.excluded ?? []).map((x) => x.uk)), a: setKey(a.ambiguous ?? []) });
 
 export function partitionDecision(votes: PartitionVote[], ukCount: number, enCount: number): PartitionDecision {
   const errors: string[] = [];
@@ -68,10 +86,16 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
     if (e) errors.push(e); else valid.push(v);
   }
   const incomplete = valid.length < PARTITION_VOTES;
-  const out = (decision: PartitionDecision['decision'], unstable: boolean, senses: PartitionSense[] = [], excluded: PartitionDecision['excluded'] = []): PartitionDecision =>
-    ({ decision, senses, excluded, unstable, incomplete, protocol_errors: errors });
+  let blocked = false;
+  const out = (decision: PartitionDecision['decision'], unstable: boolean, senses: PartitionSense[] = [], excluded: PartitionDecision['excluded'] = [], ambiguous: number[] = []): PartitionDecision =>
+    ({ decision, senses, excluded, ambiguous, unstable, incomplete, protocol_errors: errors, blocked_by_insufficient: blocked });
   if (!valid.length) return out('failed', false);
-  if (valid.some((a) => a.insufficient)) return out('check_basis', new Set(valid.map(ukShape)).size > 1 || valid.some((a) => !a.insufficient));
+  const abstained = (a: PartitionAnswer) => typeof a.insufficient === 'string' && !!a.insufficient.trim();
+  if (valid.some(abstained)) {
+    const content = valid.filter((a) => !abstained(a)).map(ukShape);
+    blocked = content.some((s) => content.filter((x) => x === s).length >= 2);
+    return out('check_basis', valid.some((a) => !abstained(a)));
+  }
   if (valid.length < 2) return out('too_few', false);
   const shapes = new Map<string, PartitionAnswer[]>();
   for (const a of valid) shapes.set(ukShape(a), [...(shapes.get(ukShape(a)) ?? []), a]);
@@ -91,5 +115,5 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
     const top = [...new Set(rs)].map((r) => [r, rs.filter((x) => x === r).length] as const).sort((x, y) => y[1] - x[1])[0];
     return { uk: u, reason: top[1] >= 2 ? top[0] : 'unclear' as const };
   });
-  return out('partitioned', unstable, senses, excluded);
+  return out('partitioned', unstable, senses, excluded, [...(agree[0].ambiguous ?? [])].sort((a, b) => a - b));
 }

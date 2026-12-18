@@ -16,8 +16,9 @@ import { articleExplanations } from '../_shared/d10-homograph-cards.ts';
 import { cleanTranslationSenseGroups, cleanTranslationText } from '../_shared/lexin-translation-text.ts';
 import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
 import { lexinGender } from '../_shared/lexin-morphology.ts';   // C-1218-28
+import { parseIdiomText } from '../_shared/lexin-idiom-text.ts';   // C-1218-31
 // C-1218-30: the version of the code is in every answer, so a check can see which version runs (two deploys were missed 18.12)
-export const LEXIN_WORKER_VERSION = 'C-1218-30';
+export const LEXIN_WORKER_VERSION = 'C-1218-31';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
 // Lexin when the Ukrainian Lexin has no entry of this headword.
 import { englishFallback, lexinNodes, lexinUrl, LEXIN_RU_LANG, LEXIN_UK_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -56,22 +57,7 @@ function normalizeKey(value: string): string {
 
 // Parse E-idi: "legge merke til (observere, se)"
 // → { expressionText: "legge merke til", gloss: "observere, se", glossTerms: ["observere","se"] }
-function parseIdiomText(text: string): {
-  expressionText: string;
-  gloss: string | null;
-  glossTerms: string[];
-} {
-  const parenIdx = text.indexOf('(');
-  if (parenIdx === -1) {
-    return { expressionText: text.trim(), gloss: null, glossTerms: [] };
-  }
-  const expressionText = text.slice(0, parenIdx).trim();
-  const rest = text.slice(parenIdx + 1);
-  const closeIdx = rest.lastIndexOf(')');
-  const gloss = closeIdx !== -1 ? rest.slice(0, closeIdx).trim() : rest.trim();
-  const glossTerms = gloss.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
-  return { expressionText, gloss, glossTerms };
-}
+// C-1218-31: parseIdiomText moved to _shared/lexin-idiom-text.ts (one parser for the worker and the Russian fallback)
 
 type LexinEntry = {
   id: number;
@@ -571,7 +557,7 @@ serve(async (req) => {
       const matchingIdiEntries = eIdiList.filter((e) => {
         if (!e.text?.trim()) return false;
         const parsed = parseIdiomText(e.text);
-        return normalizeKey(parsed.expressionText) === normalizedLemma;
+        return parsed.expressionVariants.some((v) => normalizeKey(v) === normalizedLemma);   // C-1218-31
       });
       const hasIdiMatch = matchingIdiEntries.length > 0;
 
@@ -784,7 +770,7 @@ serve(async (req) => {
           if (!e.text?.trim()) continue;
 
           const parsed = parseIdiomText(e.text);
-          if (normalizeKey(parsed.expressionText) !== normalizedLemma) continue;
+          if (!parsed.expressionVariants.some((v) => normalizeKey(v) === normalizedLemma)) continue;   // C-1218-31
 
           idiomMatches++;
           matchedEntryIds.push(entryId);
