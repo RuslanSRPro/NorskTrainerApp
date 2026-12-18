@@ -12,6 +12,7 @@ import { reviewExpressions, type ReviewRunOptions } from '../ai-enrichment-worke
 import { leaseStore, withAiLeases } from '../ai-enrichment-worker/ai-lease.ts';
 import { reviewGenerated, sourceSenseError } from '../ai-enrichment-worker/pos-sense-guard.ts';
 import { newAiUsageScope, withAiUsage } from '../ai-enrichment-worker/ai-usage.ts';
+import { judgeLexinSense, lexinCaseError, lexinPrompt, LEXIN_SENSE_VERSION } from './lexin-sense.ts';
 import { hasInternalSecretApiKey, hasInternalServiceAuthorization } from '../_shared/authoritative-morphology-v2/internal-authorization.ts';
 
 const VARIANTS: Record<string, Omit<ReviewRunOptions, 'onUsage'>> = {
@@ -44,6 +45,26 @@ async function runWords(variant: string, cases: any[], batchSize: number, repeat
         translation_quality: e?.translation_quality ?? null, highlights: e?.highlight_checks ?? null, highlight_status: e?.highlight_review?.status ?? null, example_check: e?.example_check ?? null }); });
   }
   return json({ ok: true, variant, batch_size: batchSize, results, calls });
+}
+// C-1218-23: the Lexin sense check (lexin-sense.ts). One case per call, the order of the two entries is set by the caller
+// (input.swap), the repeat number is only echoed. dry_run: the code checks and the size of each prompt, no AI call.
+async function runLexin(body: any): Promise<Response> {
+  const cases = Array.isArray(body?.cases) ? body.cases : null;
+  if (!cases || cases.length < 1 || cases.length > 30) return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
+  for (const c of cases) { const e = lexinCaseError(c); if (e) return json({ ok: false, error: e, id: c?.id ?? null }, 400); }
+  const repeat = Number(body?.repeat ?? 1);
+  if (body.dry_run === true) return json({ ok: true, dry_run: true, version: LEXIN_SENSE_VERSION,
+    checks: cases.map((c: any) => ({ id: c.id, source_error: null, prompt_chars: lexinPrompt(c).length })) });
+  const results: any[] = [], calls: any[] = [];
+  for (const c of cases) {
+    const usage = newAiUsageScope(); let raw: unknown = null, error: string | null = null, out: Awaited<ReturnType<typeof judgeLexinSense>> | null = null;
+    try { out = await withAiUsage(usage, () => judgeLexinSense(c, (a) => { raw = a; })); }
+    catch (e) { error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300); }
+    calls.push({ repeat, cases: [c.id], usage: usage.rows, error, raw });
+    results.push({ id: c.id, repeat, swap: c.input.swap === true, outcome: error ? 'call_failed' : out?.verdict ? 'verdict' : 'no_verdict',
+      protocol: out?.protocol ?? null, ...(out?.verdict ?? {}) });
+  }
+  return json({ ok: true, variant: 'lexin-sense', version: LEXIN_SENSE_VERSION, results, calls });
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -85,6 +106,7 @@ async function handle(req: Request): Promise<Response> {
     return json({ ok: false, error: 'FORBIDDEN' }, 403);
   }
   const body = await req.json().catch(() => null);
+  if (body?.variant === 'lexin-sense') return await runLexin(body);
   const variant = VARIANTS[String(body?.variant ?? '')];
   const cases = Array.isArray(body?.cases) ? body.cases : null;
   const repeats = Number(body?.repeats ?? 1);
