@@ -41,6 +41,15 @@ export function normalizeTranslationSegment(segment: string): string[] {
     .filter(Boolean);
 }
 
+// C-1218-32 (svikte 12681): Lexin separates the variants of its DISPLAYED block (right of «|», or the whole text without «|») by
+// commas; a space inside a comma part there joins the words of ONE phrase: «переставати працювати», «хотіти дізнатися». Only the
+// supplementary block (left of «|») lists its aspect / search forms by spaces («відмовити підкоситися»). Before, the space split ran
+// on the displayed block too and made «переставати» and «працювати» two translations (the second one false). Cache 18.12: 2116
+// Ukr-lem texts, 3 displayed parts of that shape - 2 phrases and 1 list without its comma («скребти шкрябати», 4137, kept as one).
+export function normalizeDisplayedSegment(segment: string): string[] {
+  return splitOutsideParens(segment, ',').map((part) => part.trim()).filter(Boolean);
+}
+
 // ФИКС v11 (19.07.2026 — найдено на живых данных: "å ta på seg" получило
 // ОДНУ строку translation из 12 склеенных вариантов: "вдягти, одягти,
 // вдягати, вдягнути, одягнути, взути, узути, взувати, узувати, взяти на
@@ -81,9 +90,8 @@ export function cleanTranslationVariants(text: string): string[] {
 
   if (!normalized) return [];
 
-  const candidates = normalized
-    .split('|')
-    .flatMap((block) => normalizeTranslationSegment(block));
+  const blocks = normalized.split('|');
+  const candidates = blocks.flatMap((block, i) => (i === blocks.length - 1 ? normalizeDisplayedSegment(block) : normalizeTranslationSegment(block)));   // C-1218-32
 
   const seen = new Set<string>();
   const unique: string[] = [];
@@ -172,7 +180,7 @@ export function cleanTranslationSenseGroups(text: string): string[][] {
 
   return senseSegments
     .map((segment) => {
-      const candidates = normalizeTranslationSegment(segment);
+      const candidates = normalizeDisplayedSegment(segment);   // C-1218-32: a phrase of the displayed block stays whole
 
       // Supplementary forms belong to the first displayed sense. Appending
       // them preserves evidence while preventing them from outranking the

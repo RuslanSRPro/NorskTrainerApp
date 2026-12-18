@@ -108,11 +108,12 @@ test('the step A experiment: the model sees the data only; a reversed order is m
   const rev = { ...lys, input: { ...lys.input, order: 'reverse' as const } };
   assert.match(partitionPrompt(rev), /"ukrainian_group":\[\{"n":0,"uk":"свічка"\},\{"n":1,"uk":"світло"\}\]/);
   // in the reversed order «свічка» is shown as 0: the answer is mapped back to the numbers of the group
-  const r = partitionFromAnswer(rev, { meanings: [{ uk: [1], en: [0] }, { uk: [0], en: [] }], excluded: [], ambiguous: [], insufficient: 'none', reason: 'x' });
-  assert.equal(r.protocol, null); assert.deepEqual(r.answer!.senses, [{ uk: [0], en: [0] }, { uk: [1], en: [] }]);
-  assert.match(partitionFromAnswer(lys, { meanings: [{ uk: [0], en: [0] }], excluded: [], ambiguous: [], insufficient: 'none', reason: '' }).protocol!, /1 lost/);
-  assert.match(partitionFromAnswer(lys, { meanings: [{ uk: [0, 7], en: [] }, { uk: [1], en: [] }], excluded: [], ambiguous: [], insufficient: 'none', reason: '' }).protocol!, /invented/);
-  assert.equal(partitionFromAnswer(lys, { meanings: [], excluded: [], ambiguous: [], insufficient: 'mixed_senses', reason: '' }).protocol, null, 'an abstention is an answer');
+  const r = partitionFromAnswer(rev, { meanings: [{ evidence: { examples: [0], explanation: [] }, uk: [1], en: [0] }, { evidence: { examples: [1], explanation: [] }, uk: [0], en: [] }], unresolved: [], excluded: [], ambiguous: [], insufficient: 'none', reason: 'x' });   // v2 format (C-1218-32)
+  assert.equal(r.protocol, null); assert.deepEqual(r.answer!.senses.map((x) => ({ uk: x.uk, en: x.en })), [{ uk: [0], en: [0] }, { uk: [1], en: [] }]);
+  const E = { examples: [0], explanation: [] };
+  assert.match(partitionFromAnswer(lys, { meanings: [{ evidence: E, uk: [0], en: [0] }], unresolved: [], excluded: [], ambiguous: [], insufficient: 'none', reason: '' }).protocol!, /1 lost/);
+  assert.match(partitionFromAnswer(lys, { meanings: [{ evidence: E, uk: [0, 7], en: [] }, { evidence: E, uk: [1], en: [] }], unresolved: [], excluded: [], ambiguous: [], insufficient: 'none', reason: '' }).protocol!, /invented/);
+  assert.equal(partitionFromAnswer(lys, { meanings: [], unresolved: [], excluded: [], ambiguous: [], insufficient: 'cannot_separate', reason: '' }).protocol, null, 'an abstention is an answer');
   assert.equal(partitionFromAnswer(lys, { meanings: [] }).protocol, 'answer_shape');
-  const sch: any = partitionSchema(); assert.deepEqual(Object.keys(sch.properties).sort(), ['ambiguous', 'excluded', 'insufficient', 'meanings', 'reason']);
+  const sch: any = partitionSchema(); assert.deepEqual(Object.keys(sch.properties).sort(), ['ambiguous', 'excluded', 'insufficient', 'meanings', 'reason', 'unresolved']);
 });

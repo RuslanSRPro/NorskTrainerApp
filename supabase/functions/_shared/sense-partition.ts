@@ -14,9 +14,14 @@
 //             English for that sense - never a guess) and the reason of each exclusion (else «unclear»). A claim of insufficient
 //             data is about the basis: check_basis, not outvoted. One valid answer only -> too_few; none -> failed.
 
-export type ExclusionReason = 'expression' | 'unsuitable';
+export type ExclusionReason = 'expression' | 'unsuitable' | 'broken';   // C-1218-32: broken = a fragment or damaged text, not a whole translation
+export type Evidence = { examples: number[]; explanation: number[] };
 export type PartitionAnswer = {
-  senses: { uk: number[]; en: number[] }[];
+  // C-1218-32: each meaning names its evidence (numbers of the Norwegian examples / explanation parts) when the data has any
+  senses: { uk: number[]; en: number[]; evidence?: Evidence }[];
+  // C-1218-32: a use shown by the evidence that no variant of this group translates (no_matching_translation) or that another group
+  // of the entry translates (in_other_group): never a meaning, never published, kept for the completion of translations
+  unresolved?: { evidence: Evidence; reason: 'no_matching_translation' | 'in_other_group' }[];
   excluded?: { uk: number; reason: ExclusionReason }[];
   // C-1218-31: a Ukrainian variant that may belong to more than one sense of the group («пробуджувати»: wake / arouse) and that the
   // data does not bind: kept unbound and accounted for, never forced into one sense, never published in a sense
@@ -28,6 +33,7 @@ export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boo
 export type PartitionDecision = {
   decision: 'partitioned' | 'check_basis' | 'uncertain' | 'too_few' | 'failed';
   senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[]; ambiguous: number[];
+  unresolved: { evidence: Evidence; reason: string }[];   // C-1218-32: uses without a translation in the group, named by 2 agreeing answers
   unstable: boolean; incomplete: boolean; protocol_errors: string[];
   // C-1218-31: two or more answers agree on a partition, and a claim of insufficient data stops it (counted in the experiment)
   blocked_by_insufficient: boolean;
@@ -38,13 +44,23 @@ const whole = (n: unknown, size: number) => Number.isInteger(n) && (n as number)
 const setKey = (xs: number[]) => [...xs].sort((a, b) => a - b).join(',');
 
 /** null = a valid answer; otherwise the protocol error */
-export function partitionError(a: PartitionAnswer, ukCount: number, enCount: number): string | null {
+// sizes of the evidence (examples, explanation parts); when given, every meaning must name existing evidence (C-1218-32)
+export type EvidenceSizes = { examples: number; explanation: number };
+const evidenceError = (e: any, sizes: EvidenceSizes, where: string): string | null => {
+  if (!e || typeof e !== 'object' || !Array.isArray(e.examples) || !Array.isArray(e.explanation)) return `${where}: evidence is not given`;
+  for (const x of e.examples) if (!whole(x, sizes.examples)) return `${where}: invented example ${x}`;
+  for (const x of e.explanation) if (!whole(x, sizes.explanation)) return `${where}: invented explanation part ${x}`;
+  if (sizes.examples + sizes.explanation > 0 && !e.examples.length && !e.explanation.length) return `${where}: no evidence named`;
+  return null;
+};
+export function partitionError(a: PartitionAnswer, ukCount: number, enCount: number, sizes?: EvidenceSizes): string | null {
   if (!a || !Array.isArray(a.senses)) return 'no senses';
   // C-1218-31: an honest abstention is an answer, not a failure - it needs no complete partition
   if (typeof a.insufficient === 'string' && a.insufficient.trim()) return null;
   const seen = new Map<number, string>();
   for (const [i, s] of a.senses.entries()) {
     if (!Array.isArray(s?.uk) || !s.uk.length) return `sense ${i} has no Ukrainian variant`;
+    if (sizes) { const ee = evidenceError(s.evidence, sizes, `sense ${i}`); if (ee) return ee; }
     for (const u of s.uk) {
       if (!whole(u, ukCount)) return `invented Ukrainian variant ${u}`;
       if (seen.has(u)) return `Ukrainian variant ${u} given twice`;
@@ -61,7 +77,7 @@ export function partitionError(a: PartitionAnswer, ukCount: number, enCount: num
   for (const x of a.excluded ?? []) {
     if (!whole(x?.uk, ukCount)) return `invented excluded variant ${x?.uk}`;
     if (seen.has(x.uk)) return `Ukrainian variant ${x.uk} given twice`;
-    if (!['expression', 'unsuitable'].includes(x.reason)) return `unknown exclusion reason ${x.reason}`;
+    if (!['expression', 'unsuitable', 'broken'].includes(x.reason)) return `unknown exclusion reason ${x.reason}`;
     seen.set(x.uk, 'excluded');
   }
   if (a.ambiguous !== undefined && !Array.isArray(a.ambiguous)) return 'ambiguous is not a list';
@@ -71,24 +87,29 @@ export function partitionError(a: PartitionAnswer, ukCount: number, enCount: num
     seen.set(u, 'ambiguous');
   }
   for (let u = 0; u < ukCount; u++) if (!seen.has(u)) return `Ukrainian variant ${u} lost`;
+  if (a.unresolved !== undefined && !Array.isArray(a.unresolved)) return 'unresolved is not a list';
+  for (const [i, x] of (a.unresolved ?? []).entries()) {
+    if (!['no_matching_translation', 'in_other_group'].includes((x as any)?.reason)) return `unknown unresolved reason ${(x as any)?.reason}`;
+    if (sizes) { const ee = evidenceError(x.evidence, sizes, `unresolved ${i}`); if (ee) return ee; }
+  }
   return null;
 }
 
 // the Ukrainian partition with its exclusions, as sets
 const ukShape = (a: PartitionAnswer) => JSON.stringify({ s: a.senses.map((s) => setKey(s.uk)).sort(), x: setKey((a.excluded ?? []).map((x) => x.uk)), a: setKey(a.ambiguous ?? []) });
 
-export function partitionDecision(votes: PartitionVote[], ukCount: number, enCount: number): PartitionDecision {
+export function partitionDecision(votes: PartitionVote[], ukCount: number, enCount: number, sizes?: EvidenceSizes): PartitionDecision {
   const errors: string[] = [];
   const valid: PartitionAnswer[] = [];
   for (const v of votes) {
     if (v === 'failed') continue;
-    const e = partitionError(v, ukCount, enCount);
+    const e = partitionError(v, ukCount, enCount, sizes);
     if (e) errors.push(e); else valid.push(v);
   }
   const incomplete = valid.length < PARTITION_VOTES;
   let blocked = false;
-  const out = (decision: PartitionDecision['decision'], unstable: boolean, senses: PartitionSense[] = [], excluded: PartitionDecision['excluded'] = [], ambiguous: number[] = []): PartitionDecision =>
-    ({ decision, senses, excluded, ambiguous, unstable, incomplete, protocol_errors: errors, blocked_by_insufficient: blocked });
+  const out = (decision: PartitionDecision['decision'], unstable: boolean, senses: PartitionSense[] = [], excluded: PartitionDecision['excluded'] = [], ambiguous: number[] = [], unresolved: PartitionDecision['unresolved'] = []): PartitionDecision =>
+    ({ decision, senses, excluded, ambiguous, unresolved, unstable, incomplete, protocol_errors: errors, blocked_by_insufficient: blocked });
   if (!valid.length) return out('failed', false);
   const abstained = (a: PartitionAnswer) => typeof a.insufficient === 'string' && !!a.insufficient.trim();
   if (valid.some(abstained)) {
@@ -115,5 +136,10 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
     const top = [...new Set(rs)].map((r) => [r, rs.filter((x) => x === r).length] as const).sort((x, y) => y[1] - x[1])[0];
     return { uk: u, reason: top[1] >= 2 ? top[0] : 'unclear' as const };
   });
-  return out('partitioned', unstable, senses, excluded, [...(agree[0].ambiguous ?? [])].sort((a, b) => a - b));
+  // a use without a translation counts when 2 agreeing answers name the same evidence for it
+  const evKey = (e: Evidence) => `x${setKey(e.examples)}|e${setKey(e.explanation)}`;
+  const uKeys = agree.flatMap((a) => [...new Set((a.unresolved ?? []).map((x) => evKey(x.evidence)))]);
+  const unresolved = [...new Set(uKeys)].filter((k) => uKeys.filter((x) => x === k).length >= 2)
+    .map((k) => { const x = agree.flatMap((a) => a.unresolved ?? []).find((y) => evKey(y.evidence) === k)!; return { evidence: x.evidence, reason: x.reason }; });
+  return out('partitioned', unstable, senses, excluded, [...(agree[0].ambiguous ?? [])].sort((a, b) => a - b), unresolved);
 }

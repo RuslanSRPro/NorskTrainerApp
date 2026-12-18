@@ -1,5 +1,5 @@
 // supabase/functions/ai-review-experiment/lexin-partition.ts
-// C-1218-31 (D124-a2.2, step A, design rev 4): the experiment of splitting ONE Lexin translation group into learning meanings. The
+// C-1218-31 (D124-a2.2, step A, design rev 4), rule and format v2 in C-1218-32 (after the experiment and its check, 18.12): the experiment of splitting ONE Lexin translation group into learning meanings. The
 // model gets the Ukrainian variants of the group and the English variants of the entry (numbered), the entry's explanation and its
 // Norwegian examples (with Lexin's Ukrainian where Lexin gives it), and the other groups of the same entry as context. It returns the
 // meanings (Ukrainian and English numbers), the excluded variants with a reason, the ambiguous variants, or an abstention.
@@ -7,30 +7,40 @@
 // input.order = 'reverse' shows the Ukrainian variants in the reverse order (renumbered) and maps the answer back: the order of
 // the variants must not change the decision.
 import { openAiJson, jsonObject } from '../ai-enrichment-worker/openai-json.ts';
-import { partitionError, type PartitionAnswer } from '../_shared/sense-partition.ts';
+import { partitionError, type PartitionAnswer, type EvidenceSizes } from '../_shared/sense-partition.ts';
 
-export const LEXIN_PARTITION_VERSION = 'd124_lexin_partition_v1';
-export const ABSTAIN_REASONS = ['none', 'mixed_senses', 'contradictory', 'broken_translation', 'no_evidence'] as const;
-export const EXCLUSION_REASONS = ['expression', 'unsuitable'] as const;
+export const LEXIN_PARTITION_VERSION = 'd124_lexin_partition_v2';
+export const ABSTAIN_REASONS = ['none', 'no_evidence', 'broken_translation', 'contradictory', 'cannot_separate'] as const;
+export const EXCLUSION_REASONS = ['expression', 'unsuitable', 'broken'] as const;
+export const UNRESOLVED_REASONS = ['no_matching_translation', 'in_other_group'] as const;
 
+// C-1218-32: evidence first. The experiment C-1218-31 showed the model building meanings from the Ukrainian or English words and its own
+// knowledge of the word (grå, mørk, alder, skarp), almost never abstaining, and leaving empty meanings for uses without a variant.
 export const LEXIN_PARTITION_RULE = `A Norwegian word in a learner's dictionary (Lexin). One entry of the word gives a GROUP of Ukrainian translations,
-numbered from 0. Lexin lists translations together, but one group may join translations of different meanings. Split the group
-into the learning meanings a student studies separately. Use only the data given; do not add facts from other dictionaries.
-- One meaning = one use of the Norwegian word. Put together the Ukrainian variants a learner uses for that one use: synonyms,
-  aspect partners (perfective / imperfective), reflexive and non-reflexive forms with the same meaning, spelling variants, a
-  shorter or longer wording of the same thing. Most groups are ONE meaning.
-- Make two meanings only when the Norwegian word is used differently: another action or state, literal versus figurative use,
-  other participants or direction, an object of another kind that changes the meaning. The explanation and the Norwegian
-  examples are the evidence. Equal or similar Ukrainian words prove nothing either way.
-- Every Ukrainian number appears exactly once: in one meaning; or in excluded, with reason "expression" (it translates a fixed
-  expression, not the word on its own) or "unsuitable" (it does not translate this Norwegian word); or in ambiguous (it fits more
-  than one of the meanings and the data does not say which). Never put a variant into a meaning just to place it somewhere.
-- English: the English variants of the entry are numbered from 0. Give each meaning the numbers of the English variants that
-  translate THAT meaning; one English variant may serve several meanings; give [] when no English variant fits the meaning.
-- If the data does not allow a split (the translations contradict each other or the explanation, the text is broken, the meanings
-  cannot be told apart), set insufficient to the reason and give no meanings. Otherwise insufficient is "none".
-- The explanation and the examples belong to the whole entry; other_groups are the other translation groups of the same entry and
-  are NOT part of this task. The order of the meanings and of the numbers means nothing.
+numbered from 0, the English translations of the entry, its explanation split into numbered parts, and numbered Norwegian
+examples. Work in this order, using ONLY the data given.
+1. USES. Find the uses of the Norwegian word that the explanation parts and the Norwegian examples actually show. A use you know
+   from elsewhere but that no example or explanation part shows does NOT count here, however real it is.
+2. MEANINGS. Two uses are two meanings only when the Norwegian word itself means something different in them and each has its own
+   evidence. A figurative use, another object, another construction, or a Ukrainian or English word that fits only one sentence is
+   a reason to look closer, NOT a reason to split: "sterke armer" and "sterk kulde" are one meaning; "rive papir" (tear) and "rive
+   ost" (grate) are two. Differences between the Ukrainian or English words prove nothing by themselves. Most groups are ONE meaning.
+3. UKRAINIAN. Give each meaning its evidence (example and explanation-part numbers) and the Ukrainian variants that translate it
+   (at least one). Every Ukrainian number appears exactly once: in one meaning; or in excluded with reason "expression" (it
+   translates a fixed expression, not the word alone), "unsuitable" (it does not translate this word), or "broken" (a fragment or
+   a damaged text, not a whole translation, e.g. one word cut out of a phrase); or in ambiguous (it fits more than one of the
+   meanings and the data does not say which). Never put a variant into a meaning just to place it.
+4. USE WITHOUT A TRANSLATION. A use shown by the evidence that no variant of this group translates is NOT a meaning: list it in
+   unresolved with its evidence and reason "no_matching_translation", or "in_other_group" when one of other_groups translates it.
+5. ENGLISH. For each meaning give only the English variants that translate THAT use. An English variant may serve two meanings
+   only if it translates each of them. Give [] when no English variant fits; never give an English variant to a meaning because
+   it is the only one there.
+6. ABSTAIN instead (insufficient, with no meanings) only when the whole group cannot be judged: the variants are fragments or
+   damaged (broken_translation); the explanation and examples are missing or do not show the use of the variants (no_evidence);
+   the data contradict each other (contradictory); the uses cannot be told apart (cannot_separate). When some variants are good and
+   others broken, keep the good ones in a meaning and exclude the broken ones. Otherwise insufficient is "none".
+other_groups are the other translation groups of the same entry; they are NOT part of this task. The order of the meanings and
+of the numbers means nothing.
 reason: one English sentence; quote at most five words of the input.`;
 
 export type PartitionCase = { id: string; input: { lemma: string; pos: string; order?: 'reverse';
@@ -47,6 +57,9 @@ export function partitionCaseError(c: any): string | null {
 
 // shown position -> the variant's number in the group
 const shownOrder = (c: PartitionCase) => { const n = list(c.input.uk).length; const idx = [...Array(n).keys()]; return c.input.order === 'reverse' ? idx.reverse() : idx; };
+const explanationParts = (c: PartitionCase) => String(c.input.explanation_uk ?? '').split(';').map((x) => x.trim()).filter(Boolean);
+const examplesOf = (c: PartitionCase) => (c.input.examples ?? []).filter((x) => x?.nb?.trim());
+export const evidenceSizes = (c: PartitionCase): EvidenceSizes => ({ examples: examplesOf(c).length, explanation: explanationParts(c).length });
 
 // What the model sees: the dictionary data only (no category, no reference, no expected answer).
 export function partitionPrompt(c: PartitionCase): string {
@@ -55,8 +68,8 @@ export function partitionPrompt(c: PartitionCase): string {
     lemma: c.input.lemma, part_of_speech: c.input.pos,
     ukrainian_group: order.map((g, shown) => ({ n: shown, uk: uk[g] })),
     english_of_entry: list(c.input.en).map((e, n) => ({ n, en: e })),
-    explanation_uk: (c.input.explanation_uk ?? '').trim() || null,
-    examples: (c.input.examples ?? []).filter((x) => x?.nb?.trim()).map((x) => (x.uk?.trim() ? { nb: x.nb.trim(), uk: x.uk.trim() } : { nb: x.nb.trim() })),
+    explanation_parts: explanationParts(c).map((text, n) => ({ n, text })),
+    examples: examplesOf(c).map((x, n) => (x.uk?.trim() ? { n, nb: x.nb.trim(), uk: x.uk.trim() } : { n, nb: x.nb.trim() })),
     other_groups: (c.input.other_groups ?? []).map(list).filter((g) => g.length),
   };
   return `${LEXIN_PARTITION_RULE}\n\nDATA:\n${JSON.stringify(data)}`;
@@ -64,8 +77,10 @@ export function partitionPrompt(c: PartitionCase): string {
 
 export function partitionSchema(): Record<string, unknown> {
   const ints = { type: 'array', items: { type: 'integer' } };
+  const evidence = jsonObject({ examples: ints, explanation: ints });
   return jsonObject({
-    meanings: { type: 'array', items: jsonObject({ uk: ints, en: ints }) },
+    meanings: { type: 'array', items: jsonObject({ evidence, uk: { type: 'array', items: { type: 'integer' }, minItems: 1 }, en: ints }) },
+    unresolved: { type: 'array', items: jsonObject({ evidence, reason: { type: 'string', enum: [...UNRESOLVED_REASONS] } }) },
     excluded: { type: 'array', items: jsonObject({ uk: { type: 'integer' }, reason: { type: 'string', enum: [...EXCLUSION_REASONS] } }) },
     ambiguous: ints,
     insufficient: { type: 'string', enum: [...ABSTAIN_REASONS] },
@@ -73,20 +88,26 @@ export function partitionSchema(): Record<string, unknown> {
   });
 }
 
-// The model's answer in the numbers of the group (the shown order mapped back), checked by the shared rules. A protocol error is no vote.
+// The model's answer in the numbers of the group, checked by the shared rules. C-1218-32: every shown Ukrainian number is checked
+// BEFORE it is mapped back from the shown order - a number outside the group is an error, never turned into an existing one (the
+// check of 18.12: [-1, 1] was taken as [0, 1]). A protocol error is no vote.
 export function partitionFromAnswer(c: PartitionCase, answer: any): { answer: PartitionAnswer | null; protocol: string | null; reason: string } {
   const order = shownOrder(c), n = order.length, enCount = list(c.input.en).length;
-  const back = (shown: unknown) => (Number.isInteger(shown) && (shown as number) >= 0 && (shown as number) < n ? order[shown as number] : -1 - Number(shown));
+  const fail = (protocol: string) => ({ answer: null, protocol, reason: String(answer?.reason ?? '').slice(0, 400) });
   if (!answer || !Array.isArray(answer.meanings) || !Array.isArray(answer.excluded) || !Array.isArray(answer.ambiguous) ||
-      !ABSTAIN_REASONS.includes(answer.insufficient)) return { answer: null, protocol: 'answer_shape', reason: '' };
+      !Array.isArray(answer.unresolved) || !ABSTAIN_REASONS.includes(answer.insufficient)) return fail('answer_shape');
+  const shownNumbers = [...answer.meanings.flatMap((m: any) => (Array.isArray(m?.uk) ? m.uk : [])), ...answer.excluded.map((x: any) => x?.uk), ...answer.ambiguous];
+  for (const v of shownNumbers) if (!(Number.isInteger(v) && v >= 0 && v < n)) return fail(`invented Ukrainian variant ${v}`);
+  const back = (shown: number) => order[shown];
   const a: PartitionAnswer = {
-    senses: answer.meanings.map((m: any) => ({ uk: Array.isArray(m?.uk) ? m.uk.map(back) : m?.uk, en: m?.en })),
-    excluded: answer.excluded.map((x: any) => ({ uk: back(x?.uk), reason: x?.reason })),
+    senses: answer.meanings.map((m: any) => ({ uk: Array.isArray(m?.uk) ? m.uk.map(back) : m?.uk, en: m?.en, evidence: m?.evidence })),
+    unresolved: answer.unresolved.map((x: any) => ({ evidence: x?.evidence, reason: x?.reason })),
+    excluded: answer.excluded.map((x: any) => ({ uk: back(x.uk), reason: x?.reason })),
     ambiguous: answer.ambiguous.map(back),
     insufficient: answer.insufficient === 'none' ? null : answer.insufficient,
   };
-  const e = partitionError(a, n, enCount);
-  return { answer: e ? null : a, protocol: e, reason: String(answer.reason ?? '').slice(0, 400) };
+  const e = partitionError(a, n, enCount, evidenceSizes(c));
+  return e ? fail(e) : { answer: a, protocol: null, reason: String(answer.reason ?? '').slice(0, 400) };
 }
 
 export async function judgeLexinPartition(c: PartitionCase, onRaw?: (a: unknown) => void) {

@@ -18,7 +18,7 @@ import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
 import { lexinGender } from '../_shared/lexin-morphology.ts';   // C-1218-28
 import { parseIdiomText } from '../_shared/lexin-idiom-text.ts';   // C-1218-31
 // C-1218-30: the version of the code is in every answer, so a check can see which version runs (two deploys were missed 18.12)
-export const LEXIN_WORKER_VERSION = 'C-1218-31';
+export const LEXIN_WORKER_VERSION = 'C-1218-32';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
 // Lexin when the Ukrainian Lexin has no entry of this headword.
 import { englishFallback, lexinNodes, lexinUrl, LEXIN_RU_LANG, LEXIN_UK_LANG } from '../_shared/d10-lexin-ru.ts';
@@ -641,6 +641,7 @@ serve(async (req) => {
                   translation_rank: 0,
                   sense_rank: senseIndex + 1,
                   source: LEXIN_SOURCE,
+                  source_node_type: 'Ukr-lem',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
                   confidence: 'high',
                   surface_form: lemEntries[0]?.text ?? lemma,
                   source_entry_id: entryIdForRow,
@@ -668,6 +669,7 @@ serve(async (req) => {
                   translation_rank: 0,
                   sense_rank: senseIndex + 1,
                   source: LEXIN_SOURCE,
+                  source_node_type: 'B-lem',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
                   confidence: 'high',
                   surface_form: lemEntries[0]?.text ?? lemma,
                   source_entry_id: entryIdForRow,
@@ -697,6 +699,7 @@ serve(async (req) => {
               translation_rank: 0,
               sense_rank: 1,
               source: LEXIN_SOURCE,
+              source_node_type: 'Ukr-def',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
               confidence: 'medium',
               surface_form: null,
               source_entry_id: entryIdForRow,
@@ -812,6 +815,7 @@ serve(async (req) => {
               translation_rank: 0,
               sense_rank: 1,
               source: LEXIN_SOURCE,
+              source_node_type: 'Ukr-idi',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
               confidence: 'high',
               surface_form: ukrIdi.text.trim(),
               source_entry_id: entryIdForRow,
@@ -831,6 +835,7 @@ serve(async (req) => {
               translation_rank: 0,
               sense_rank: 1,
               source: LEXIN_SOURCE,
+              source_node_type: 'B-idi',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
               confidence: 'high',
               surface_form: bIdi.text.trim(),
               source_entry_id: entryIdForRow,
@@ -895,6 +900,7 @@ serve(async (req) => {
           translation_rank: 0,
           sense_rank: row.sense_rank,
           source: LEXIN_SOURCE,
+          source_node_type: row.via === 'idi' ? 'B-idi' : 'B-lem',   // C-1218-32: the Lexin field the row comes from (a word row never comes from an idiom field)
           confidence: 'high',
           surface_form: row.surface_form,
           source_entry_id: row.source_entry_id,
