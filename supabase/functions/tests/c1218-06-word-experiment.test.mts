@@ -35,6 +35,18 @@ test('C-1218-14: the same instruction with more reasoning and an exact answer fo
   assert.deepEqual([items(low).minItems, items(medium).minItems, items(medium).maxItems, pairs(low).minItems, pairs(medium).minItems, pairs(medium).maxItems], [undefined, 1, 1, undefined, 1, 1]);
   const { readFileSync } = await import('node:fs'); for (const f of ['word-review.ts', 'index.ts']) assert.ok(!/effort: 'medium'|exact: true/.test(readFileSync(new URL('../ai-enrichment-worker/' + f, import.meta.url), 'utf8')), f);
 });
+test('C-1218-15: only the exact answer format at the working effort; a short or damaged answer is still no verdict, never an approval', async () => {
+  const bodies: any[] = []; const before = (globalThis as any).fetch; (globalThis as any).fetch = async (u: unknown, i: any) => { bodies.push(JSON.parse(i.body)); return before(u, i); };
+  reply = answer([verdict(true)]); for (const variant of ['word-luna', 'word-luna-exact']) assert.equal((await run({ variant, batch_size: 1, cases: [c('W01')] })).body.results[0].outcome, 'accepted');
+  const [low, exact] = bodies, items = (b: any) => b.text.format.schema.properties.items;
+  assert.equal(low.input, exact.input); assert.deepEqual([low.reasoning, exact.reasoning], [{ effort: 'low' }, { effort: 'low' }]);
+  assert.deepEqual([items(low).minItems, items(exact).minItems, items(exact).maxItems, items(exact).items.properties.translation_pairs.maxItems], [undefined, 1, 1, 1]);
+  for (const bad of [answer([]), answer([verdict(true, { translation_pairs: [] })]), answer([verdict(true, { translation_pairs: [verdict(true).translation_pairs[0], { ...verdict(true).translation_pairs[0], index: 1 }] })]),
+    () => new Response(JSON.stringify({ status: 'completed', output: [{ content: [{ type: 'output_text', text: '{"items":[{"ref":0' }] }] }))]) {
+    reply = bad as any; const out = (await run({ variant: 'word-luna-exact', batch_size: 1, cases: [c('W01')] })).body.results[0].outcome; assert.ok(['no_verdict', 'call_failed'].includes(out), out);
+  }
+  (globalThis as any).fetch = before;
+});
 test('no repeats or edited rules for words; the dry run calls no model', async () => {
   assert.equal((await run({ variant: 'word-luna', repeats: 2, cases: [c('W01')] })).status, 400); assert.equal((await run({ variant: 'word-luna', edits: [{ find: 'a', replace: 'b' }], cases: [c('W01')] })).status, 400);
   const d = await run({ dry_run: true, cases: [c('W01')] }); assert.deepEqual(d.body.checks, [{ id: 'W01', source_error: null }]); assert.equal(sent.length, 0);
