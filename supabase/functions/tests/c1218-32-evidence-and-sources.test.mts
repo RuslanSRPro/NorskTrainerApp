@@ -47,7 +47,7 @@ test('(2) evidence: a meaning names existing evidence; a use without a translati
   const svikte: PartitionCase = { id: 'S', input: { lemma: 'svikte', pos: 'verb', uk: ['відмовляти', 'переставати', 'працювати'], en: ['bend'], explanation_uk: 'піддаватися', examples: [{ nb: 'knærne sviktet' }] } };
   assert.equal(partitionFromAnswer(svikte, ans([{ evidence: ev([0]), uk: [0], en: [] }], { excluded: [{ uk: 1, reason: 'broken' }, { uk: 2, reason: 'broken' }] })).protocol, null);
   const p = partitionPrompt(two);
-  assert.match(p, /"explanation_parts":\[\{"n":0,"text":"джерело світла"\},\{"n":1,"text":"освітлення"\}\]/); assert.match(p, /"examples":\[\{"n":0,"nb":"slå på lyset!"\}/);
+  assert.match(p, /"explanation_fragments":\[\{"n":0,"text":"джерело світла"\},\{"n":1,"text":"освітлення"\}\]/);   // C-1218-33: fragments assert.match(p, /"examples":\[\{"n":0,"nb":"slå på lyset!"\}/);
   const sch: any = partitionSchema();
   assert.equal(sch.properties.meanings.items.properties.uk.minItems, 1);
   assert.deepEqual(Object.keys(sch.properties).sort(), ['ambiguous', 'excluded', 'insufficient', 'meanings', 'reason', 'unresolved']);

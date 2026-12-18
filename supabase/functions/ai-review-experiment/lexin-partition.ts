@@ -9,7 +9,7 @@
 import { openAiJson, jsonObject } from '../ai-enrichment-worker/openai-json.ts';
 import { partitionError, type PartitionAnswer, type EvidenceSizes } from '../_shared/sense-partition.ts';
 
-export const LEXIN_PARTITION_VERSION = 'd124_lexin_partition_v2';
+export const LEXIN_PARTITION_VERSION = 'd124_lexin_partition_v3';   // C-1218-33: explanation fragments, constructions
 export const ABSTAIN_REASONS = ['none', 'no_evidence', 'broken_translation', 'contradictory', 'cannot_separate'] as const;
 export const EXCLUSION_REASONS = ['expression', 'unsuitable', 'broken'] as const;
 export const UNRESOLVED_REASONS = ['no_matching_translation', 'in_other_group'] as const;
@@ -17,8 +17,9 @@ export const UNRESOLVED_REASONS = ['no_matching_translation', 'in_other_group'] 
 // C-1218-32: evidence first. The experiment C-1218-31 showed the model building meanings from the Ukrainian or English words and its own
 // knowledge of the word (grå, mørk, alder, skarp), almost never abstaining, and leaving empty meanings for uses without a variant.
 export const LEXIN_PARTITION_RULE = `A Norwegian word in a learner's dictionary (Lexin). One entry of the word gives a GROUP of Ukrainian translations,
-numbered from 0, the English translations of the entry, its explanation split into numbered parts, and numbered Norwegian
-examples. Work in this order, using ONLY the data given.
+numbered from 0, the English translations of the entry, its explanation (whole, and cut into numbered fragments at commas and
+semicolons outside brackets), and numbered Norwegian examples. The fragments only let you point at a piece of the explanation: two
+fragments are NOT two meanings by themselves (most explanations list near-synonyms). Work in this order, using ONLY the data given.
 1. USES. Find the uses of the Norwegian word that the explanation parts and the Norwegian examples actually show. A use you know
    from elsewhere but that no example or explanation part shows does NOT count here, however real it is.
 2. MEANINGS. Two uses are two meanings only when the Norwegian word itself means something different in them and each has its own
@@ -30,6 +31,9 @@ examples. Work in this order, using ONLY the data given.
    translates a fixed expression, not the word alone), "unsuitable" (it does not translate this word), or "broken" (a fragment or
    a damaged text, not a whole translation, e.g. one word cut out of a phrase); or in ambiguous (it fits more than one of the
    meanings and the data does not say which). Never put a variant into a meaning just to place it.
+   CONSTRUCTION: when a use exists only inside a construction of the word (a particle or a reflexive with its preposition, a fixed
+   phrase: "støtte opp under", "lure seg til"), name that construction in the meaning's "construction"; otherwise "construction" is
+   "". A construction is not a free use of the word itself.
 4. USE WITHOUT A TRANSLATION. A use shown by the evidence that no variant of this group translates is NOT a meaning: list it in
    unresolved with its evidence and reason "no_matching_translation", or "in_other_group" when one of other_groups translates it.
 5. ENGLISH. For each meaning give only the English variants that translate THAT use. An English variant may serve two meanings
@@ -57,7 +61,18 @@ export function partitionCaseError(c: any): string | null {
 
 // shown position -> the variant's number in the group
 const shownOrder = (c: PartitionCase) => { const n = list(c.input.uk).length; const idx = [...Array(n).keys()]; return c.input.order === 'reverse' ? idx.reverse() : idx; };
-const explanationParts = (c: PartitionCase) => String(c.input.explanation_uk ?? '').split(';').map((x) => x.trim()).filter(Boolean);
+// C-1218-33: fragments at «,» and «;» outside brackets (the whole explanation is shown too; a fragment boundary proves nothing). Before:
+// parts at «;» only - «предмет, діло» (ting) was one part, so the second use had nothing to point at.
+export function explanationFragments(text: string | null | undefined): string[] {
+  const out: string[] = []; let depth = 0, cur = '';
+  for (const ch of String(text ?? '')) {
+    if (ch === '(') depth++; else if (ch === ')') depth = Math.max(0, depth - 1);
+    if ((ch === ',' || ch === ';') && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+const explanationParts = (c: PartitionCase) => explanationFragments(c.input.explanation_uk);
 const examplesOf = (c: PartitionCase) => (c.input.examples ?? []).filter((x) => x?.nb?.trim());
 export const evidenceSizes = (c: PartitionCase): EvidenceSizes => ({ examples: examplesOf(c).length, explanation: explanationParts(c).length });
 
@@ -68,7 +83,8 @@ export function partitionPrompt(c: PartitionCase): string {
     lemma: c.input.lemma, part_of_speech: c.input.pos,
     ukrainian_group: order.map((g, shown) => ({ n: shown, uk: uk[g] })),
     english_of_entry: list(c.input.en).map((e, n) => ({ n, en: e })),
-    explanation_parts: explanationParts(c).map((text, n) => ({ n, text })),
+    explanation_whole: (c.input.explanation_uk ?? '').trim() || null,
+    explanation_fragments: explanationParts(c).map((text, n) => ({ n, text })),
     examples: examplesOf(c).map((x, n) => (x.uk?.trim() ? { n, nb: x.nb.trim(), uk: x.uk.trim() } : { n, nb: x.nb.trim() })),
     other_groups: (c.input.other_groups ?? []).map(list).filter((g) => g.length),
   };
@@ -79,7 +95,7 @@ export function partitionSchema(): Record<string, unknown> {
   const ints = { type: 'array', items: { type: 'integer' } };
   const evidence = jsonObject({ examples: ints, explanation: ints });
   return jsonObject({
-    meanings: { type: 'array', items: jsonObject({ evidence, uk: { type: 'array', items: { type: 'integer' }, minItems: 1 }, en: ints }) },
+    meanings: { type: 'array', items: jsonObject({ evidence, uk: { type: 'array', items: { type: 'integer' }, minItems: 1 }, en: ints, construction: { type: 'string' } }) },
     unresolved: { type: 'array', items: jsonObject({ evidence, reason: { type: 'string', enum: [...UNRESOLVED_REASONS] } }) },
     excluded: { type: 'array', items: jsonObject({ uk: { type: 'integer' }, reason: { type: 'string', enum: [...EXCLUSION_REASONS] } }) },
     ambiguous: ints,
@@ -100,7 +116,8 @@ export function partitionFromAnswer(c: PartitionCase, answer: any): { answer: Pa
   for (const v of shownNumbers) if (!(Number.isInteger(v) && v >= 0 && v < n)) return fail(`invented Ukrainian variant ${v}`);
   const back = (shown: number) => order[shown];
   const a: PartitionAnswer = {
-    senses: answer.meanings.map((m: any) => ({ uk: Array.isArray(m?.uk) ? m.uk.map(back) : m?.uk, en: m?.en, evidence: m?.evidence })),
+    senses: answer.meanings.map((m: any) => ({ uk: Array.isArray(m?.uk) ? m.uk.map(back) : m?.uk, en: m?.en, evidence: m?.evidence,
+      construction: typeof m?.construction === 'string' && m.construction.trim() ? m.construction.trim() : null })),
     unresolved: answer.unresolved.map((x: any) => ({ evidence: x?.evidence, reason: x?.reason })),
     excluded: answer.excluded.map((x: any) => ({ uk: back(x.uk), reason: x?.reason })),
     ambiguous: answer.ambiguous.map(back),

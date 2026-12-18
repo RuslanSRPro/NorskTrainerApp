@@ -18,7 +18,9 @@ export type ExclusionReason = 'expression' | 'unsuitable' | 'broken';   // C-121
 export type Evidence = { examples: number[]; explanation: number[] };
 export type PartitionAnswer = {
   // C-1218-32: each meaning names its evidence (numbers of the Norwegian examples / explanation parts) when the data has any
-  senses: { uk: number[]; en: number[]; evidence?: Evidence }[];
+  // C-1218-33: construction = the use exists only inside a construction of the word («støtte opp under», «lure seg til»): it belongs to
+  // the expression mechanism, never to a word sense on the screen
+  senses: { uk: number[]; en: number[]; evidence?: Evidence; construction?: string | null }[];
   // C-1218-32: a use shown by the evidence that no variant of this group translates (no_matching_translation) or that another group
   // of the entry translates (in_other_group): never a meaning, never published, kept for the completion of translations
   unresolved?: { evidence: Evidence; reason: 'no_matching_translation' | 'in_other_group' }[];
@@ -29,11 +31,15 @@ export type PartitionAnswer = {
   insufficient?: string | null;
 };
 export type PartitionVote = PartitionAnswer | 'failed';
-export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean };
+// C-1218-33: the evidence of a sense survives the vote (the union of what the agreeing answers named, with example_backed = every agreeing
+// answer named at least one Norwegian example) and goes on to the later steps; construction = named by 2 agreeing answers
+export type PartitionSense = { uk: number[]; en: number[] | null; en_agreed: boolean; evidence?: Evidence; example_backed?: boolean; construction?: string | null };
 export type PartitionDecision = {
   decision: 'partitioned' | 'check_basis' | 'uncertain' | 'too_few' | 'failed';
   senses: PartitionSense[]; excluded: { uk: number; reason: ExclusionReason | 'unclear' }[]; ambiguous: number[];
-  unresolved: { evidence: Evidence; reason: string }[];   // C-1218-32: uses without a translation in the group, named by 2 agreeing answers
+  // C-1218-32: uses without a translation in the group, named by 2 agreeing answers. C-1218-33: answers name the same use when their evidence
+  // shares an example or an explanation fragment (not only when it is equal); reasons that differ give «conflict» - checked, never generated
+  unresolved: { evidence: Evidence; reason: 'no_matching_translation' | 'in_other_group' | 'conflict' }[];
   unstable: boolean; incomplete: boolean; protocol_errors: string[];
   // C-1218-31: two or more answers agree on a partition, and a claim of insufficient data stops it (counted in the experiment)
   blocked_by_insufficient: boolean;
@@ -129,17 +135,53 @@ export function partitionDecision(votes: PartitionVote[], ukCount: number, enCou
     const ens = agree.map((a) => setKey(a.senses.find((s) => setKey(s.uk) === k)!.en ?? []));
     const top = [...new Set(ens)].map((e) => [e, ens.filter((x) => x === e).length] as const).sort((x, y) => y[1] - x[1])[0];
     const agreed = top[1] >= 2;
-    return { uk, en: agreed && top[0] ? top[0].split(',').map(Number) : null, en_agreed: agreed };
+    const own = agree.map((a) => a.senses.find((s) => setKey(s.uk) === k)!);
+    const evidence = { examples: [...new Set(own.flatMap((s) => s.evidence?.examples ?? []))].sort((a, b) => a - b),
+      explanation: [...new Set(own.flatMap((s) => s.evidence?.explanation ?? []))].sort((a, b) => a - b) };
+    const cons = own.map((s) => (s.construction ?? '').trim().toLowerCase()).filter(Boolean);
+    const consTop = [...new Set(cons)].find((c) => cons.filter((x) => x === c).length >= 2) ?? null;
+    return { uk, en: agreed && top[0] ? top[0].split(',').map(Number) : null, en_agreed: agreed, evidence,
+      example_backed: own.every((s) => (s.evidence?.examples ?? []).length > 0), construction: consTop };
   });
   const excluded = [...new Set(agree.flatMap((a) => (a.excluded ?? []).map((x) => x.uk)))].sort((a, b) => a - b).map((u) => {
     const rs = agree.map((a) => a.excluded!.find((x) => x.uk === u)!.reason);
     const top = [...new Set(rs)].map((r) => [r, rs.filter((x) => x === r).length] as const).sort((x, y) => y[1] - x[1])[0];
     return { uk: u, reason: top[1] >= 2 ? top[0] : 'unclear' as const };
   });
-  // a use without a translation counts when 2 agreeing answers name the same evidence for it
-  const evKey = (e: Evidence) => `x${setKey(e.examples)}|e${setKey(e.explanation)}`;
-  const uKeys = agree.flatMap((a) => [...new Set((a.unresolved ?? []).map((x) => evKey(x.evidence)))]);
-  const unresolved = [...new Set(uKeys)].filter((k) => uKeys.filter((x) => x === k).length >= 2)
-    .map((k) => { const x = agree.flatMap((a) => a.unresolved ?? []).find((y) => evKey(y.evidence) === k)!; return { evidence: x.evidence, reason: x.reason }; });
+  // C-1218-33: a use without a translation counts when 2 agreeing answers name it; two items name the same use when their evidence shares an
+  // example or an explanation fragment. The reason is voted apart: when the answers differ, «conflict» (a check of the basis, no generation).
+  const items = agree.flatMap((a, ai) => (a.unresolved ?? []).map((x) => ({ ai, x })));
+  const parent = items.map((_, i) => i);
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  const shares = (p: Evidence, q: Evidence) => p.examples.some((e) => q.examples.includes(e)) || p.explanation.some((e) => q.explanation.includes(e));
+  items.forEach((u, i) => items.forEach((w, j) => { if (j > i && shares(u.x.evidence, w.x.evidence)) parent[root(j)] = root(i); }));
+  const clusters = new Map<number, typeof items>();
+  items.forEach((u, i) => clusters.set(root(i), [...(clusters.get(root(i)) ?? []), u]));
+  const unresolved = [...clusters.values()].filter((c) => new Set(c.map((u) => u.ai)).size >= 2).map((c) => {
+    const reasons = [...new Set(c.map((u) => u.x.reason))];
+    return { evidence: { examples: [...new Set(c.flatMap((u) => u.x.evidence.examples))].sort((a, b) => a - b),
+      explanation: [...new Set(c.flatMap((u) => u.x.evidence.explanation))].sort((a, b) => a - b) },
+      reason: (reasons.length === 1 ? reasons[0] : 'conflict') as PartitionDecision['unresolved'][number]['reason'] };
+  });
   return out('partitioned', unstable, senses, excluded, [...(agree[0].ambiguous ?? [])].sort((a, b) => a - b), unresolved);
+}
+
+// C-1218-33 (agreed 18.12 after the check of C-1218-32): what a step A decision allows. A failure to prove a split is NOT a proof that the
+// variants are one meaning (ting: «річ, штука, справа» merged by all three answers):
+//   one_confirmed     three valid answers, all the same, one meaning with every variant: the variants may be used as variants of one sense
+//   split_confirmed   three valid answers, all the same, two meanings or more: each meaning goes on to step B as a candidate only when the
+//                     agreeing answers named a Norwegian example for it and no construction; else it stays a candidate (no own example
+//                     yet - vekke; a construction - to the expression mechanism)
+//   unconfirmed       anything else (2 of 3, uncertain, check_basis, too few answers): the card keeps its current confirmed position; the
+//                     variants stay candidates; nothing is decided about synonymy
+// An excluded variant is excluded from THIS group of this entry only, never from the lexeme (another entry may show it).
+export type GroupState = 'one_confirmed' | 'split_confirmed' | 'unconfirmed';
+export type SenseState = 'to_step_b' | 'candidate_no_example' | 'construction' | 'candidate';
+export function publicationState(votes: PartitionVote[], d: PartitionDecision): { group: GroupState; senses: SenseState[] } {
+  const valid = votes.filter((v): v is PartitionAnswer => v !== 'failed' && !v.insufficient);
+  const unanimous = votes.length === PARTITION_VOTES && valid.length === PARTITION_VOTES && d.decision === 'partitioned' && !d.unstable && !d.incomplete;
+  if (!unanimous) return { group: 'unconfirmed', senses: d.senses.map(() => 'candidate') };
+  if (d.senses.length === 1 && !d.excluded.length && !d.ambiguous.length) return { group: 'one_confirmed', senses: ['candidate'] };
+  if (d.senses.length < 2) return { group: 'unconfirmed', senses: d.senses.map(() => 'candidate') };
+  return { group: 'split_confirmed', senses: d.senses.map((s) => (s.construction ? 'construction' : s.example_backed ? 'to_step_b' : 'candidate_no_example')) };
 }

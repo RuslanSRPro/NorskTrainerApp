@@ -35,7 +35,7 @@ test('answers are compared by sets: the order of senses and variants does not co
   const other: PartitionAnswer = { senses: [{ uk: [0, 1, 2, 3, 4], en: [0] }, { uk: [5], en: [1] }] };
   const d = partitionDecision([tear(), swapped, other], 6, 2);
   assert.equal(d.decision, 'partitioned'); assert.equal(d.unstable, true, 'the third answer differs');
-  assert.deepEqual(d.senses, [{ uk: [0, 1, 2, 3], en: [0], en_agreed: true }, { uk: [4, 5], en: [1], en_agreed: true }]);
+  assert.deepEqual(d.senses.map(({ uk, en, en_agreed }) => ({ uk, en, en_agreed })), [{ uk: [0, 1, 2, 3], en: [0], en_agreed: true }, { uk: [4, 5], en: [1], en_agreed: true }]);   // C-1218-33: senses carry their evidence too
   assert.equal(partitionDecision([tear(), other, { senses: [{ uk: [0, 1, 2, 3, 4, 5], en: [0, 1] }] }], 6, 2).decision, 'uncertain', 'three different partitions');
 });
 
@@ -59,7 +59,7 @@ test('the English and the exclusions are voted apart from the Ukrainian partitio
   const b: PartitionAnswer = { senses: [{ uk: [1], en: [0] }, { uk: [0], en: [] }] };
   const d = partitionDecision([a, b, a], 2, 1);
   assert.equal(d.decision, 'partitioned', 'the Ukrainian partition stands');
-  assert.deepEqual(d.senses, [{ uk: [0], en: [0], en_agreed: true }, { uk: [1], en: null, en_agreed: true }], '«свічка» has no English: null, not «light»');
+  assert.deepEqual(d.senses.map(({ uk, en, en_agreed }) => ({ uk, en, en_agreed })), [{ uk: [0], en: [0], en_agreed: true }, { uk: [1], en: null, en_agreed: true }], '«свічка» has no English: null, not «light»');
   // English 0 light, 1 lamp: three different English for «світло» -> no English, never a guess
   const e = (en0: number[], en1: number[]): PartitionAnswer => ({ senses: [{ uk: [0], en: en0 }, { uk: [1], en: en1 }] });
   const split = partitionDecision([e([0], [1]), e([1], [0]), e([], [1])], 2, 2);
