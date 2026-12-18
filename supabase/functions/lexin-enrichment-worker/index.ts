@@ -18,7 +18,7 @@ import { cleanLexinDefinitionText } from '../_shared/lexin-definition-text.ts';
 import { lexinGender } from '../_shared/lexin-morphology.ts';   // C-1218-28
 import { parseIdiomText } from '../_shared/lexin-idiom-text.ts';   // C-1218-31
 // C-1218-30: the version of the code is in every answer, so a check can see which version runs (two deploys were missed 18.12)
-export const LEXIN_WORKER_VERSION = 'C-1218-32';
+export const LEXIN_WORKER_VERSION = 'C-1218-35';
 // D10 07.11.2026 (agreed, D10_lexin_ru_fallback_v1): English of the Russian
 // Lexin when the Ukrainian Lexin has no entry of this headword.
 import { englishFallback, lexinNodes, lexinUrl, LEXIN_RU_LANG, LEXIN_UK_LANG } from '../_shared/d10-lexin-ru.ts';

@@ -41,6 +41,37 @@ export function normalizeTranslationSegment(segment: string): string[] {
     .filter(Boolean);
 }
 
+// C-1218-35 (naturlig 3165 «щирий природній |природний, непідробний»): the supplementary block (left of «|») lists its forms by
+// spaces for every part of speech, not only for infinitives («скиба окраєць», «увесь уся усе», «везучий фартовий»); before, a list
+// of non-verbs stayed ONE variant. But the block holds phrases too, mirroring the displayed ones: «побачити знову» (displayed «бачити
+// знову»), «розвести гармидер влаштувати безлад» (displayed «влаштовувати безлад, розводити гармидер»). One rule for both: the block is
+// split by spaces, and a word that follows the head of a displayed multiword variant («знову», «на себе», «до суті», «верхи») stays
+// with the word before it. A part that would leave a function word alone (preposition, pronoun, particle) which no displayed phrase
+// explains («всередині у») is ambiguous and stays as it was - one variant, for a check. Cache 18.12: 2116 Ukr-lem texts, 31 such
+// parts (see C-1218-35_lexin_supplementary.xlsx).
+const FUNCTION_WORDS = new Set(['на', 'до', 'в', 'у', 'з', 'із', 'зі', 'зо', 'від', 'для', 'про', 'по', 'за', 'під', 'над', 'при', 'без', 'через',
+  'між', 'перед', 'себе', 'собі', 'собою', 'не', 'ні', 'й', 'і', 'та', 'а', 'але', 'що', 'як', 'щоб', 'ся', 'би', 'б', 'же', 'ж', 'то']);
+const wordKey = (t: string) => t.toLowerCase().replace(/^[("'«„]+|[)"'»“.,;:!?]+$/g, '');
+export function supplementaryTails(displayed: string[]): Set<string> {
+  return new Set(displayed.flatMap((v) => v.trim().split(/\s+/).slice(1).map(wordKey)).filter(Boolean));
+}
+export function splitSupplementaryPart(part: string, tails: Set<string>): string[] {
+  const trimmed = part.trim();
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length < 2 || /[()]/.test(trimmed)) return splitWhitespaceInfinitiveList(trimmed);
+  const units: string[][] = [];
+  for (const t of tokens) {
+    if (units.length && tails.has(wordKey(t))) units[units.length - 1].push(t);
+    else units.push([t]);
+  }
+  if (units.some((u) => u.length === 1 && FUNCTION_WORDS.has(wordKey(u[0])))) return [trimmed];   // ambiguous: kept whole
+  return units.map((u) => u.join(' '));
+}
+export function normalizeSupplementarySegment(segment: string, displayed: string[]): string[] {
+  const tails = supplementaryTails(displayed);
+  return splitOutsideParens(segment, ',').flatMap((part) => splitSupplementaryPart(part, tails)).map((part) => part.trim()).filter(Boolean);
+}
+
 // C-1218-32 (svikte 12681): Lexin separates the variants of its DISPLAYED block (right of «|», or the whole text without «|») by
 // commas; a space inside a comma part there joins the words of ONE phrase: «переставати працювати», «хотіти дізнатися». Only the
 // supplementary block (left of «|») lists its aspect / search forms by spaces («відмовити підкоситися»). Before, the space split ran
@@ -91,7 +122,8 @@ export function cleanTranslationVariants(text: string): string[] {
   if (!normalized) return [];
 
   const blocks = normalized.split('|');
-  const candidates = blocks.flatMap((block, i) => (i === blocks.length - 1 ? normalizeDisplayedSegment(block) : normalizeTranslationSegment(block)));   // C-1218-32
+  const displayed = normalizeDisplayedSegment(blocks[blocks.length - 1]);
+  const candidates = blocks.flatMap((block, i) => (i === blocks.length - 1 ? displayed : normalizeSupplementarySegment(block, displayed)));   // C-1218-32, C-1218-35
 
   const seen = new Set<string>();
   const unique: string[] = [];
@@ -186,8 +218,9 @@ export function cleanTranslationSenseGroups(text: string): string[][] {
       // them preserves evidence while preventing them from outranking the
       // canonical Lexin display variants.
       if (segment === senseSegments[0]) {
+        const displayed = senseSegments.flatMap(normalizeDisplayedSegment);   // C-1218-35: phrases of every displayed sense
         for (const block of supplementaryBlocks) {
-          candidates.push(...normalizeTranslationSegment(block));
+          candidates.push(...normalizeSupplementarySegment(block, displayed));
         }
       }
 
