@@ -133,6 +133,11 @@ function database() {
     const r = verdictRows.find((x) => x.id === a?.p_id);
     switch (name) {
       case 'd10_basis_read_v1': { const x = read(a.p_kind, a.p_args); return ok({ rows: jsonb(x.rows), meta: x.meta ?? null, fp: 'fp' + JSON.stringify(x.rows) }); }
+      // C-1218-55: what the card shows - these scenarios have no hidden rows (no Lexin English of another sense), so the card
+      // shows every stored translation of its own (an expression's rows belong to its card uuid(22))
+      case 'd10_card_shown_rows_v1': return ok(tr.filter((t) => a.p_lexeme_ids.includes(t.lexeme_id ?? (t.expression_id ? uuid(22) : null)))
+        .map((t, _i, all) => ({ lexeme_id: t.lexeme_id ?? uuid(22), language_code: t.language_code, translation_id: t.id, source: t.source, entry_id: t.source_entry_id ?? null,
+          display_rank: all.filter((o) => o.language_code === t.language_code).indexOf(t) + 1 })));   // positions per language, as the SQL
       case 'd10_card_example_state_v1': return ok(ex.filter((e) => a.p_lexeme_ids.includes(e.lexeme_id ?? uuid(22))).map((e) => ({ id: e.id, sense_class: e.sense_class ?? 'own', translated: !!e.translation_uk })));
       case 'd10_publish_word_guarded_v1': case 'd10_publish_word_owned_v1': case 'd10_publish_expression_guarded_v1': {
         log.push(name);

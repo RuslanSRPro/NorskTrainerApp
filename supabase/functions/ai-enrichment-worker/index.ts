@@ -2284,7 +2284,7 @@ async function examplePublishedThisJob(supabase: ReturnType<typeof createEnrichm
   }
 }
 
-async function checkCandidateMissing(
+export async function checkCandidateMissing(   // exported for tests (C-1218-53/54)
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
 ): Promise<{
@@ -2292,6 +2292,7 @@ async function checkCandidateMissing(
   needsReview: string[];
   existingEnglishTranslation: string | null;
   aiCoveredByLexin?: ('uk' | 'en')[];
+  aiCoveredIds?: string[];
 }> {
   const readFilter = buildEntityOrFilter(candidate);
   // D10 09.11.2026: the expression's current context decides whether an earlier "≈" result is redone
@@ -2311,6 +2312,21 @@ async function checkCandidateMissing(
     .in('translation_type', ['primary', 'expression_primary']);
 
   if (translationsReadError) throw new Error(`TRANSLATION_READ_FAILED: ${translationsReadError.message}`);
+
+  // C-1218-55 (B1-B5): "the card has a translation" is decided on the rows the card SHOWS (every position, the same rows as
+  // the screen: private.d10_card_display_rows_v1). Was: any stored row - a Lexin English of another sense, hidden on the card
+  // (C-1216-05), counted as present: no English was made (krøtter, rangle), it was the hint for the Ukrainian, it exempted the
+  // AI English from review and removed it from an expression. Kept apart: whether a row is current (staleAi, revalidateAi,
+  // G7) and whether it was published in this job (reused) - a shown row can still be asked again in a full audit.
+  // A failed read is technical: nothing is decided, generated or removed. A catalog entry without a card: as before.
+  const shownCard = candidate.kind === 'expression' ? candidate.lexemeId : candidate.id;
+  let shownIds: Set<string> | null = null;
+  if (shownCard) {
+    const { data: shownRows, error: shownError } = await supabase.rpc('d10_card_shown_rows_v1', { p_lexeme_ids: [shownCard] });
+    if (shownError) throw new Error(`SHOWN_ROWS_READ_FAILED: ${shownError.message}`);
+    shownIds = new Set(((shownRows ?? []) as any[]).map((r) => String(r.translation_id)));
+  }
+  const onCard = (t: any) => shownIds === null || shownIds.has(String(t.id));
 
   // D10 15.10.2026 (agreed: audit rewrites everything): an AI translation or
   // example of a lexeme WITHOUT current review evidence (left from earlier
@@ -2340,11 +2356,11 @@ async function checkCandidateMissing(
   for (const id of await publishedThisJob(supabase, candidate, allTranslations ?? [], reused)) reused.add(id);   // C-1215-02
   const eligibleTranslations = (allTranslations ?? []).filter((t: any) =>
     reused.has(t.id) || ((!candidate.revalidateAi || String(t.source).toLowerCase() !== AI_SOURCE) && !staleAi(t)));
-  const usableTranslations = eligibleTranslations.filter(isUsableForCompleteness);
+  const usableTranslations = eligibleTranslations.filter(isUsableForCompleteness).filter((t: any) => reused.has(t.id) || onCard(t));
   const hasUsableUk = usableTranslations.some((t: any) => t.language_code === 'uk');
   const hasUsableEn = usableTranslations.some((t: any) => t.language_code === 'en');
 
-  const authoritativeTranslations = (allTranslations ?? []).filter(isAuthoritative).filter(isUsableForCompleteness);
+  const authoritativeTranslations = (allTranslations ?? []).filter(isAuthoritative).filter(isUsableForCompleteness).filter(onCard);
   const hasAuthoritativeUk = authoritativeTranslations.some((t: any) => t.language_code === 'uk');
   const hasAuthoritativeEn = authoritativeTranslations.some((t: any) => t.language_code === 'en');
 
@@ -2402,26 +2418,32 @@ async function checkCandidateMissing(
   // C-1118-03: was "any field missing -> all three" for expressions (the publish function took both languages only;
   // d10_publish_expression_enrichment_v5 takes one). The AI rows of a language that a Lexin / manual row covers are
   // reported, and the caller removes them (never in a dry run or a diagnosis).
-  const aiCoveredByLexin = candidate.kind === 'expression'
-    ? (['uk', 'en'] as const).filter((lang) =>
-      (allTranslations ?? []).some((t: any) => t.language_code === lang &&
-        String(t.source).toLowerCase() !== AI_SOURCE && isUsableForCompleteness(t)) &&
-      (allTranslations ?? []).some((t: any) => t.language_code === lang && String(t.source).toLowerCase() === AI_SOURCE))
+  // C-1218-55 (B4, scenario 18): only a dictionary row the card shows covers a language, and only an AI row without a sense of
+  // its own is removed - an AI row that names its sense (sense_ref) may be another own sense of the expression (D124) and stays.
+  // Removed by id, not by language.
+  const named = (t: any) => !!String(t?.enrichment_evidence?.sense_ref ?? '').trim();
+  const aiCoveredIds = candidate.kind === 'expression'
+    ? (allTranslations ?? []).filter((t: any) => String(t.source).toLowerCase() === AI_SOURCE && !named(t) &&
+      (allTranslations ?? []).some((d: any) => d.language_code === t.language_code && String(d.source).toLowerCase() !== AI_SOURCE &&
+        isUsableForCompleteness(d) && onCard(d))).map((t: any) => String(t.id))
     : [];
-  return { missing, needsReview, existingEnglishTranslation, aiCoveredByLexin };
+  const aiCoveredByLexin = (['uk', 'en'] as const).filter((lang) =>
+    (allTranslations ?? []).some((t: any) => t.language_code === lang && aiCoveredIds.includes(String(t.id))));
+  return { missing, needsReview, existingEnglishTranslation, aiCoveredByLexin, aiCoveredIds };
 }
 
 // C-1118-03: the AI translations of an expression in the languages that Lexin / manual rows cover are removed
 // (rule of 13.11). Returns an error text or null.
-async function dropAiTranslationsCoveredByLexin(
+export async function dropAiTranslationsCoveredByLexin(   // exported for tests (C-1218-55)
   supabase: ReturnType<typeof createEnrichmentClient>,
   candidate: EntityCandidate,
-  langs: readonly ('uk' | 'en')[],
+  ids: readonly string[],
 ): Promise<string | null> {
-  if (!langs.length || candidate.diagnoseOnly) return null;
+  // C-1218-55: the rows checkCandidateMissing found covered, by id (was: every AI row of the language)
+  if (!ids.length || candidate.diagnoseOnly) return null;
   const { error } = await applyOwnKeyEq(
-    supabase.from('entity_translations').delete().eq('source', AI_SOURCE)
-      .in('language_code', [...langs]).in('translation_type', ['primary', 'expression_primary']),
+    supabase.from('entity_translations').delete().eq('source', AI_SOURCE).in('id', [...ids])
+      .in('translation_type', ['primary', 'expression_primary']),
     candidate,
   );
   return error ? `AI_COVERED_BY_LEXIN_DELETE_FAILED: ${error.message}` : null;
@@ -2928,8 +2950,8 @@ async function processBatch(
     try {
       const checked = await checkCandidateMissing(supabase, candidate);
       // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
-      if (!dryRun && checked.aiCoveredByLexin?.length) {
-        const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checked.aiCoveredByLexin);
+      if (!dryRun && checked.aiCoveredIds?.length) {
+        const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checked.aiCoveredIds);
         if (dropError) errors.push({ id: candidate.id, lemma: candidate.lemma, error: dropError });
       }
       const { needsReview, existingEnglishTranslation } = checked;
@@ -4713,8 +4735,8 @@ async function processSingleCandidate(
   const checkedAll = await checkCandidateMissing(supabase, candidate);
   let { missing, needsReview, existingEnglishTranslation } = checkedAll;
   // C-1118-03: an AI translation in a language Lexin / manual rows cover goes
-  if (!dryRun && checkedAll.aiCoveredByLexin?.length) {
-    const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checkedAll.aiCoveredByLexin);
+  if (!dryRun && checkedAll.aiCoveredIds?.length) {
+    const dropError = await dropAiTranslationsCoveredByLexin(supabase, candidate, checkedAll.aiCoveredIds);
     if (dropError) console.warn('ai-enrichment-worker:', candidate.id, dropError);
   }
   const checkedMissing = missing;
